@@ -36,6 +36,8 @@ sh bootstrap.sh
 
 Existing files are preserved: only the marked block is replaced or removed, the first change to a file saves `<file>.dotfiles-termux.bak` (never overwritten later), a symlinked target is skipped with a warning, and damaged markers are left alone. An unmanaged `extra-keys` setting wins even if added after the first run; bootstrap removes its own block to leave one effective setting. Restart Termux after the first run so the login shell and properties apply.
 
+If Termux `chsh` is missing, fails, or does not persist an executable zsh target, bootstrap finishes the other safe setup steps but exits 1 with a zsh setup warning. Install or repair `termux-tools`, then rerun bootstrap; a successful rerun leaves the completed steps unchanged.
+
 Then edit `~/.config/fm/config` (it stays on the device, untracked) and add an alias to `~/.ssh/config` using [config/ssh_config.example](config/ssh_config.example) as a template.
 
 ## Using fm

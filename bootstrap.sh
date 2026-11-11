@@ -33,6 +33,7 @@ EX_NOT_TERMUX=3
 dry_run=0
 work=
 skipped=0
+shell_failed=0
 
 usage() {
   cat <<'USAGE'
@@ -104,14 +105,27 @@ step_packages() {
 
 step_login_shell() {
   current=$(readlink "$HOME/.termux/shell" 2>/dev/null || true)
-  case ${current##*/} in
-    zsh) note "login shell is already zsh"; return 0 ;;
-  esac
-  if ! command -v chsh >/dev/null 2>&1; then
-    warn "chsh not found; run 'pkg install termux-tools' then 'chsh -s zsh'"
+  if [ "$current" = "$PREFIX/bin/zsh" ] && [ -x "$current" ]; then
+    note "login shell is already zsh"
     return 0
   fi
-  act "setting login shell to zsh" chsh -s zsh || warn "chsh failed; run 'chsh -s zsh' yourself"
+  if [ ! -x "$PREFIX/bin/chsh" ]; then
+    warn "chsh not found; run 'pkg install termux-tools' then 'chsh -s zsh'"
+    shell_failed=1
+    return 0
+  fi
+  if ! act "setting login shell to zsh" "$PREFIX/bin/chsh" -s zsh; then
+    warn "chsh failed; run 'chsh -s zsh' yourself"
+    shell_failed=1
+    return 0
+  fi
+  if [ "$dry_run" -eq 0 ]; then
+    current=$(readlink "$HOME/.termux/shell" 2>/dev/null || true)
+    if [ "$current" != "$PREFIX/bin/zsh" ] || [ ! -x "$current" ]; then
+      warn "chsh did not set an executable zsh login shell; run 'chsh -s zsh' yourself"
+      shell_failed=1
+    fi
+  fi
 }
 
 # apply_block FILE BLOCKFILE [CONFLICT_ERE]
@@ -306,4 +320,5 @@ step_fm_config
 if [ "$skipped" -gt 0 ]; then
   warn "$skipped file(s) were skipped; see the warnings above"
 fi
+[ "$shell_failed" -eq 0 ] || die "$EX_FAIL" "zsh login setup incomplete; fix chsh as described above, then rerun sh bootstrap.sh"
 next_steps

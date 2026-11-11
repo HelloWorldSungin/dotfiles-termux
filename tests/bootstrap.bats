@@ -19,6 +19,25 @@ snapshot() {
   done)
 }
 
+assert_user_properties() {
+  python3 - "$HOME/.termux/termux.properties" <<'PY'
+import ast
+import sys
+
+properties = {}
+for line in open(sys.argv[1], encoding="utf-8"):
+    line = line.strip()
+    if not line or line.startswith("#"):
+        continue
+    key, value = (part.strip() for part in line.split("=", 1))
+    assert key not in properties
+    properties[key] = value
+assert set(properties) == {"bell-character", "extra-keys"}
+assert properties["bell-character"] == "ignore"
+assert ast.literal_eval(properties["extra-keys"]) == [["ESC"]]
+PY
+}
+
 # --- refusal outside Termux (before any effect) -----------------------------
 
 @test "refuses on a non-Termux Linux host with no effects" {
@@ -89,6 +108,7 @@ snapshot() {
   [ "$status" -eq 0 ]
   [ "$(count_calls '^pkg install -y zsh openssh termux-api$')" -eq 1 ]
   [ "$(count_calls '^chsh -s zsh$')" -eq 1 ]
+  [ "$(readlink "$HOME/.termux/shell")" = "$PREFIX/bin/zsh" ]
   grep -qx '# >>> dotfiles-termux >>>' "$HOME/.zshrc"
   grep -qx '# <<< dotfiles-termux <<<' "$HOME/.zshrc"
   grep -q "^export DOTFILES_TERMUX_DIR='$REPO'\$" "$HOME/.zshrc"
@@ -145,6 +165,64 @@ snapshot() {
   boot
   [ "$status" -eq 0 ]
   [ "$(count_calls '^chsh')" -eq 0 ]
+}
+
+@test "missing Termux chsh reports incomplete setup after other safe steps" {
+  make_termux
+  rm "$PREFIX/bin/chsh"
+  SHELL="$PREFIX/bin/zsh" boot
+  [ "$status" -eq 1 ]
+  [[ $output == *"chsh not found"* && $output == *"zsh login setup incomplete"* ]]
+  [[ $output != *"Manual steps"* ]]
+  [ ! -e "$HOME/.termux/shell" ]
+  [ -f "$HOME/.zshrc" ] && [ -f "$HOME/.termux/termux.properties" ]
+  [ -f "$HOME/.config/fm/config" ]
+  [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+  ln -s "$FIXTURES/chsh" "$PREFIX/bin/chsh"
+  reset_fakes
+  boot
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.termux/shell")" = "$PREFIX/bin/zsh" ]
+  [ "$(count_calls '^pkg ')" -eq 0 ]
+  [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
+}
+
+@test "failed Termux chsh reports incomplete setup and reruns safely" {
+  make_termux
+  export FAKE_CHSH_FAIL=1
+  boot
+  [ "$status" -eq 1 ]
+  [[ $output == *"chsh failed"* && $output == *"zsh login setup incomplete"* ]]
+  [ "$(count_calls '^chsh -s zsh$')" -eq 1 ]
+  [ ! -e "$HOME/.termux/shell" ]
+  [ -f "$HOME/.zshrc" ] && [ -f "$HOME/.termux/termux.properties" ]
+  [ -f "$HOME/.config/fm/config" ]
+  unset FAKE_CHSH_FAIL
+  reset_fakes
+  boot
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$HOME/.termux/shell")" = "$PREFIX/bin/zsh" ]
+  [ "$(count_calls '^pkg ')" -eq 0 ]
+  [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
+}
+
+@test "chsh success without a persistent shell target is incomplete" {
+  make_termux
+  export FAKE_CHSH_NOOP=1
+  boot
+  [ "$status" -eq 1 ]
+  [[ $output == *"did not set an executable zsh"* && $output == *"zsh login setup incomplete"* ]]
+  [ ! -e "$HOME/.termux/shell" ]
+}
+
+@test "a broken shell link named zsh does not count as configured" {
+  make_termux
+  mkdir -p "$HOME/.termux"
+  ln -s "$SANDBOX/missing/zsh" "$HOME/.termux/shell"
+  boot
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^chsh -s zsh$')" -eq 1 ]
+  [ "$(readlink "$HOME/.termux/shell")" = "$PREFIX/bin/zsh" ]
 }
 
 # --- idempotence ------------------------------------------------------------------
@@ -248,11 +326,12 @@ RC
 @test "an existing unmanaged extra-keys setting wins; other properties are kept" {
   make_termux
   mkdir -p "$HOME/.termux"
-  printf 'bell-character=ignore\nextra-keys = [[ESC]]\n' >"$HOME/.termux/termux.properties"
+  printf 'bell-character=ignore\nextra-keys = [["ESC"]]\n' >"$HOME/.termux/termux.properties"
   boot
   [ "$status" -eq 0 ]
   [[ $output == *"conflicting option"* ]]
-  [ "$(cat "$HOME/.termux/termux.properties")" = $'bell-character=ignore\nextra-keys = [[ESC]]' ]
+  assert_user_properties
+  [ "$(cat "$HOME/.termux/termux.properties")" = $'bell-character=ignore\nextra-keys = [["ESC"]]' ]
   [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
 }
 
@@ -271,6 +350,7 @@ RC
     boot
     [ "$status" -eq 0 ]
     [ "$(grep -c '^extra-keys' "$HOME/.termux/termux.properties")" -eq 1 ]
+    assert_user_properties
     [ "$(cat "$HOME/.termux/termux.properties")" = $'bell-character=ignore\nextra-keys = [["ESC"]]' ]
     [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
     [ "$(count_calls '^pkg ')" -eq 0 ]

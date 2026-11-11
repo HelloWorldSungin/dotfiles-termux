@@ -16,7 +16,8 @@ setup_sandbox() {
     FM_CONFIG FM_HOST FM_SESSION FM_HERDR_BIN FM_CONNECT_TIMEOUT FM_KEEPALIVE_INTERVAL \
     FM_KEEPALIVE_COUNT \
     FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_SESSION \
-    FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT
+    FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT \
+    FAKE_CHSH_FAIL FAKE_CHSH_NOOP
   # Resolve the shell under test (dash by default, bash via FM_TEST_SH=bash) and
   # expose it as plain "sh" so shebangs and `exec sh` use it.
   ln -sf "$(command -v "${FM_TEST_SH:-sh}")" "$SANDBOX/shbin/sh"
@@ -41,6 +42,8 @@ make_termux() {
   export FAKE_ANDROID=1
   export PREFIX=$SANDBOX/data/data/com.termux/files/usr
   mkdir -p "$PREFIX/bin" "$PREFIX/tmp"
+  ln -s /bin/true "$PREFIX/bin/zsh"
+  ln -s "$FIXTURES/chsh" "$PREFIX/bin/chsh"
   export TMPDIR=$PREFIX/tmp
 }
 
