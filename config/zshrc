@@ -1,0 +1,10 @@
+# dotfiles-termux zsh config. Sourced from ~/.zshrc by the managed block that
+# bootstrap.sh writes; DOTFILES_TERMUX_DIR is exported there.
+[ -n "${DOTFILES_TERMUX_DIR:-}" ] || return 0
+
+# Put fm on PATH (once, even if ~/.zshrc is sourced repeatedly).
+typeset -U path
+path=("$DOTFILES_TERMUX_DIR/bin" $path)
+
+# Deliberately no key bindings, terminal-mode or agent changes here: Ctrl+C must
+# stay the terminal interrupt and Ctrl+V must keep its terminal meaning.

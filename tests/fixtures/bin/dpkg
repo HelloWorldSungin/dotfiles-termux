@@ -1,0 +1,13 @@
+#!/bin/sh
+# Fake dpkg -s: reports packages from FAKE_PREINSTALLED or marked by fake pkg.
+[ "${1:-}" = "-s" ] || exit 2
+name=$2
+for p in ${FAKE_PREINSTALLED:-}; do
+  [ "$p" = "$name" ] && { printf 'Package: %s\nStatus: install ok installed\n' "$name"; exit 0; }
+done
+if [ -e "${FAKE_STATE:?}/installed/$name" ]; then
+  printf 'Package: %s\nStatus: install ok installed\n' "$name"
+  exit 0
+fi
+echo "dpkg-query: package '$name' is not installed" >&2
+exit 1

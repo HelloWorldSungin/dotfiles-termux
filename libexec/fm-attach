@@ -1,0 +1,10 @@
+# shellcheck shell=sh
+# fm attach: refuse until Herdr supports atomic attach to a running session.
+
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+[ $# -eq 0 ] || fm_die "$FM_E_USAGE" "attach takes no arguments (configure FM_HOST and FM_SESSION)"
+fm_load_config
+fm_require_target
+fm_die "$FM_E_UNSUPPORTED" "attach unavailable: Herdr has no supported atomic attach-only command; launch-or-attach could start a session"

@@ -1,0 +1,12 @@
+# Device-local state never belongs in the repository.
+/fm.conf
+/config/*.local
+*.local
+.env
+*.dotfiles-termux.bak
+# Keys and ssh material, in case a file is ever copied into the checkout by mistake.
+id_*
+*.pem
+*.key
+known_hosts*
+authorized_keys*

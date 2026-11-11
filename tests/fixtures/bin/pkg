@@ -1,0 +1,10 @@
+#!/bin/sh
+# Fake Termux pkg: records the call and marks packages installed. No network.
+echo "pkg $*" >>"${FAKE_LOG:?}"
+[ "${FAKE_PKG_FAIL:-}" != 1 ] || exit 1
+[ "${1:-}" = install ] || exit 0
+shift
+mkdir -p "${FAKE_STATE:?}/installed"
+for a in "$@"; do
+  case $a in -*) ;; *) : >"$FAKE_STATE/installed/$a" ;; esac
+done

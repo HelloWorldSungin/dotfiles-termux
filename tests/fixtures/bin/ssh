@@ -1,0 +1,55 @@
+#!/bin/sh
+# Fake ssh. Never connects anywhere. Records argv in $FAKE_LOG and answers only
+# the read-only remote command fm is allowed to send; anything else exits 98 so a
+# test fails loudly. Behaviour is selected by FAKE_LIST_SCRIPT:
+#   running stopped garbage empty other fail255 fail127
+#   FAKE_SESSION       session name reported as running (default: work)
+{
+  printf 'ssh'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+} >>"${FAKE_LOG:?}"
+"${REAL_SSH_BIN:?}" -G "$@" >"${FAKE_STATE:?}/ssh-effective" || exit 97
+
+# Everything after "--" is: host, then remote words.
+seen_dashes=0
+host=
+remote=
+for a in "$@"; do
+  if [ "$seen_dashes" -eq 0 ]; then
+    [ "$a" = "--" ] && seen_dashes=1
+    continue
+  fi
+  if [ -z "$host" ]; then host=$a; continue; fi
+  remote="$remote${remote:+ }$a"
+done
+[ "$seen_dashes" -eq 1 ] || { echo "fake ssh: no -- before host" >&2; exit 97; }
+
+session=${FAKE_SESSION:-work}
+# shellcheck disable=SC2088 # the tilde is a literal part of the remote command
+case $remote in
+  "herdr session list --json" | "~/.local/bin/herdr session list --json")
+    mode=${FAKE_LIST_SCRIPT:-running}
+    case $mode in
+      running)
+        if [ "$session" = default ]; then
+          printf '{"sessions":[{"name":"default","default":true,"running":true,"socket_path":"/x/default.sock","session_dir":"/x/default"}]}\n'
+        else
+          printf '{"sessions":[{"name":"default","default":true,"running":false,"socket_path":"/x/default.sock","session_dir":"/x/default"},{"name":"%s","default":false,"running":true,"socket_path":"/x/%s.sock","session_dir":"/x/%s"}]}\n' "$session" "$session" "$session"
+        fi ;;
+      stopped) printf '{"sessions":[{"name":"default","default":true,"running":false,"socket_path":"/x/d.sock","session_dir":"/x/d"},{"name":"%s","default":false,"running":false,"socket_path":"/x/s.sock","session_dir":"/x/s"}]}\n' "$session" ;;
+      other) printf '{"sessions":[{"name":"%s2","default":false,"running":true,"socket_path":"/x/o.sock","session_dir":"/x/o"}]}\n' "$session" ;;
+      garbage) echo 'Error: not json at all' ;;
+      empty) : ;;
+      fail255) exit 255 ;;
+      fail127) echo 'sh: herdr: not found' >&2; exit 127 ;;
+      *) echo "fake ssh: bad list mode $mode" >&2; exit 96 ;;
+    esac
+    exit 0
+    ;;
+  *)
+    echo "UNEXPECTED remote command: $remote" >>"$FAKE_LOG"
+    echo "fake ssh: unexpected remote command: $remote" >&2
+    exit 98
+    ;;
+esac

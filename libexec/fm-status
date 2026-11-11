@@ -1,0 +1,15 @@
+# shellcheck shell=sh
+# fm status: read-only check that the configured Herdr session is running.
+
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+[ $# -eq 0 ] || fm_die "$FM_E_USAGE" "status takes no arguments"
+fm_load_config
+fm_require_target
+fm_require_cmd ssh "Termux: pkg install openssh"
+
+fm_session_check
+rc=$?
+[ "$rc" -eq 0 ] || fm_die "$rc" "$(fm_explain_check "$rc")"
+printf 'session %s on %s: running\n' "$FM_SESSION" "$FM_HOST"
