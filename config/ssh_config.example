@@ -1,0 +1,17 @@
+# Template for ~/.ssh/config on the device. Replace every <placeholder>; do not
+# commit the filled-in version. fm only needs the alias name (FM_HOST).
+#
+# Reaching the host over the existing Twingate path means the Twingate Android
+# app must be connected; HostName is then the host's Twingate resource address.
+Host <alias>
+  HostName <twingate-resource-address>
+  User <user>
+  IdentityFile ~/.ssh/<device-key>
+  IdentitiesOnly yes
+  # Detect a dead link quickly so fm can reconnect (fm also passes these).
+  ServerAliveInterval 15
+  ServerAliveCountMax 3
+  # Optional connection reuse; remove if a stale master ever causes trouble.
+  #ControlMaster auto
+  #ControlPath ~/.ssh/cm-%C
+  #ControlPersist 10m

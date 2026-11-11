@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fake Termux chsh: records the call and links ~/.termux/shell like the real one.
+echo "chsh $*" >>"${FAKE_LOG:?}"
+[ "${1:-}" = "-s" ] || exit 2
+mkdir -p "$HOME/.termux"
+ln -sf "${PREFIX:?}/bin/$2" "$HOME/.termux/shell"

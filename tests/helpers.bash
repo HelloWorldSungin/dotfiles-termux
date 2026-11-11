@@ -1,0 +1,77 @@
+# Shared bats helpers. Every test runs in a private sandbox: fake HOME, fake
+# PREFIX, fake ssh/pkg/Termux API first in PATH. Nothing here can reach a real
+# host, package manager, device setting or Herdr.
+
+REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
+
+setup_sandbox() {
+  SANDBOX=$BATS_TEST_TMPDIR/sandbox
+  mkdir -p "$SANDBOX/home" "$SANDBOX/state" "$SANDBOX/tmp" "$SANDBOX/shbin"
+  export HOME=$SANDBOX/home
+  export TMPDIR=$SANDBOX/tmp
+  export FAKE_STATE=$SANDBOX/state
+  export FAKE_LOG=$SANDBOX/calls.log
+  : >"$FAKE_LOG"
+  unset XDG_CONFIG_HOME PREFIX \
+    FM_CONFIG FM_HOST FM_SESSION FM_HERDR_BIN FM_CONNECT_TIMEOUT FM_KEEPALIVE_INTERVAL \
+    FM_KEEPALIVE_COUNT FM_RECONNECT_ATTEMPTS FM_RECONNECT_DELAY \
+    FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_ATTACH_SCRIPT FAKE_DATE_SCRIPT FAKE_SESSION \
+    FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT
+  # Resolve the shell under test (dash by default, bash via FM_TEST_SH=bash) and
+  # expose it as plain "sh" so shebangs and `exec sh` use it.
+  ln -sf "$(command -v "${FM_TEST_SH:-sh}")" "$SANDBOX/shbin/sh"
+  FIXTURES=$SANDBOX/fixtures
+  cp -r "$REPO/tests/fixtures/bin" "$FIXTURES"
+  PATH=$SANDBOX/shbin:$FIXTURES:/usr/bin:/bin
+  export PATH
+  FM=$REPO/bin/fm
+  export FM
+  # Hermeticity guard: the only ssh/pkg reachable is the fake, and no real herdr is on PATH.
+  for cmd in ssh pkg chsh; do
+    [ "$(command -v "$cmd")" = "$FIXTURES/$cmd" ] || { echo "sandbox leak: $cmd resolves to $(command -v "$cmd")" >&2; return 1; }
+  done
+  if command -v herdr >/dev/null 2>&1; then
+    echo "sandbox leak: a real herdr is on PATH" >&2
+    return 1
+  fi
+}
+
+# Pretend to be Termux: Android uname and a com.termux-shaped PREFIX.
+make_termux() {
+  export FAKE_ANDROID=1
+  export PREFIX=$SANDBOX/data/data/com.termux/files/usr
+  mkdir -p "$PREFIX/bin" "$PREFIX/tmp"
+  export TMPDIR=$PREFIX/tmp
+}
+
+# Write the standard device config used by most fm tests.
+write_config() {
+  export FM_CONFIG=$SANDBOX/fm.conf
+  printf 'FM_HOST=ct\nFM_SESSION=work\n%s' "${1:-}" >"$FM_CONFIG"
+}
+
+# Remove fixture commands so the "dependency missing" paths can be exercised.
+hide_fixture() {
+  for name in "$@"; do rm -f "${FIXTURES:?}/${name:?}"; done
+}
+
+# Reset the fake-call log and per-call counters between phases of one test.
+reset_fakes() {
+  : >"$FAKE_LOG"
+  rm -f "${FAKE_STATE:?}"/*.count
+}
+
+# Lines of the call log, one per fake invocation.
+calls() { cat "$FAKE_LOG"; }
+count_calls() { grep -c -E "$1" "$FAKE_LOG" || true; }
+
+# Everything in HOME (for "nothing was touched" assertions).
+home_listing() { find "$HOME" -mindepth 1 2>/dev/null | sort; }
+
+# refute CMD...: fail the test if CMD succeeds. Bats does not fail a test on a
+# bare `! cmd`, so negative assertions must go through this.
+refute() {
+  if "$@"; then
+    return 1
+  fi
+}

@@ -1,0 +1,5 @@
+#!/bin/sh
+echo "termux-clipboard-set $*" >>"${FAKE_LOG:?}"
+[ "${FAKE_CLIP_FAIL:-}" != 1 ] || exit 1
+mkdir -p "${FAKE_STATE:?}"
+cat >"$FAKE_STATE/clip"

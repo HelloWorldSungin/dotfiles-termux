@@ -1,0 +1,19 @@
+# shellcheck shell=sh
+# fm config: print the resolved configuration. Never touches the network.
+
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+[ $# -eq 0 ] || fm_die "$FM_E_USAGE" "config takes no arguments"
+fm_load_config
+cfg=$(fm_config_path)
+if [ -f "$cfg" ]; then state=found; else state="not found"; fi
+printf 'config file: %s (%s)\n' "$cfg" "$state"
+printf 'FM_HOST=%s\n' "${FM_HOST:-<unset>}"
+printf 'FM_SESSION=%s\n' "${FM_SESSION:-<unset>}"
+printf 'FM_HERDR_BIN=%s\n' "$FM_HERDR_BIN"
+printf 'FM_CONNECT_TIMEOUT=%s\n' "$FM_CONNECT_TIMEOUT"
+printf 'FM_KEEPALIVE_INTERVAL=%s\n' "$FM_KEEPALIVE_INTERVAL"
+printf 'FM_KEEPALIVE_COUNT=%s\n' "$FM_KEEPALIVE_COUNT"
+printf 'FM_RECONNECT_ATTEMPTS=%s\n' "$FM_RECONNECT_ATTEMPTS"
+printf 'FM_RECONNECT_DELAY=%s\n' "$FM_RECONNECT_DELAY"

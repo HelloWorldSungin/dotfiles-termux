@@ -1,0 +1,54 @@
+#!/usr/bin/env sh
+# fm - outbound console for the Firstmate host from Android/Termux.
+# Dispatches to libexec/fm-<command>. No daemon, no listener, no state.
+
+set -u
+
+# Resolve symlinks so FM_ROOT is the repo even when fm is linked into PATH.
+fm_self=$0
+while [ -L "$fm_self" ]; do
+  fm_link=$(readlink "$fm_self") || break
+  case $fm_link in
+    /*) fm_self=$fm_link ;;
+    *) fm_self=$(dirname "$fm_self")/$fm_link ;;
+  esac
+done
+FM_ROOT=$(cd -P "$(dirname "$fm_self")/.." >/dev/null 2>&1 && pwd -P) || {
+  echo "fm: cannot resolve install directory" >&2
+  exit 1
+}
+export FM_ROOT
+
+usage() {
+  cat <<'USAGE'
+usage: fm <command> [args]
+
+commands:
+  attach    attach to the already-running Herdr session over SSH (reconnects on drop)
+  status    report whether the configured Herdr session is running (read-only)
+  clip      get|set the Android clipboard through Termux:API (local fallback)
+  config    print the resolved configuration (no network)
+  help      show this help
+
+Config: ${XDG_CONFIG_HOME:-~/.config}/fm/config (override with FM_CONFIG).
+Exit codes: 0 ok, 1 failure, 2 usage/config, 3 remote refused, 4 connection, 5 missing dependency.
+USAGE
+}
+
+[ $# -gt 0 ] || { usage >&2; exit 2; }
+cmd=$1
+shift
+case $cmd in
+  help | -h | --help) usage; exit 0 ;;
+  -*) echo "fm: unknown option '$cmd'" >&2; usage >&2; exit 2 ;;
+  [a-z]*) case $cmd in *[!a-z-]*) echo "fm: invalid command '$cmd'" >&2; exit 2 ;; esac ;;
+  *) echo "fm: invalid command '$cmd'" >&2; exit 2 ;;
+esac
+
+script=$FM_ROOT/libexec/fm-$cmd
+if [ ! -f "$script" ]; then
+  echo "fm: unknown command '$cmd'" >&2
+  usage >&2
+  exit 2
+fi
+exec sh "$script" "$@"
