@@ -23,7 +23,8 @@ fm_die() {
 }
 
 fm_config_path() {
-  if [ -n "${FM_CONFIG:-}" ]; then
+  if [ "${FM_CONFIG+x}" ]; then
+    [ -n "$FM_CONFIG" ] || fm_die "$FM_E_USAGE" "FM_CONFIG is empty"
     printf '%s\n' "$FM_CONFIG"
   else
     printf '%s\n' "${XDG_CONFIG_HOME:-${HOME:?HOME is not set}/.config}/fm/config"
@@ -53,8 +54,8 @@ fm_unquote() {
 # Only the keys listed in the case statement below are accepted so typos fail
 # loudly. Missing required keys are left empty; fm_require_target checks them.
 fm_load_config() {
-  fm_cfg=$(fm_config_path)
-  fm_f_host='' fm_f_session='' fm_f_herdr='' fm_f_ct='' fm_f_ki='' fm_f_kc=''
+  fm_cfg=$(fm_config_path) || exit "$?"
+  fm_f_host='' fm_f_session='' fm_f_herdr=''
   if [ -e "$fm_cfg" ]; then
     [ -f "$fm_cfg" ] && [ -r "$fm_cfg" ] || fm_die "$FM_E_USAGE" "config is not a readable file: $fm_cfg"
     fm_n=0
@@ -72,29 +73,14 @@ fm_load_config() {
         FM_HOST) fm_f_host=$fm_val ;;
         FM_SESSION) fm_f_session=$fm_val ;;
         FM_HERDR_BIN) fm_f_herdr=$fm_val ;;
-        FM_CONNECT_TIMEOUT) fm_f_ct=$fm_val ;;
-        FM_KEEPALIVE_INTERVAL) fm_f_ki=$fm_val ;;
-        FM_KEEPALIVE_COUNT) fm_f_kc=$fm_val ;;
         *) fm_die "$FM_E_USAGE" "$fm_cfg:$fm_n: unknown key '$fm_key'" ;;
       esac
     done <"$fm_cfg"
   fi
-  FM_HOST=${FM_HOST:-$fm_f_host}
-  FM_SESSION=${FM_SESSION:-$fm_f_session}
-  FM_HERDR_BIN=${FM_HERDR_BIN:-${fm_f_herdr:-herdr}}
-  FM_CONNECT_TIMEOUT=${FM_CONNECT_TIMEOUT:-${fm_f_ct:-10}}
-  FM_KEEPALIVE_INTERVAL=${FM_KEEPALIVE_INTERVAL:-${fm_f_ki:-15}}
-  FM_KEEPALIVE_COUNT=${FM_KEEPALIVE_COUNT:-${fm_f_kc:-3}}
+  FM_HOST=${FM_HOST-$fm_f_host}
+  FM_SESSION=${FM_SESSION-$fm_f_session}
+  FM_HERDR_BIN=${FM_HERDR_BIN-${fm_f_herdr:-herdr}}
   fm_validate_config
-}
-
-# fm_check_int NAME VALUE MIN MAX
-fm_check_int() {
-  case $2 in
-    '' | *[!0-9]*) fm_die "$FM_E_USAGE" "$1 must be a whole number, got '$2'" ;;
-  esac
-  [ "${#2}" -le 4 ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] ||
-    fm_die "$FM_E_USAGE" "$1 must be between $3 and $4, got '$2'"
 }
 
 fm_validate_config() {
@@ -117,19 +103,35 @@ fm_validate_config() {
     -* | '' | *[!A-Za-z0-9._/~+-]*)
       fm_die "$FM_E_USAGE" "FM_HERDR_BIN must be a plain command name or path (letters, digits, . _ / ~ + -)" ;;
   esac
-  fm_check_int FM_CONNECT_TIMEOUT "$FM_CONNECT_TIMEOUT" 1 120
-  fm_check_int FM_KEEPALIVE_INTERVAL "$FM_KEEPALIVE_INTERVAL" 1 300
-  fm_check_int FM_KEEPALIVE_COUNT "$FM_KEEPALIVE_COUNT" 1 20
 }
 
 fm_require_target() {
-  cfg=$(fm_config_path)
+  cfg=$(fm_config_path) || exit "$?"
   [ -n "$FM_HOST" ] || fm_die "$FM_E_USAGE" "FM_HOST is not set (SSH alias for the host). Set it in $cfg - see config/fm.conf.example"
   [ -n "$FM_SESSION" ] || fm_die "$FM_E_USAGE" "FM_SESSION is not set (name of the existing Herdr session, 'default' for the default one). Set it in $cfg"
 }
 
 fm_require_cmd() {
   command -v "$1" >/dev/null 2>&1 || fm_die "$FM_E_DEP" "$1 not found. $2"
+}
+
+fm_require_alias() {
+  [ -n "${HOME:-}" ] || fm_die "$FM_E_USAGE" "HOME is not set; cannot read the SSH alias configuration"
+  fm_ssh_config=$HOME/.ssh/config
+  [ -f "$fm_ssh_config" ] && [ -r "$fm_ssh_config" ] ||
+    fm_die "$FM_E_USAGE" "SSH config is missing or unreadable: $fm_ssh_config"
+  awk -v alias="$FM_HOST" '
+    {
+      key = tolower($1)
+      if (key == "host" || key == "match") {
+        selected = key == "host" && NF == 2 && $2 == alias
+        next
+      }
+      if (selected && key == "hostname" && NF == 2 && $2 !~ /[%*?<>]/) found = 1
+    }
+    END { exit !found }
+  ' "$fm_ssh_config" ||
+    fm_die "$FM_E_USAGE" "FM_HOST '$FM_HOST' needs an explicit Host and literal HostName in $fm_ssh_config"
 }
 
 # fm_ssh REMOTE_WORD...
@@ -140,11 +142,12 @@ fm_require_cmd() {
 # Remote words are limited to the validated charsets above, so ssh's
 # space-joined remote command string cannot be split or injected into.
 fm_ssh() {
-  command ssh -T \
+  fm_require_alias
+  command ssh -F "$fm_ssh_config" -T \
     -o ClearAllForwardings=yes \
-    -o ConnectTimeout="$FM_CONNECT_TIMEOUT" \
-    -o ServerAliveInterval="$FM_KEEPALIVE_INTERVAL" \
-    -o ServerAliveCountMax="$FM_KEEPALIVE_COUNT" \
+    -o ConnectTimeout=10 \
+    -o ServerAliveInterval=15 \
+    -o ServerAliveCountMax=3 \
     -- "$FM_HOST" "$@"
 }
 
@@ -157,6 +160,7 @@ fm_ssh() {
 # "running":true for this exact session name is a refusal.
 fm_session_check() {
   command -v ssh >/dev/null 2>&1 || return "$FM_E_DEP"
+  fm_require_alias
   # stderr is left on the terminal on purpose: ssh auth/host-key errors and a
   # missing remote herdr are the diagnostics the user needs.
   fm_out=$(fm_ssh "$FM_HERDR_BIN" session list --json)

@@ -13,8 +13,7 @@ setup_sandbox() {
   export FAKE_LOG=$SANDBOX/calls.log
   : >"$FAKE_LOG"
   unset XDG_CONFIG_HOME PREFIX \
-    FM_CONFIG FM_HOST FM_SESSION FM_HERDR_BIN FM_CONNECT_TIMEOUT FM_KEEPALIVE_INTERVAL \
-    FM_KEEPALIVE_COUNT \
+    FM_CONFIG FM_HOST FM_SESSION FM_HERDR_BIN \
     FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_SESSION \
     FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT \
     FAKE_CHSH_FAIL FAKE_CHSH_NOOP
@@ -51,6 +50,8 @@ make_termux() {
 write_config() {
   export FM_CONFIG=$SANDBOX/fm.conf
   printf 'FM_HOST=ct\nFM_SESSION=work\n%s' "${1:-}" >"$FM_CONFIG"
+  mkdir -p "$HOME/.ssh"
+  printf 'Host ct\n  HostName ct110.twingate.test\n' >"$HOME/.ssh/config"
 }
 
 # Remove fixture commands so the "dependency missing" paths can be exercised.

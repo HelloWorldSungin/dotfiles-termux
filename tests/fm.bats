@@ -44,7 +44,7 @@ setup() {
   export FM_CONFIG=$SANDBOX/missing.conf
   run "$FM" config
   [ "$status" -eq 0 ]
-  [[ $output == *"not found"* && $output == *"FM_HOST=<unset>"* && $output == *"FM_CONNECT_TIMEOUT=10"* ]]
+  [[ $output == *"not found"* && $output == *"FM_HOST=<unset>"* && $output == *"FM_HERDR_BIN=herdr"* ]]
   [ ! -s "$FAKE_LOG" ]
 }
 
@@ -69,11 +69,11 @@ setup() {
 
   FM_HOST = "my-host"
 FM_SESSION='Work.1'
-FM_CONNECT_TIMEOUT=7
+FM_HERDR_BIN=~/.local/bin/herdr
 CFG
   run "$FM" config
   [ "$status" -eq 0 ]
-  [[ $output == *"FM_HOST=my-host"* && $output == *"FM_SESSION=Work.1"* && $output == *"FM_CONNECT_TIMEOUT=7"* ]]
+  [[ $output == *"FM_HOST=my-host"* && $output == *"FM_SESSION=Work.1"* && $output == *"FM_HERDR_BIN=~/.local/bin/herdr"* ]]
   FM_HOST=other run "$FM" config
   [[ $output == *"FM_HOST=other"* ]]
 }
@@ -150,14 +150,21 @@ CFG
   [ ! -s "$FAKE_LOG" ]
 }
 
-@test "numeric settings are range checked" {
+@test "explicit empty overrides fail before an SSH connection" {
   write_config
-  for pair in FM_CONNECT_TIMEOUT=0 FM_CONNECT_TIMEOUT=121 FM_KEEPALIVE_COUNT=x FM_KEEPALIVE_INTERVAL=1e3; do
-    run env "$pair" "$FM" config
+  for pair in FM_HOST= FM_SESSION= FM_HERDR_BIN= FM_CONFIG=; do
+    run env "$pair" "$FM" status
     [ "$status" -eq 2 ] || { echo "accepted: $pair"; return 1; }
+    [ ! -s "$FAKE_LOG" ]
   done
-  run env FM_CONNECT_TIMEOUT=120 "$FM" config
-  [ "$status" -eq 0 ]
+  run env FM_HOST= "$FM" attach
+  [ "$status" -eq 2 ]
+  run env FM_SESSION= "$FM" attach
+  [ "$status" -eq 2 ]
+  run env FM_CONFIG= "$FM" config
+  [ "$status" -eq 2 ]
+  [[ $output == *"FM_CONFIG is empty"* ]]
+  [ ! -s "$FAKE_LOG" ]
 }
 
 # --- status and attach safety boundary -----------------------------------
@@ -170,10 +177,52 @@ CFG
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
   line=$(calls)
   [[ $line == *'|-T|'* && $line == *'|--|ct|herdr|session|list|--json' ]]
+  [[ $line == *"|-F|$HOME/.ssh/config|"* ]]
   [[ $line == *'|ClearAllForwardings=yes|'* ]]
   [[ $line == *'|ConnectTimeout=10|'* && $line == *'|ServerAliveInterval=15|'* && $line == *'|ServerAliveCountMax=3|'* ]]
   refute grep -E '[|]-(R|L|D|W|N|f|g|M|O)([|]|[0-9A-Za-z])' "$FAKE_LOG"
   refute grep -Ei 'RemoteForward|LocalForward|DynamicForward|sshd|ProxyCommand' "$FAKE_LOG"
+}
+
+@test "status refuses an unknown or incomplete SSH alias before connection" {
+  write_config
+  FM_HOST=ct110.example run "$FM" status
+  [ "$status" -eq 2 ]
+  [ ! -s "$FAKE_LOG" ]
+  printf 'FM_HOST=unknown\nFM_SESSION=work\n' >"$FM_CONFIG"
+  run "$FM" status
+  [ "$status" -eq 2 ]
+  [ ! -s "$FAKE_LOG" ]
+  write_config
+  rm "$HOME/.ssh/config"
+  run "$FM" status
+  [ "$status" -eq 2 ]
+  [ ! -s "$FAKE_LOG" ]
+  printf 'Host *\n  HostName ct110.twingate.test\n' >"$HOME/.ssh/config"
+  run "$FM" status
+  [ "$status" -eq 2 ]
+  [ ! -s "$FAKE_LOG" ]
+  printf 'Host ct\n  User device\n' >"$HOME/.ssh/config"
+  run "$FM" status
+  [ "$status" -eq 2 ]
+  [ ! -s "$FAKE_LOG" ]
+  printf 'Host ct\n  HostName %%h\n' >"$HOME/.ssh/config"
+  run "$FM" status
+  [ "$status" -eq 2 ]
+  [ ! -s "$FAKE_LOG" ]
+  printf 'Host ct\n  HostName <twingate-resource-address>\n' >"$HOME/.ssh/config"
+  run "$FM" status
+  [ "$status" -eq 2 ]
+  [ ! -s "$FAKE_LOG" ]
+}
+
+@test "status accepts a dotted explicit alias through the device SSH config" {
+  write_config
+  printf 'Host ct110.example\n  HostName ct110.twingate.test\n  User device\n' >"$HOME/.ssh/config"
+  FM_HOST=ct110.example run "$FM" status
+  [ "$status" -eq 0 ]
+  [[ $output == *"session work on ct110.example: running"* ]]
+  [[ $(calls) == *"|-F|$HOME/.ssh/config|"*'|--|ct110.example|herdr|session|list|--json' ]]
 }
 
 @test "status refuses stopped, malformed and different-session answers" {

@@ -8,6 +8,3 @@ Host <alias>
   User <user>
   IdentityFile ~/.ssh/<device-key>
   IdentitiesOnly yes
-  # Detect a dead link quickly during the read-only status check.
-  ServerAliveInterval 15
-  ServerAliveCountMax 3

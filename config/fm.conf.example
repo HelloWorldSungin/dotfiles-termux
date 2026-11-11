@@ -3,7 +3,8 @@
 # real host names out of the repository.
 #
 # Format: KEY=VALUE, one per line, '#' comments. It is parsed, never sourced, so
-# nothing in it is executed. Environment variables of the same name override it.
+# nothing in it is executed. Environment variables of the same name override it,
+# including explicitly empty values.
 
 # SSH alias of the host (a Host entry in ~/.ssh/config). Required.
 #FM_HOST=
@@ -15,8 +16,3 @@
 # Path or name of herdr on the host when it is not on a non-interactive PATH
 # (for example ~/.local/bin/herdr). Optional.
 #FM_HERDR_BIN=herdr
-
-# SSH transport tuning (seconds / counts). Optional; defaults shown.
-#FM_CONNECT_TIMEOUT=10
-#FM_KEEPALIVE_INTERVAL=15
-#FM_KEEPALIVE_COUNT=3

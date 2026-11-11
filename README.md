@@ -38,7 +38,7 @@ Existing files are preserved: only the marked block is replaced or removed, the 
 
 If Termux `chsh` is missing, fails, or does not persist an executable zsh target, bootstrap finishes the other safe setup steps but exits 1 with a zsh setup warning. Install or repair `termux-tools`, then rerun bootstrap; a successful rerun leaves the completed steps unchanged.
 
-Then edit `~/.config/fm/config` (it stays on the device, untracked) and add an alias to `~/.ssh/config` using [config/ssh_config.example](config/ssh_config.example) as a template.
+Then edit `~/.config/fm/config` (it stays on the device, untracked) and add an exact, one-name `Host` stanza with a literal `HostName` to `~/.ssh/config` using [config/ssh_config.example](config/ssh_config.example) as a template. `fm status` refuses an alias without that explicit route before connecting. The local SSH config supplies the route; source checks cannot establish that a real connection traverses Twingate or authenticates CT110.
 
 ## Using fm
 
