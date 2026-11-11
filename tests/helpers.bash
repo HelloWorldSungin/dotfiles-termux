@@ -14,8 +14,8 @@ setup_sandbox() {
   : >"$FAKE_LOG"
   unset XDG_CONFIG_HOME PREFIX \
     FM_CONFIG FM_HOST FM_SESSION FM_HERDR_BIN FM_CONNECT_TIMEOUT FM_KEEPALIVE_INTERVAL \
-    FM_KEEPALIVE_COUNT FM_RECONNECT_ATTEMPTS FM_RECONNECT_DELAY \
-    FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_ATTACH_SCRIPT FAKE_DATE_SCRIPT FAKE_SESSION \
+    FM_KEEPALIVE_COUNT \
+    FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_SESSION \
     FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT
   # Resolve the shell under test (dash by default, bash via FM_TEST_SH=bash) and
   # expose it as plain "sh" so shebangs and `exec sh` use it.
@@ -55,10 +55,9 @@ hide_fixture() {
   for name in "$@"; do rm -f "${FIXTURES:?}/${name:?}"; done
 }
 
-# Reset the fake-call log and per-call counters between phases of one test.
+# Reset the fake-call log between phases of one test.
 reset_fakes() {
   : >"$FAKE_LOG"
-  rm -f "${FAKE_STATE:?}"/*.count
 }
 
 # Lines of the call log, one per fake invocation.

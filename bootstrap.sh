@@ -14,7 +14,7 @@
 #
 # What it never does: install Android apps, create or copy SSH keys, edit
 # ~/.ssh, touch any host, open ports, or run outside Termux.
-# Existing files are preserved: only the marked block is replaced, the first
+# Existing files are preserved: only the marked block is replaced or removed, the first
 # change to a file leaves a <file>.dotfiles-termux.bak copy, symlinked targets
 # are skipped, and a second run changes nothing.
 
@@ -141,12 +141,37 @@ apply_block() {
   else
     nb=$(grep -c -x -F -e "$BEGIN_MARK" "$target" || true)
     ne=$(grep -c -x -F -e "$END_MARK" "$target" || true)
-    if [ "$nb" -eq 0 ] && [ "$ne" -eq 0 ]; then
-      if [ -n "$conflict" ] && grep -Eq "$conflict" "$target"; then
+    if [ "$nb" -eq 1 ] && [ "$ne" -eq 1 ]; then
+      bl=$(grep -n -x -F -e "$BEGIN_MARK" "$target" | cut -d: -f1)
+      el=$(grep -n -x -F -e "$END_MARK" "$target" | cut -d: -f1)
+      if [ "$bl" -ge "$el" ]; then
+        warn "$target has misordered markers; leaving it untouched. Fix or delete the block by hand."
+        skipped=$((skipped + 1))
+        return 0
+      fi
+    elif [ "$nb" -ne 0 ] || [ "$ne" -ne 0 ]; then
+      warn "$target has unbalanced dotfiles-termux markers; leaving it untouched. Fix or delete the block by hand."
+      skipped=$((skipped + 1))
+      return 0
+    fi
+    if [ -n "$conflict" ] && awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v re="$conflict" '
+      $0 == b { inside = 1; next }
+      $0 == e { inside = 0; next }
+      !inside && $0 ~ re { found = 1 }
+      END { exit !found }
+    ' "$target"; then
+      if [ "$nb" -eq 0 ]; then
         warn "$target already sets a conflicting option outside the managed block; keeping yours, not adding ours"
         skipped=$((skipped + 1))
         return 0
       fi
+      warn "$target already sets a conflicting option outside the managed block; removing ours and keeping yours"
+      awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+        $0 == b { inside = 1; next }
+        $0 == e { inside = 0; next }
+        !inside { print }
+      ' "$target" >"$cand" || return 1
+    elif [ "$nb" -eq 0 ]; then
       {
         cat "$target"
         if [ -s "$target" ]; then
@@ -155,23 +180,12 @@ apply_block() {
         fi
         cat "$block"
       } >"$cand"
-    elif [ "$nb" -eq 1 ] && [ "$ne" -eq 1 ]; then
-      bl=$(grep -n -x -F -e "$BEGIN_MARK" "$target" | cut -d: -f1)
-      el=$(grep -n -x -F -e "$END_MARK" "$target" | cut -d: -f1)
-      if [ "$bl" -ge "$el" ]; then
-        warn "$target has misordered markers; leaving it untouched. Fix or delete the block by hand."
-        skipped=$((skipped + 1))
-        return 0
-      fi
+    else
       awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v blk="$block" '
         $0 == b && !done { while ((getline l < blk) > 0) print l; skipping = 1; next }
         skipping { if ($0 == e) { skipping = 0; done = 1 } ; next }
         { print }
       ' "$target" >"$cand" || return 1
-    else
-      warn "$target has unbalanced dotfiles-termux markers; leaving it untouched. Fix or delete the block by hand."
-      skipped=$((skipped + 1))
-      return 0
     fi
   fi
 

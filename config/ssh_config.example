@@ -8,10 +8,6 @@ Host <alias>
   User <user>
   IdentityFile ~/.ssh/<device-key>
   IdentitiesOnly yes
-  # Detect a dead link quickly so fm can reconnect (fm also passes these).
+  # Detect a dead link quickly during the read-only status check.
   ServerAliveInterval 15
   ServerAliveCountMax 3
-  # Optional connection reuse; remove if a stale master ever causes trouble.
-  #ControlMaster auto
-  #ControlPath ~/.ssh/cm-%C
-  #ControlPersist 10m

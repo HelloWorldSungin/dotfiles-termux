@@ -1,6 +1,6 @@
 # One-device tracer: attach and clipboard
 
-**Status: NOT RUN on any device.** Everything below is a procedure to execute, not a result. Do not copy a result into the README or a PR description unless you actually observed it, on the device named in the row.
+**Status: NOT RUN on any device.** Attach-dependent checks are **BLOCKED** until Herdr has a supported atomic attach-only capability and `fm attach` uses it. Everything below is a procedure to execute, not a result. Do not copy a result into the README or a PR description unless you actually observed it, on the device named in the row.
 
 Source CI (`make check`) never counts as a pass for any step here. It runs against fakes and cannot see Android, Termux, a real SSH link or Herdr.
 
@@ -10,9 +10,9 @@ This procedure touches a real device and a real host. Before starting, you need 
 
 - [ ] setting up the device (Termux, Termux:API, Twingate, `bootstrap.sh`);
 - [ ] creating a device SSH key and enrolling its public half on the host (host security change);
-- [ ] using an existing Herdr session on the host for the attach checks.
+- [ ] using an existing Herdr session on the host for status and future attach checks.
 
-Starting, stopping or creating Herdr sessions is **not** part of the tracer. If the session you want does not exist, stop and ask the host owner; `fm` will refuse and that refusal is itself test T6.
+Starting, stopping or creating Herdr sessions is **not** part of the tracer. If the session you want does not exist, stop and ask the host owner. The current `fm attach` always refuses without SSH, even for a running session.
 
 Pick **one** device for the first pass. Record its name, Android and Termux versions, the keyboard in use, and whether it is on the Fold cover screen, Fold DeX, or the Xiaomi Pad 8 Pro.
 
@@ -49,15 +49,13 @@ echo two  café ✓
 - **D1** `printf 'hello \xe2\x9c\x93\n' | fm clip set`, then paste in an Android app. Needs the Termux:API app; if `fm clip` reports it is missing, install it by hand and retry.
 - **D2** Copy text in an Android app, run `fm clip get`. Record whether it works with Termux in the foreground and what happens in the background (Android restricts background clipboard reads).
 
-### E. Attach (needs the gate above)
+### E. Status and attach (needs the gate above)
 
-- **E1** `fm config` shows your host and session. `fm status` prints `running`.
-- **E2** `fm attach`. Expect: you land in the *existing* Herdr UI with the same workspaces the host shows. Record anything that looks like a fresh/empty session.
-- **E3** Detach with `Ctrl+B q`. Expect: `fm` exits 0 and the session keeps running. `fm attach` again returns to it.
-- **E4** Reconnect: while attached, toggle airplane mode on for about 10 seconds, then off. Expect: `fm` prints a reconnect message and re-attaches within the attempt budget. Record the time and whether the session state survived. Then repeat with the Twingate app disconnected.
-- **E5** Inside Herdr, open a pane with `sleep 60` and press Ctrl+C. Expect: interrupted, not copied.
+- **E1** `fm config` shows your host and session. With separate host access permission, `fm status` should print `running` for an existing running session.
+- **E2** `fm attach` currently exits 6 with an unsupported atomic attach-only message and makes no SSH call. Record this local refusal; it does not prove real host behavior.
+- **E3-E5 BLOCKED:** landing in the existing Herdr UI, detach and reattach, network reconnect, and Ctrl+C inside Herdr require an implemented and reviewed atomic attach-only capability. Do not run them with a launch-or-attach workaround.
 
-### F. Clipboard: Herdr to Android (needs E)
+### F. Clipboard: Herdr to Android (BLOCKED until E3-E5 can run)
 
 Each step ends by pasting in a different Android app (Keep, Chrome address bar, a messaging app) and comparing the text exactly.
 
@@ -68,16 +66,15 @@ Each step ends by pasting in a different Android app (Keep, Chrome address bar, 
 - **F5** Security check, read side: in a Herdr pane run `printf '\033]52;c;?\a'`. Expect: the Android clipboard is **not** echoed back into the terminal. Record what appears.
 - **F6** If F1 to F3 fail: try Termux's own text selection on the visible screen, then `fm clip set`. Record which fallback works.
 
-### G. Keyboard and paste inside Herdr (needs E)
+### G. Keyboard and paste inside Herdr (BLOCKED until E3-E5 can run)
 
 - **G1** Repeat C1/C2 with the Herdr pane focused (shell pane, then an agent prompt). Record each paste method's result.
 - **G2** Repeat B2 in a Herdr pane running `cat -v`: Ctrl+V must show `^V`, not trigger a paste or an image upload.
 
-### T6. Refusal and no-creation (needs the gate; host owner assists)
+### T6. Refusal and no-creation
 
-- **T6a** On the host, record `herdr session list` before. On the device set `FM_SESSION=no-such-session` and run `fm attach`. Expect: exit 3, the message "not running", no attach.
-- **T6b** On the host, run `herdr session list` again. Expect: identical to before, with no new session.
-- Do not stop or start the real session to test this. If you need a stopped-session case, ask the host owner for a throwaway named session.
+- **T6a** With `FM_SESSION=no-such-session`, run `fm attach`. Expect: exit 6 and the same unsupported-capability result as E2; it makes no SSH call, regardless of session name.
+- **T6b BLOCKED:** once atomic attach-only is implemented, compare `herdr session list` before and after a missing-session refusal with the host owner. Expect: no new session. Do not stop or start the real session for this test.
 
 ## Test matrix
 
@@ -94,18 +91,12 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 | C1-C2 paste: Ctrl+Shift+V | NOT RUN | NOT RUN | NOT RUN |
 | C1-C2 paste: mouse right-click | n/a | NOT RUN | NOT RUN |
 | D1-D2 `fm clip` set/get | NOT RUN | NOT RUN | NOT RUN |
-| E1-E3 status, attach, detach, reattach | NOT RUN | NOT RUN | NOT RUN |
-| E4 reconnect after network loss | NOT RUN | NOT RUN | NOT RUN |
-| E5 Ctrl+C inside Herdr | NOT RUN | NOT RUN | NOT RUN |
-| F1 OSC 52 from a pane app | NOT RUN | NOT RUN | NOT RUN |
-| F2 mouse/touch select copies | NOT RUN | NOT RUN | NOT RUN |
-| F3 Herdr copy mode copies | NOT RUN | NOT RUN | NOT RUN |
-| F4 large, multi-line, Unicode | NOT RUN | NOT RUN | NOT RUN |
-| F5 OSC 52 read is not answered | NOT RUN | NOT RUN | NOT RUN |
-| F6 fallback works if OSC 52 fails | NOT RUN | NOT RUN | NOT RUN |
-| G1 paste into Herdr panes | NOT RUN | NOT RUN | NOT RUN |
-| G2 Ctrl+V in Herdr is not a paste | NOT RUN | NOT RUN | NOT RUN |
-| T6 refusal, no session created | NOT RUN | NOT RUN | NOT RUN |
+| E1 status, E2 attach refusal | NOT RUN | NOT RUN | NOT RUN |
+| E3-E5 attach, detach, reconnect, remote Ctrl+C | BLOCKED | BLOCKED | BLOCKED |
+| F1-F6 OSC 52 and Herdr clipboard | BLOCKED | BLOCKED | BLOCKED |
+| G1-G2 paste and Ctrl+V inside Herdr | BLOCKED | BLOCKED | BLOCKED |
+| T6a attach refusal | NOT RUN | NOT RUN | NOT RUN |
+| T6b no-creation after future attach implementation | BLOCKED | BLOCKED | BLOCKED |
 
 Source and CI status is separate and lives in the pull request checks. It never fills a cell above.
 

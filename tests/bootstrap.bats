@@ -2,6 +2,7 @@
 
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 load helpers
+ZSH_BIN=$(command -v zsh || true)
 
 setup() {
   setup_sandbox
@@ -255,6 +256,30 @@ RC
   [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
 }
 
+@test "an unmanaged extra-keys setting added around the managed block wins on rerun" {
+  make_termux
+  boot
+  [ "$status" -eq 0 ]
+  managed=$(cat "$HOME/.termux/termux.properties")
+  for position in before after; do
+    if [ "$position" = before ]; then
+      printf 'bell-character=ignore\nextra-keys = [["ESC"]]\n%s\n' "$managed" >"$HOME/.termux/termux.properties"
+    else
+      printf 'bell-character=ignore\n%s\nextra-keys = [["ESC"]]\n' "$managed" >"$HOME/.termux/termux.properties"
+    fi
+    reset_fakes
+    boot
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^extra-keys' "$HOME/.termux/termux.properties")" -eq 1 ]
+    [ "$(cat "$HOME/.termux/termux.properties")" = $'bell-character=ignore\nextra-keys = [["ESC"]]' ]
+    [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+    [ "$(count_calls '^pkg ')" -eq 0 ]
+    boot
+    [ "$status" -eq 0 ]
+    [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+  done
+}
+
 @test "an existing fm config is never overwritten or modified" {
   make_termux
   mkdir -p "$HOME/.config/fm"
@@ -313,8 +338,7 @@ RC
 # --- the installed zsh config -----------------------------------------------------------
 
 @test "the generated ~/.zshrc puts fm on PATH under zsh, once" {
-  command -v zsh >/dev/null || skip "zsh not installed"
-  ZSH_BIN=$(command -v zsh)
+  [ -n "$ZSH_BIN" ] || skip "zsh not installed"
   make_termux
   boot
   [ "$status" -eq 0 ]
@@ -330,7 +354,47 @@ RC
   [ "${lines[2]}" = "$REPO/bin/fm" ]
 }
 
-@test "the zsh config leaves Ctrl+C, Ctrl+V and terminal modes alone" {
-  refute grep -nE 'bindkey|stty|setopt|ssh-agent|intr|lnext|quotedinsert|bracketed' "$REPO/config/zshrc"
-  refute grep -nE 'bindkey|stty|intr|lnext|shortcut\.' "$REPO/config/termux.properties"
+@test "the installed zsh config preserves terminal modes and key bindings" {
+  [ -n "$ZSH_BIN" ] || skip "zsh not installed"
+  command -v script >/dev/null || skip "script not installed"
+  make_termux
+  boot
+  [ "$status" -eq 0 ]
+  cat >"$SANDBOX/probe.zsh" <<'PROBE'
+before_tty=$(stty -g) || exit 1
+before_keys=$(bindkey -L) || exit 1
+. "$HOME/.zshrc" || exit 1
+after_tty=$(stty -g) || exit 1
+after_keys=$(bindkey -L) || exit 1
+[[ $before_tty == $after_tty && $before_keys == $after_keys ]] || exit 1
+print -r -- preserved
+PROBE
+  run script -q -e -c "$ZSH_BIN -f -i $SANDBOX/probe.zsh" /dev/null
+  [ "$status" -eq 0 ]
+  [[ $output == *preserved* ]]
+}
+
+@test "installed extra keys expose CTRL without configuring a copy shortcut" {
+  make_termux
+  boot
+  [ "$status" -eq 0 ]
+  python3 - "$HOME/.termux/termux.properties" <<'PY'
+import ast
+import sys
+
+properties = {}
+for line in open(sys.argv[1], encoding="utf-8"):
+    line = line.strip()
+    if not line or line.startswith("#"):
+        continue
+    key, value = (part.strip() for part in line.split("=", 1))
+    assert key not in properties
+    properties[key] = value
+assert set(properties) == {"extra-keys"}
+keys = ast.literal_eval(properties["extra-keys"])
+assert keys == [
+    ["ESC", "/", "-", "HOME", "UP", "END", "PGUP"],
+    ["TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN"],
+]
+PY
 }

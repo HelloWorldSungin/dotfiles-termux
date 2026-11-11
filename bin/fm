@@ -24,14 +24,14 @@ usage() {
 usage: fm <command> [args]
 
 commands:
-  attach    attach to the already-running Herdr session over SSH (reconnects on drop)
+  attach    report unavailable until Herdr supports atomic attach-only
   status    report whether the configured Herdr session is running (read-only)
   clip      get|set the Android clipboard through Termux:API (local fallback)
   config    print the resolved configuration (no network)
   help      show this help
 
 Config: ${XDG_CONFIG_HOME:-~/.config}/fm/config (override with FM_CONFIG).
-Exit codes: 0 ok, 1 failure, 2 usage/config, 3 remote refused, 4 connection, 5 missing dependency.
+Exit codes: 0 ok, 1 failure, 2 usage/config, 3 remote refused, 4 connection, 5 missing dependency, 6 unsupported.
 USAGE
 }
 

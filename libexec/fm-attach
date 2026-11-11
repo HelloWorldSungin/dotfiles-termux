@@ -1,14 +1,5 @@
 # shellcheck shell=sh
-# fm attach: attach to the already-running Herdr session on FM_HOST.
-#
-# Safety contract (tested in tests/fm.bats):
-#   * only two remote commands are ever issued, both fixed words:
-#       herdr session list --json            (read-only existence check)
-#       herdr session attach <validated name> (only after the check says running)
-#   * a stopped/missing session is a refusal (exit 3), never a start
-#   * no reverse or local forwarding, no listener, no daemon
-#   * on a dropped connection (ssh exit 255) the check is repeated before every
-#     re-attach, so a session that stopped meanwhile is not recreated
+# fm attach: refuse until Herdr supports atomic attach to a running session.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
@@ -16,41 +7,4 @@ set -u
 [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "attach takes no arguments (configure FM_HOST and FM_SESSION)"
 fm_load_config
 fm_require_target
-fm_require_cmd ssh "Termux: pkg install openssh"
-
-# An attach that ran at least this long counts as a healthy session, so the
-# retry budget only limits consecutive failures, not total lifetime drops.
-healthy_seconds=60
-attempt=0
-while :; do
-  fm_session_check
-  rc=$?
-  lost=0
-  case $rc in
-    0)
-      started=$(date +%s)
-      fm_ssh tty "$FM_HERDR_BIN" session attach "$FM_SESSION"
-      rc=$?
-      ended=$(date +%s)
-      case $rc in
-        0) exit 0 ;;
-        255) lost=1 ;;
-        *)
-          [ "$rc" -le 128 ] || exit "$rc"
-          fm_die "$FM_E_FAIL" "herdr attach exited with status $rc"
-          ;;
-      esac
-      if [ $((ended - started)) -ge "$healthy_seconds" ]; then attempt=0; fi
-      ;;
-    "$FM_E_CONNECT") lost=1 ;;
-    *) fm_die "$rc" "$(fm_explain_check "$rc")" ;;
-  esac
-  if [ "$lost" -eq 1 ]; then
-    if [ "$attempt" -ge "$FM_RECONNECT_ATTEMPTS" ]; then
-      fm_die "$FM_E_CONNECT" "connection to $FM_HOST failed after $attempt reconnect attempt(s)"
-    fi
-    attempt=$((attempt + 1))
-    fm_warn "connection to $FM_HOST lost; reconnecting in ${FM_RECONNECT_DELAY}s (attempt $attempt/$FM_RECONNECT_ATTEMPTS, Ctrl+C to stop)"
-    sleep "$FM_RECONNECT_DELAY"
-  fi
-done
+fm_die "$FM_E_UNSUPPORTED" "attach unavailable: Herdr has no supported atomic attach-only command; launch-or-attach could start a session"

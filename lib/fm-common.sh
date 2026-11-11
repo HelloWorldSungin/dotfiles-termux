@@ -11,12 +11,9 @@ FM_E_OK=0
 FM_E_FAIL=1       # unexpected failure
 FM_E_USAGE=2      # bad arguments or bad/missing configuration
 FM_E_REMOTE=3     # remote precondition failed (session not running, herdr missing)
-FM_E_CONNECT=4    # SSH transport failure (ssh exit 255) after the retry budget
+FM_E_CONNECT=4    # SSH transport failure (ssh exit 255)
 FM_E_DEP=5        # missing local dependency (ssh, Termux:API)
-
-fm_warn() {
-  printf 'fm: %s\n' "$*" >&2
-}
+FM_E_UNSUPPORTED=6 # attach-only capability is unavailable
 
 fm_die() {
   fm_code=$1
@@ -57,7 +54,7 @@ fm_unquote() {
 # loudly. Missing required keys are left empty; fm_require_target checks them.
 fm_load_config() {
   fm_cfg=$(fm_config_path)
-  fm_f_host='' fm_f_session='' fm_f_herdr='' fm_f_ct='' fm_f_ki='' fm_f_kc='' fm_f_ra='' fm_f_rd=''
+  fm_f_host='' fm_f_session='' fm_f_herdr='' fm_f_ct='' fm_f_ki='' fm_f_kc=''
   if [ -e "$fm_cfg" ]; then
     [ -f "$fm_cfg" ] && [ -r "$fm_cfg" ] || fm_die "$FM_E_USAGE" "config is not a readable file: $fm_cfg"
     fm_n=0
@@ -78,8 +75,6 @@ fm_load_config() {
         FM_CONNECT_TIMEOUT) fm_f_ct=$fm_val ;;
         FM_KEEPALIVE_INTERVAL) fm_f_ki=$fm_val ;;
         FM_KEEPALIVE_COUNT) fm_f_kc=$fm_val ;;
-        FM_RECONNECT_ATTEMPTS) fm_f_ra=$fm_val ;;
-        FM_RECONNECT_DELAY) fm_f_rd=$fm_val ;;
         *) fm_die "$FM_E_USAGE" "$fm_cfg:$fm_n: unknown key '$fm_key'" ;;
       esac
     done <"$fm_cfg"
@@ -90,8 +85,6 @@ fm_load_config() {
   FM_CONNECT_TIMEOUT=${FM_CONNECT_TIMEOUT:-${fm_f_ct:-10}}
   FM_KEEPALIVE_INTERVAL=${FM_KEEPALIVE_INTERVAL:-${fm_f_ki:-15}}
   FM_KEEPALIVE_COUNT=${FM_KEEPALIVE_COUNT:-${fm_f_kc:-3}}
-  FM_RECONNECT_ATTEMPTS=${FM_RECONNECT_ATTEMPTS:-${fm_f_ra:-5}}
-  FM_RECONNECT_DELAY=${FM_RECONNECT_DELAY:-${fm_f_rd:-3}}
   fm_validate_config
 }
 
@@ -107,8 +100,8 @@ fm_check_int() {
 fm_validate_config() {
   if [ -n "$FM_HOST" ]; then
     case $FM_HOST in
-      [!A-Za-z0-9]* | *[!A-Za-z0-9._@-]*)
-        fm_die "$FM_E_USAGE" "FM_HOST must be an SSH alias or user@host (letters, digits, . _ @ -, starting with a letter or digit)" ;;
+      [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*)
+        fm_die "$FM_E_USAGE" "FM_HOST must be an SSH alias (letters, digits, . _ -, starting with a letter or digit)" ;;
     esac
   fi
   if [ -n "$FM_SESSION" ]; then
@@ -127,8 +120,6 @@ fm_validate_config() {
   fm_check_int FM_CONNECT_TIMEOUT "$FM_CONNECT_TIMEOUT" 1 120
   fm_check_int FM_KEEPALIVE_INTERVAL "$FM_KEEPALIVE_INTERVAL" 1 300
   fm_check_int FM_KEEPALIVE_COUNT "$FM_KEEPALIVE_COUNT" 1 20
-  fm_check_int FM_RECONNECT_ATTEMPTS "$FM_RECONNECT_ATTEMPTS" 0 50
-  fm_check_int FM_RECONNECT_DELAY "$FM_RECONNECT_DELAY" 1 60
 }
 
 fm_require_target() {
@@ -141,7 +132,7 @@ fm_require_cmd() {
   command -v "$1" >/dev/null 2>&1 || fm_die "$FM_E_DEP" "$1 not found. $2"
 }
 
-# fm_ssh tty|notty REMOTE_WORD...
+# fm_ssh REMOTE_WORD...
 # Single place where ssh is invoked for the host. Flags that matter:
 #   --                       the host can never be parsed as an ssh option
 #   ClearAllForwardings=yes  a Local/Remote/DynamicForward in the user's ssh
@@ -149,10 +140,7 @@ fm_require_cmd() {
 # Remote words are limited to the validated charsets above, so ssh's
 # space-joined remote command string cannot be split or injected into.
 fm_ssh() {
-  fm_mode=$1
-  shift
-  if [ "$fm_mode" = tty ]; then fm_tty=-t; else fm_tty=-T; fi
-  command ssh "$fm_tty" \
+  command ssh -T \
     -o ClearAllForwardings=yes \
     -o ConnectTimeout="$FM_CONNECT_TIMEOUT" \
     -o ServerAliveInterval="$FM_KEEPALIVE_INTERVAL" \
@@ -164,16 +152,14 @@ fm_ssh() {
 # Prints nothing. Returns 0 running, 3 not running or unusable answer,
 # 4 SSH transport failure, 5 no ssh binary.
 #
-# Why this exists: `herdr session attach <name>` is launch-or-attach in Herdr
-# 0.9.x (it starts a server for a stopped session). `herdr session list --json`
-# only reads the session directory and probes the API socket, so it is the
-# safe existence check. The answer is parsed fail-closed: anything that is not
-# a clear "running":true for this exact session name is a refusal.
+# `herdr session list --json` reads the session directory and probes the API
+# socket. The answer is parsed fail-closed: anything that is not a clear
+# "running":true for this exact session name is a refusal.
 fm_session_check() {
   command -v ssh >/dev/null 2>&1 || return "$FM_E_DEP"
   # stderr is left on the terminal on purpose: ssh auth/host-key errors and a
   # missing remote herdr are the diagnostics the user needs.
-  fm_out=$(fm_ssh notty "$FM_HERDR_BIN" session list --json)
+  fm_out=$(fm_ssh "$FM_HERDR_BIN" session list --json)
   fm_rc=$?
   [ "$fm_rc" -ne 255 ] || return "$FM_E_CONNECT"
   [ "$fm_rc" -eq 0 ] || return "$FM_E_REMOTE"
@@ -188,7 +174,7 @@ fm_session_check() {
 # fm_explain_check CODE: human message for a fm_session_check result.
 fm_explain_check() {
   case $1 in
-    "$FM_E_REMOTE") printf 'Herdr session "%s" on %s is not running (or herdr could not be queried). fm never starts or creates sessions; start it on the host first.' "$FM_SESSION" "$FM_HOST" ;;
+    "$FM_E_REMOTE") printf 'Herdr session "%s" on %s is not running (or herdr could not be queried). fm never starts or creates sessions; ask the host owner to check it.' "$FM_SESSION" "$FM_HOST" ;;
     "$FM_E_CONNECT") printf 'could not reach %s over SSH' "$FM_HOST" ;;
     "$FM_E_DEP") printf 'ssh not found (Termux: pkg install openssh)' ;;
     *) printf 'unexpected error (%s)' "$1" ;;

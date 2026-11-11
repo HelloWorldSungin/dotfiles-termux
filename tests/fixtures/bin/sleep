@@ -1,3 +1,0 @@
-#!/bin/sh
-# Fake sleep: record, do not wait.
-echo "sleep $*" >>"${FAKE_LOG:?}"
