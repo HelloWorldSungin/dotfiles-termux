@@ -20,21 +20,34 @@ snapshot() {
 }
 
 assert_user_properties() {
-  python3 - "$HOME/.termux/termux.properties" <<'PY'
+  if [ "$#" -eq 0 ]; then expected='[["ESC"]]'; else expected=$1; fi
+  python3 - "$HOME/.termux/termux.properties" "$expected" <<'PY'
 import ast
 import sys
 
 properties = {}
 for line in open(sys.argv[1], encoding="utf-8"):
-    line = line.strip()
-    if not line or line.startswith("#"):
+    line = line.rstrip("\r\n").lstrip()
+    if not line or line.startswith(("#", "!")):
         continue
-    key, value = (part.strip() for part in line.split("=", 1))
+    for index, char in enumerate(line):
+        if char in "=: \t\f":
+            break
+    else:
+        index = len(line)
+    key = line[:index]
+    value = line[index:].lstrip()
+    if value.startswith(("=", ":")):
+        value = value[1:].lstrip()
+    value = value.rstrip("\r\n")
     assert key not in properties
     properties[key] = value
 assert set(properties) == {"bell-character", "extra-keys"}
 assert properties["bell-character"] == "ignore"
-assert ast.literal_eval(properties["extra-keys"]) == [["ESC"]]
+if sys.argv[2]:
+    assert ast.literal_eval(properties["extra-keys"]) == ast.literal_eval(sys.argv[2])
+else:
+    assert properties["extra-keys"] == ""
 PY
 }
 
@@ -335,28 +348,57 @@ RC
   [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
 }
 
+@test "colon, whitespace and bare extra-keys settings win on a fresh run" {
+  make_termux
+  mkdir -p "$HOME/.termux"
+  for syntax in colon whitespace tab bare; do
+    case $syntax in
+      colon) user_line='extra-keys: [["ESC"]]'; expected='[["ESC"]]' ;;
+      whitespace) user_line='extra-keys    [["ESC"]]'; expected='[["ESC"]]' ;;
+      tab) user_line=$'\textra-keys\t[["ESC"]]'; expected='[["ESC"]]' ;;
+      bare) user_line='extra-keys'; expected='' ;;
+    esac
+    printf 'bell-character=ignore\n%s\n' "$user_line" >"$HOME/.termux/termux.properties"
+    reset_fakes
+    boot
+    [ "$status" -eq 0 ]
+    [[ $output == *"conflicting option"* ]]
+    assert_user_properties "$expected"
+    [ "$(cat "$HOME/.termux/termux.properties")" = $'bell-character=ignore\n'"$user_line" ]
+    [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
+  done
+}
+
 @test "an unmanaged extra-keys setting added around the managed block wins on rerun" {
   make_termux
   boot
   [ "$status" -eq 0 ]
   managed=$(cat "$HOME/.termux/termux.properties")
-  for position in before after; do
-    if [ "$position" = before ]; then
-      printf 'bell-character=ignore\nextra-keys = [["ESC"]]\n%s\n' "$managed" >"$HOME/.termux/termux.properties"
-    else
-      printf 'bell-character=ignore\n%s\nextra-keys = [["ESC"]]\n' "$managed" >"$HOME/.termux/termux.properties"
-    fi
-    reset_fakes
-    boot
-    [ "$status" -eq 0 ]
-    [ "$(grep -c '^extra-keys' "$HOME/.termux/termux.properties")" -eq 1 ]
-    assert_user_properties
-    [ "$(cat "$HOME/.termux/termux.properties")" = $'bell-character=ignore\nextra-keys = [["ESC"]]' ]
-    [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
-    [ "$(count_calls '^pkg ')" -eq 0 ]
-    boot
-    [ "$status" -eq 0 ]
-    [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+  for syntax in equals colon whitespace tab bare; do
+    case $syntax in
+      equals) user_line='extra-keys = [["ESC"]]'; expected='[["ESC"]]' ;;
+      colon) user_line='extra-keys: [["ESC"]]'; expected='[["ESC"]]' ;;
+      whitespace) user_line='extra-keys    [["ESC"]]'; expected='[["ESC"]]' ;;
+      tab) user_line=$'\textra-keys\t[["ESC"]]'; expected='[["ESC"]]' ;;
+      bare) user_line='extra-keys'; expected='' ;;
+    esac
+    for position in before after; do
+      if [ "$position" = before ]; then
+        printf 'bell-character=ignore\n%s\n%s\n' "$user_line" "$managed" >"$HOME/.termux/termux.properties"
+      else
+        printf 'bell-character=ignore\n%s\n%s\n' "$managed" "$user_line" >"$HOME/.termux/termux.properties"
+      fi
+      reset_fakes
+      boot
+      [ "$status" -eq 0 ]
+      assert_user_properties "$expected"
+      [ "$(cat "$HOME/.termux/termux.properties")" = $'bell-character=ignore\n'"$user_line" ]
+      [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+      [ "$(count_calls '^pkg ')" -eq 0 ]
+      boot
+      [ "$status" -eq 0 ]
+      [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+    done
   done
 }
 

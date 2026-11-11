@@ -251,7 +251,7 @@ step_properties() {
     printf '%s\n' "$END_MARK"
   } >"$blk"
   before=$(fingerprint "$HOME/.termux/termux.properties")
-  apply_block "$HOME/.termux/termux.properties" "$blk" '^[[:space:]]*extra-keys[[:space:]]*=' ||
+  apply_block "$HOME/.termux/termux.properties" "$blk" '^[[:space:]]*extra-keys([[:space:]:=]|$)' ||
     die "$EX_FAIL" "could not update ~/.termux/termux.properties"
   after=$(fingerprint "$HOME/.termux/termux.properties")
   if [ "$dry_run" -eq 0 ] && [ "$before" != "$after" ] && command -v termux-reload-settings >/dev/null 2>&1; then
