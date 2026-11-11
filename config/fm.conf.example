@@ -3,11 +3,17 @@
 # real host names out of the repository.
 #
 # Format: KEY=VALUE, one per line, '#' comments. It is parsed, never sourced, so
-# nothing in it is executed. Environment variables of the same name override it,
-# including explicitly empty values.
+# nothing in it is executed. FM_CONFIG, FM_HOST, FM_SESSION and FM_HERDR_BIN
+# accept environment overrides; an explicitly empty override is not ignored.
 
-# SSH alias of the host (a Host entry in ~/.config/fm/ssh_config). Required.
+# One SSH alias for CT110. An environment FM_HOST must match this value.
 #FM_HOST=
+
+# Literal Twingate resource address, host login name, and filename of the
+# device key in ~/.ssh. Required for fm status; set these in this file only.
+#FM_HOSTNAME=
+#FM_SSH_USER=
+#FM_KEY_NAME=
 
 # Name of the EXISTING Herdr session to attach to; "default" is Herdr's default
 # session. Attachment is unavailable until Herdr supports atomic attach-only. Required.

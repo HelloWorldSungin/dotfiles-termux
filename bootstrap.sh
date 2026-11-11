@@ -272,7 +272,7 @@ step_fm_config() {
   cfg_dir=$(dirname "$cfg")
   (umask 077 && mkdir -p "$cfg_dir" && cp "$root/config/fm.conf.example" "$cfg") ||
     die "$EX_FAIL" "could not create $cfg"
-  say "created $cfg (edit FM_HOST and FM_SESSION; it stays on this device, untracked)"
+  say "created $cfg (set the CT110 route and FM_SESSION; it stays on this device, untracked)"
 }
 
 next_steps() {
@@ -283,9 +283,8 @@ Manual steps this script cannot do (see README.md and docs/tracer.md):
   - Install Termux and Termux:API from the same source (F-Droid or the official
     GitHub releases); mixing sources breaks the add-on. Install the Twingate
     Android app and sign in.
-  - Edit $config_dir/config: set FM_HOST (your SSH alias) and FM_SESSION.
-  - Create $config_dir/ssh_config from config/ssh_config.example and replace
-    its placeholders. This dedicated route does not inherit ~/.ssh/config.
+  - Edit $config_dir/config: set FM_HOST, FM_HOSTNAME, FM_SSH_USER,
+    FM_KEY_NAME and FM_SESSION. No general SSH config is inherited.
   - Create a device key and have it enrolled on the host. This script does not
     generate keys and the host-side enrollment needs separate authorization.
   - Run the on-device tracer in docs/tracer.md and record the results.

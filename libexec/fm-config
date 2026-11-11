@@ -10,5 +10,8 @@ cfg=$(fm_config_path) || exit "$?"
 if [ -f "$cfg" ]; then state=found; else state="not found"; fi
 printf 'config file: %s (%s)\n' "$cfg" "$state"
 printf 'FM_HOST=%s\n' "${FM_HOST:-<unset>}"
+printf 'FM_HOSTNAME=%s\n' "${fm_route_hostname:-<unset>}"
+printf 'FM_SSH_USER=%s\n' "${fm_route_user:-<unset>}"
+printf 'FM_KEY_NAME=%s\n' "${fm_route_key:-<unset>}"
 printf 'FM_SESSION=%s\n' "${FM_SESSION:-<unset>}"
 printf 'FM_HERDR_BIN=%s\n' "$FM_HERDR_BIN"

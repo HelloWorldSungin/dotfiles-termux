@@ -56,6 +56,7 @@ fm_unquote() {
 fm_load_config() {
   fm_cfg=$(fm_config_path) || exit "$?"
   fm_f_host='' fm_f_session='' fm_f_herdr=''
+  fm_route_hostname='' fm_route_user='' fm_route_key=''
   if [ -e "$fm_cfg" ]; then
     [ -f "$fm_cfg" ] && [ -r "$fm_cfg" ] || fm_die "$FM_E_USAGE" "config is not a readable file: $fm_cfg"
     fm_n=0
@@ -71,11 +72,17 @@ fm_load_config() {
       fm_val=$(fm_unquote "$(fm_trim "${fm_line#*=}")")
       case $fm_key in
         FM_HOST) fm_f_host=$fm_val ;;
+        FM_HOSTNAME) fm_route_hostname=$fm_val ;;
+        FM_SSH_USER) fm_route_user=$fm_val ;;
+        FM_KEY_NAME) fm_route_key=$fm_val ;;
         FM_SESSION) fm_f_session=$fm_val ;;
         FM_HERDR_BIN) fm_f_herdr=$fm_val ;;
         *) fm_die "$FM_E_USAGE" "$fm_cfg:$fm_n: unknown key '$fm_key'" ;;
       esac
     done <"$fm_cfg"
+  fi
+  if [ "${FM_HOSTNAME+x}" ] || [ "${FM_SSH_USER+x}" ] || [ "${FM_KEY_NAME+x}" ]; then
+    fm_die "$FM_E_USAGE" "FM_HOSTNAME, FM_SSH_USER and FM_KEY_NAME must be set in the device config file, not the environment"
   fi
   FM_HOST=${FM_HOST-$fm_f_host}
   FM_SESSION=${FM_SESSION-$fm_f_session}
@@ -88,6 +95,24 @@ fm_validate_config() {
     case $FM_HOST in
       [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*)
         fm_die "$FM_E_USAGE" "FM_HOST must be an SSH alias (letters, digits, . _ -, starting with a letter or digit)" ;;
+    esac
+  fi
+  if [ -n "$fm_route_hostname" ]; then
+    case $fm_route_hostname in
+      [!A-Za-z0-9]* | *[!A-Za-z0-9._:-]*)
+        fm_die "$FM_E_USAGE" "FM_HOSTNAME must be a literal host address" ;;
+    esac
+  fi
+  if [ -n "$fm_route_user" ]; then
+    case $fm_route_user in
+      [!A-Za-z0-9_]* | *[!A-Za-z0-9._-]*)
+        fm_die "$FM_E_USAGE" "FM_SSH_USER must be a plain login name" ;;
+    esac
+  fi
+  if [ -n "$fm_route_key" ]; then
+    case $fm_route_key in
+      [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*)
+        fm_die "$FM_E_USAGE" "FM_KEY_NAME must be a key filename under ~/.ssh" ;;
     esac
   fi
   if [ -n "$FM_SESSION" ]; then
@@ -116,37 +141,35 @@ fm_require_cmd() {
 }
 
 fm_require_route() {
-  [ -n "${HOME:-}" ] || fm_die "$FM_E_USAGE" "HOME is not set; cannot read the dedicated SSH route"
-  fm_route_config=${XDG_CONFIG_HOME:-$HOME/.config}/fm/ssh_config
-  [ -f "$fm_route_config" ] && [ -r "$fm_route_config" ] && [ ! -L "$fm_route_config" ] ||
-    fm_die "$FM_E_USAGE" "dedicated SSH route is missing or unreadable: $fm_route_config"
-  fm_route_output=$(command ssh -G -F "$fm_route_config" -o CanonicalizeHostname=no -- "$FM_HOST") ||
-    fm_die "$FM_E_USAGE" "could not inspect the dedicated SSH route for '$FM_HOST'"
-  fm_route_host=$(printf '%s\n' "$fm_route_output" | awk '$1 == "hostname" { print $2; exit }')
-  fm_probe_output=$(command ssh -G -F "$fm_route_config" -o CanonicalizeHostname=no -- fm-unconfigured-route-probe.invalid) ||
-    fm_die "$FM_E_USAGE" "could not inspect the dedicated SSH route"
-  fm_probe_host=$(printf '%s\n' "$fm_probe_output" | awk '$1 == "hostname" { print $2; exit }')
-  case $fm_route_host in
-    '' | "$FM_HOST" | "$fm_probe_host" | [!A-Za-z0-9]* | *[!A-Za-z0-9._:-]*)
-      fm_die "$FM_E_USAGE" "FM_HOST '$FM_HOST' has no distinct configured destination in $fm_route_config" ;;
-  esac
+  [ -n "$fm_f_host" ] && [ "$FM_HOST" = "$fm_f_host" ] ||
+    fm_die "$FM_E_USAGE" "FM_HOST must match the one alias in the device config file"
+  [ -n "$fm_route_hostname" ] || fm_die "$FM_E_USAGE" "FM_HOSTNAME is not set in the device config file"
+  [ -n "$fm_route_user" ] || fm_die "$FM_E_USAGE" "FM_SSH_USER is not set in the device config file"
+  [ -n "$fm_route_key" ] || fm_die "$FM_E_USAGE" "FM_KEY_NAME is not set in the device config file"
+  [ -n "${HOME:-}" ] || fm_die "$FM_E_USAGE" "HOME is not set; cannot select the device key"
+  [ -f "$HOME/.ssh/$fm_route_key" ] && [ -r "$HOME/.ssh/$fm_route_key" ] ||
+    fm_die "$FM_E_USAGE" "configured device key file is missing or unreadable: $HOME/.ssh/$fm_route_key"
 }
 
 # fm_ssh REMOTE_WORD...
 # Single place where ssh is invoked for the host. Flags that matter:
 #   --                       the host can never be parsed as an ssh option
-#   ClearAllForwardings=yes  a Local/Remote/DynamicForward in the user's ssh
-#                            config can never turn this into a tunnel
+#   ClearAllForwardings=yes  no SSH forwarding is enabled
 # Remote words are limited to the validated charsets above, so ssh's
 # space-joined remote command string cannot be split or injected into.
 fm_ssh() {
-  command ssh -F "$fm_route_config" -T \
+  fm_require_route
+  command ssh -F none -T \
     -o ClearAllForwardings=yes \
     -o CanonicalizeHostname=no \
     -o ConnectTimeout=10 \
     -o ServerAliveInterval=15 \
     -o ServerAliveCountMax=3 \
-    -o HostName="$fm_route_host" \
+    -o HostName="$fm_route_hostname" \
+    -o IdentitiesOnly=yes \
+    -o IdentityAgent=none \
+    -l "$fm_route_user" \
+    -i "$HOME/.ssh/$fm_route_key" \
     -- "$FM_HOST" "$@"
 }
 

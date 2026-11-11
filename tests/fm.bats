@@ -152,7 +152,7 @@ CFG
 
 @test "explicit empty overrides fail before an SSH connection" {
   write_config
-  for pair in FM_HOST= FM_SESSION= FM_HERDR_BIN= FM_CONFIG=; do
+  for pair in FM_HOST= FM_SESSION= FM_HERDR_BIN= FM_CONFIG= FM_HOSTNAME= FM_SSH_USER= FM_KEY_NAME=; do
     run env "$pair" "$FM" status
     [ "$status" -eq 2 ] || { echo "accepted: $pair"; return 1; }
     [ ! -s "$FAKE_LOG" ]
@@ -177,86 +177,75 @@ CFG
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
   line=$(calls)
   [[ $line == *'|-T|'* && $line == *'|--|ct|herdr|session|list|--json' ]]
-  [[ $line == *"|-F|$HOME/.config/fm/ssh_config|"* ]]
+  [[ $line == *'|-F|none|'* ]]
   [[ $line == *'|HostName=ct110.twingate.test|'* ]]
+  [[ $line == *'|-l|device|'* && $line == *"|-i|$HOME/.ssh/device-key|"* ]]
+  [[ $line == *'|IdentitiesOnly=yes|'* && $line == *'|IdentityAgent=none|'* ]]
   [[ $line == *'|ClearAllForwardings=yes|'* ]]
   [[ $line == *'|ConnectTimeout=10|'* && $line == *'|ServerAliveInterval=15|'* && $line == *'|ServerAliveCountMax=3|'* ]]
   refute grep -E '[|]-(R|L|D|W|N|f|g|M|O)([|]|[0-9A-Za-z])' "$FAKE_LOG"
   refute grep -Ei 'RemoteForward|LocalForward|DynamicForward|sshd|ProxyCommand' "$FAKE_LOG"
 }
 
-@test "status refuses an unknown or incomplete SSH alias before connection" {
+@test "status rejects missing, changed and invalid route values before SSH" {
   write_config
-  FM_HOST=ct110.example run "$FM" status
+  FM_HOST=ct2 run "$FM" status
   [ "$status" -eq 2 ]
-  [ "$(count_calls '^ssh[|]')" -eq 0 ]
-  printf 'FM_HOST=unknown\nFM_SESSION=work\n' >"$FM_CONFIG"
-  run "$FM" status
-  [ "$status" -eq 2 ]
-  [ "$(count_calls '^ssh[|]')" -eq 0 ]
+  [ ! -s "$FAKE_LOG" ]
+  for missing in FM_HOSTNAME FM_SSH_USER FM_KEY_NAME; do
+    write_config
+    printf '%s=\n' "$missing" >>"$FM_CONFIG"
+    run "$FM" status
+    [ "$status" -eq 2 ] || { echo "accepted missing $missing"; return 1; }
+    [ ! -s "$FAKE_LOG" ]
+  done
   write_config
-  rm "$HOME/.config/fm/ssh_config"
+  rm "$HOME/.ssh/device-key"
   run "$FM" status
   [ "$status" -eq 2 ]
-  [ "$(count_calls '^ssh[|]')" -eq 0 ]
-  printf 'Host *\n  HostName ct110.twingate.test\n' >"$HOME/.config/fm/ssh_config"
-  run "$FM" status
+  [ ! -s "$FAKE_LOG" ]
+  for bad in 'FM_HOST=ct*' 'FM_HOSTNAME=*.example' 'FM_HOSTNAME=%h' 'FM_HOSTNAME=<placeholder>' 'FM_SSH_USER=device*' 'FM_KEY_NAME=../key' 'Host=ct*' 'Match=all' 'Include=~/.ssh/config'; do
+    write_config
+    printf '%s\n' "$bad" >>"$FM_CONFIG"
+    run "$FM" status
+    [ "$status" -eq 2 ] || { echo "accepted $bad"; return 1; }
+    [ ! -s "$FAKE_LOG" ]
+  done
+  write_config
+  FM_HOSTNAME=other.example run "$FM" status
   [ "$status" -eq 2 ]
-  [ "$(count_calls '^ssh[|]')" -eq 0 ]
-  printf 'Host ct\n  User device\n' >"$HOME/.config/fm/ssh_config"
-  run "$FM" status
-  [ "$status" -eq 2 ]
-  [ "$(count_calls '^ssh[|]')" -eq 0 ]
-  printf 'Host ct\n  HostName %%h\n' >"$HOME/.config/fm/ssh_config"
-  run "$FM" status
-  [ "$status" -eq 2 ]
-  [ "$(count_calls '^ssh[|]')" -eq 0 ]
-  printf 'Host ct\n  HostName <twingate-resource-address>\n' >"$HOME/.config/fm/ssh_config"
-  run "$FM" status
-  [ "$status" -eq 2 ]
-  [ "$(count_calls '^ssh[|]')" -eq 0 ]
+  [ ! -s "$FAKE_LOG" ]
 }
 
-@test "status accepts a dotted explicit alias through the device SSH config" {
+@test "status accepts a dotted alias matching the device route" {
   write_config
-  printf 'Host ct110.example\n  HostName ct110.twingate.test\n  User device\n' >"$HOME/.config/fm/ssh_config"
+  printf 'FM_HOST=ct110.example\n' >>"$FM_CONFIG"
   FM_HOST=ct110.example run "$FM" status
   [ "$status" -eq 0 ]
   [[ $output == *"session work on ct110.example: running"* ]]
-  [[ $(calls) == *"|-F|$HOME/.config/fm/ssh_config|"*'|--|ct110.example|herdr|session|list|--json' ]]
+  [[ $(calls) == *'|--|ct110.example|herdr|session|list|--json' ]]
 }
 
-@test "XDG_CONFIG_HOME selects the dedicated route file" {
-  write_config
-  mkdir -p "$SANDBOX/xdg/fm"
-  cp "$HOME/.config/fm/ssh_config" "$SANDBOX/xdg/fm/ssh_config"
-  XDG_CONFIG_HOME=$SANDBOX/xdg run "$FM" status
-  [ "$status" -eq 0 ]
-  [[ $(calls) == *"|-F|$SANDBOX/xdg/fm/ssh_config|"* ]]
-}
-
-@test "dedicated route ignores general SSH wildcard settings" {
+@test "native route options ignore general SSH wildcard settings" {
   write_config
   mkdir -p "$HOME/.ssh"
-  printf 'Host *\n  HostName other.example\n  User unintended\n' >"$HOME/.ssh/config"
-  general_host=$("$REAL_SSH_BIN" -G -F "$HOME/.ssh/config" -o CanonicalizeHostname=no -- ct | awk '$1 == "hostname" { print $2; exit }')
-  dedicated_host=$("$REAL_SSH_BIN" -G -F "$HOME/.config/fm/ssh_config" -o CanonicalizeHostname=no -- ct | awk '$1 == "hostname" { print $2; exit }')
-  [ "$general_host" = other.example ]
-  [ "$dedicated_host" = ct110.twingate.test ]
+  printf 'Host *\n  HostName other.example\n  User unintended\n  IdentityFile ~/.ssh/other-key\n' >"$HOME/.ssh/config"
+  general=$("$REAL_SSH_BIN" -G -F "$HOME/.ssh/config" -- ct)
+  [ "$(printf '%s\n' "$general" | awk '$1 == "hostname" { print $2; exit }')" = other.example ]
+  [ "$(printf '%s\n' "$general" | awk '$1 == "user" { print $2; exit }')" = unintended ]
   run "$FM" status
   [ "$status" -eq 0 ]
-  [[ $(calls) == *'|HostName=ct110.twingate.test|'* ]]
-  [[ $(calls) == *"|-F|$HOME/.config/fm/ssh_config|"* ]]
-}
-
-@test "a wildcard before the dedicated alias cannot redirect status" {
-  write_config
-  printf 'Host *\n  HostName other.example\nHost ct\n  HostName ct110.twingate.test\n' >"$HOME/.config/fm/ssh_config"
-  resolved=$("$REAL_SSH_BIN" -G -F "$HOME/.config/fm/ssh_config" -o CanonicalizeHostname=no -- ct | awk '$1 == "hostname" { print $2; exit }')
-  [ "$resolved" = other.example ]
-  run "$FM" status
-  [ "$status" -eq 2 ]
-  [ "$(count_calls '^ssh[|]')" -eq 0 ]
+  native=$(cat "$FAKE_STATE/ssh-effective")
+  [ "$(printf '%s\n' "$native" | awk '$1 == "host" { print $2; exit }')" = ct ]
+  [ "$(printf '%s\n' "$native" | awk '$1 == "hostname" { print $2; exit }')" = ct110.twingate.test ]
+  [ "$(printf '%s\n' "$native" | awk '$1 == "user" { print $2; exit }')" = device ]
+  [ "$(printf '%s\n' "$native" | awk '$1 == "identityfile" { print $2; exit }')" = "$HOME/.ssh/device-key" ]
+  [ "$(printf '%s\n' "$native" | awk '$1 == "identitiesonly" { print $2; exit }')" = yes ]
+  [ "$(printf '%s\n' "$native" | awk '$1 == "identityagent" { print $2; exit }')" = none ]
+  line=$(calls)
+  [[ $line == *'|-F|none|'* && $line == *'|HostName=ct110.twingate.test|'* ]]
+  [[ $line == *'|-l|device|'* && $line == *"|-i|$HOME/.ssh/device-key|"* ]]
+  [[ $line == *'|IdentitiesOnly=yes|'* && $line == *'|IdentityAgent=none|'* ]]
 }
 
 @test "status refuses stopped, malformed and different-session answers" {
@@ -267,7 +256,8 @@ CFG
     [ "$status" -eq 3 ] || { echo "mode $mode -> $status"; return 1; }
     [ "$(count_calls '^ssh[|]')" -eq 1 ]
   done
-  printf 'FM_HOST=ct\nFM_SESSION=w.rk\n' >"$FM_CONFIG"
+  write_config
+  printf 'FM_SESSION=w.rk\n' >>"$FM_CONFIG"
   FAKE_SESSION=wXrk run "$FM" status
   [ "$status" -eq 3 ]
 }

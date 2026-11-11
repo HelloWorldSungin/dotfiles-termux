@@ -14,7 +14,7 @@ A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. It
 
 ## Rules every slice follows
 
-- Read-only status SSH uses `fm_session_check` to inspect the effective route with OpenSSH `-G`, then `fm_ssh <words...>` passes the dedicated `${XDG_CONFIG_HOME:-~/.config}/fm/ssh_config` via `-F` and pins the inspected destination. General user and system SSH config is not inherited. Missing, wildcard-only, unknown, and unconfigured routes are refused before a connection. The dedicated file needs `Host`, a distinct literal `HostName`, `User`, `IdentityFile`, and `IdentitiesOnly yes`; copy other settings this route needs from general config. `fm_ssh` puts `--` before the alias and sets `ClearAllForwardings=yes`. A slice that needs forwarding (fm-port, Lavish) must add its own narrowly scoped, loopback-only `ssh -L` call with its own tests and review.
+- Read-only status SSH uses one route from the parsed device-local fm config: the file's `FM_HOST` alias plus literal `FM_HOSTNAME`, `FM_SSH_USER`, and `FM_KEY_NAME` under `~/.ssh`. `fm_ssh <words...>` passes them through OpenSSH's `-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, and `IdentityAgent=none` options. No general user or system SSH config or agent identity is inherited. Unknown, missing, placeholder, token, and wildcard route values are refused before a connection. `fm_ssh` puts `--` before the alias and sets `ClearAllForwardings=yes`. A slice that needs forwarding (fm-port, Lavish) must add its own narrowly scoped, loopback-only `ssh -L` call with its own tests and review.
 - Remote words are validated against a fixed character set before use. Never build a remote command from unvalidated input, and never use `eval`.
 - Config is parsed, never sourced. Adding a key means: one line in the `fm_load_config` case, one default, one validation, one line in `fm config`, one line in `config/fm.conf.example`.
 - Never start, create, stop or restart a Herdr session or server. `fm_session_check` is read-only status and cannot authorize a later launch-or-attach command. Attachment requires a supported atomic attach-only capability; until then `fm attach` exits 6 without SSH.
@@ -23,11 +23,14 @@ A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. It
 
 ## Configuration keys (slice A)
 
-File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. Environment variables of the same name win, including explicitly empty values; empty required values are refused before SSH.
+File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `FM_HOST`, `FM_SESSION`, and `FM_HERDR_BIN` accept environment overrides, including explicit empties. Route destination, login, and key name are file-only. Empty required values are refused before SSH.
 
 | Key | Required | Default | Rule |
 | --- | --- | --- | --- |
-| `FM_HOST` | yes | none | SSH alias: letters, digits, `. _ -`, starts with a letter or digit; must resolve through the dedicated route to a distinct literal `HostName` before status connects |
+| `FM_HOST` | yes | none | One SSH alias: letters, digits, `. _ -`, starts with a letter or digit; an environment value must match the file's alias before status connects |
+| `FM_HOSTNAME` | status | none | File-only literal Twingate resource address: letters, digits, `. _ : -`, starts with a letter or digit |
+| `FM_SSH_USER` | status | none | File-only plain host login name: letters, digits, `. _ -`, starts with a letter, digit or underscore |
+| `FM_KEY_NAME` | status | none | File-only existing readable device key filename in `~/.ssh`: letters, digits, `. _ -`, starts with a letter or digit |
 | `FM_SESSION` | yes | none | existing Herdr session name: letters, digits, `. _ -`, starts with a letter or digit, at most 64 chars; `default` is Herdr's default session |
 | `FM_HERDR_BIN` | no | `herdr` | plain command or path on the host: letters, digits, `. _ / ~ + -`, no leading `-` |
 

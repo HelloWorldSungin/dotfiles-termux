@@ -38,7 +38,7 @@ Existing files are preserved: only the marked block is replaced or removed, the 
 
 If Termux `chsh` is missing, fails, or does not persist an executable zsh target, bootstrap finishes the other safe setup steps but exits 1 with a zsh setup warning. Install or repair `termux-tools`, then rerun bootstrap; a successful rerun leaves the completed steps unchanged.
 
-Then edit `${XDG_CONFIG_HOME:-~/.config}/fm/config` (it stays on the device, untracked) and create `${XDG_CONFIG_HOME:-~/.config}/fm/ssh_config` from [config/ssh_config.example](config/ssh_config.example), replacing every placeholder. Set one `Host` alias matching `FM_HOST`, a distinct literal `HostName` for the Twingate resource, `User`, `IdentityFile`, and `IdentitiesOnly yes`. This dedicated file supplies the route; `FM_CONFIG` changes only the fm key file path. `fm status` refuses missing or unconfigured routes before connecting. General `~/.ssh/config` and system SSH settings are not inherited, so copy any settings this route needs into the dedicated file. Source checks cannot establish that a real connection traverses Twingate or authenticates CT110.
+Then edit `${XDG_CONFIG_HOME:-~/.config}/fm/config` (it stays on the device, untracked). Set one `FM_HOST` alias, the literal Twingate resource address in `FM_HOSTNAME`, the host login in `FM_SSH_USER`, the device key filename under `~/.ssh` in `FM_KEY_NAME`, and `FM_SESSION`. `fm status` refuses missing, unreadable, placeholder, patterned, or mismatched route values before connecting; the configured key file must exist and be readable. It gives these values to OpenSSH with `-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, and `IdentityAgent=none`. General user and system SSH settings and agent identities are not inherited. Source checks cannot establish that a real connection traverses Twingate or authenticates CT110.
 
 ## Using fm
 
@@ -49,7 +49,7 @@ fm clip     get|set the Android clipboard via Termux:API (local fallback)
 fm config   print the resolved configuration (no network)
 ```
 
-Configuration is `KEY=VALUE` lines, parsed (never sourced), with environment variables of the same name overriding the file. `FM_HOST` (an SSH alias) and `FM_SESSION` (the existing Herdr session; `default` is Herdr's default) are required and have no built-in default. Every value is validated before it can reach `ssh`. See [docs/interfaces.md](docs/interfaces.md) for the full key list, exit codes and the rules later slices follow.
+Configuration is `KEY=VALUE` lines, parsed (never sourced). `FM_HOST` and `FM_SESSION` are required and have no built-in default; `FM_HOSTNAME`, `FM_SSH_USER`, and `FM_KEY_NAME` are required for outbound status. Environment overrides are supported for `FM_CONFIG`, `FM_HOST`, `FM_SESSION`, and `FM_HERDR_BIN`; an override of `FM_HOST` must match the file's alias. Route identity values are file-only. Every value is validated before it can reach `ssh`. See [docs/interfaces.md](docs/interfaces.md) for the full key list, exit codes and the rules later slices follow.
 
 ### Attach safety boundary
 
@@ -74,7 +74,7 @@ No reconnect or remote Ctrl+C behavior can be claimed until attachment is availa
 | Device tracer | [docs/tracer.md](docs/tracer.md), one device first | Intended to test OSC 52, paste, Ctrl+C/V, attach, reconnect, no-creation on the real host once attachment is supported | Not run; attach-dependent steps blocked |
 | Device matrix | Fold cover, Fold DeX, Xiaomi Pad 8 Pro in [docs/tracer.md](docs/tracer.md#test-matrix) | Per-device results | Not run yet |
 
-`make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, and OpenSSH. The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G` inspects test route files without connecting. They cannot reach a real host, device setting, credential or Herdr process.
+`make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, and OpenSSH. The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G -F none` inspects the explicit route options without connecting. They cannot reach a real host, device setting, credential or Herdr process.
 
 ## Known limitations
 

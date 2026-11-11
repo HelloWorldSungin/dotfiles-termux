@@ -15,7 +15,7 @@ setup_sandbox() {
   export FAKE_LOG=$SANDBOX/calls.log
   : >"$FAKE_LOG"
   unset XDG_CONFIG_HOME PREFIX \
-    FM_CONFIG FM_HOST FM_SESSION FM_HERDR_BIN \
+    FM_CONFIG FM_HOST FM_HOSTNAME FM_SSH_USER FM_KEY_NAME FM_SESSION FM_HERDR_BIN \
     FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_SESSION \
     FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT \
     FAKE_CHSH_FAIL FAKE_CHSH_NOOP
@@ -51,9 +51,10 @@ make_termux() {
 # Write the standard device config used by most fm tests.
 write_config() {
   export FM_CONFIG=$SANDBOX/fm.conf
-  printf 'FM_HOST=ct\nFM_SESSION=work\n%s' "${1:-}" >"$FM_CONFIG"
-  mkdir -p "$HOME/.config/fm"
-  printf 'Host ct\n  HostName ct110.twingate.test\n  User device\n  IdentityFile ~/.ssh/device-key\n  IdentitiesOnly yes\n' >"$HOME/.config/fm/ssh_config"
+  printf 'FM_HOST=ct\nFM_HOSTNAME=ct110.twingate.test\nFM_SSH_USER=device\nFM_KEY_NAME=device-key\nFM_SESSION=work\n%s' "${1:-}" >"$FM_CONFIG"
+  mkdir -p "$HOME/.ssh"
+  : >"$HOME/.ssh/device-key"
+  chmod 600 "$HOME/.ssh/device-key"
 }
 
 # Remove fixture commands so the "dependency missing" paths can be exercised.

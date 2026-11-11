@@ -4,19 +4,12 @@
 # test fails loudly. Behaviour is selected by FAKE_LIST_SCRIPT:
 #   running stopped garbage empty other fail255 fail127
 #   FAKE_SESSION       session name reported as running (default: work)
-if [ "${1:-}" = -G ]; then
-  {
-    printf 'ssh-config'
-    for a in "$@"; do printf '|%s' "$a"; done
-    printf '\n'
-  } >>"${FAKE_LOG:?}"
-  exec "${REAL_SSH_BIN:?}" "$@"
-fi
 {
   printf 'ssh'
   for a in "$@"; do printf '|%s' "$a"; done
   printf '\n'
 } >>"${FAKE_LOG:?}"
+"${REAL_SSH_BIN:?}" -G "$@" >"${FAKE_STATE:?}/ssh-effective" || exit 97
 
 # Everything after "--" is: host, then remote words.
 seen_dashes=0
