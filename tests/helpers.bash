@@ -3,6 +3,8 @@
 # host, package manager, device setting or Herdr.
 
 REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
+REAL_SSH_BIN=$(command -v ssh || true)
+export REAL_SSH_BIN
 
 setup_sandbox() {
   SANDBOX=$BATS_TEST_TMPDIR/sandbox
@@ -50,8 +52,8 @@ make_termux() {
 write_config() {
   export FM_CONFIG=$SANDBOX/fm.conf
   printf 'FM_HOST=ct\nFM_SESSION=work\n%s' "${1:-}" >"$FM_CONFIG"
-  mkdir -p "$HOME/.ssh"
-  printf 'Host ct\n  HostName ct110.twingate.test\n' >"$HOME/.ssh/config"
+  mkdir -p "$HOME/.config/fm"
+  printf 'Host ct\n  HostName ct110.twingate.test\n  User device\n  IdentityFile ~/.ssh/device-key\n  IdentitiesOnly yes\n' >"$HOME/.config/fm/ssh_config"
 }
 
 # Remove fixture commands so the "dependency missing" paths can be exercised.

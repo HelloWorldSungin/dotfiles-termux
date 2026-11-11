@@ -6,7 +6,7 @@
 # nothing in it is executed. Environment variables of the same name override it,
 # including explicitly empty values.
 
-# SSH alias of the host (a Host entry in ~/.ssh/config). Required.
+# SSH alias of the host (a Host entry in ~/.config/fm/ssh_config). Required.
 #FM_HOST=
 
 # Name of the EXISTING Herdr session to attach to; "default" is Herdr's default

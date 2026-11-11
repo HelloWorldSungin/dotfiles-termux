@@ -38,7 +38,7 @@ Existing files are preserved: only the marked block is replaced or removed, the 
 
 If Termux `chsh` is missing, fails, or does not persist an executable zsh target, bootstrap finishes the other safe setup steps but exits 1 with a zsh setup warning. Install or repair `termux-tools`, then rerun bootstrap; a successful rerun leaves the completed steps unchanged.
 
-Then edit `~/.config/fm/config` (it stays on the device, untracked) and add an exact, one-name `Host` stanza with a literal `HostName` to `~/.ssh/config` using [config/ssh_config.example](config/ssh_config.example) as a template. `fm status` refuses an alias without that explicit route before connecting. The local SSH config supplies the route; source checks cannot establish that a real connection traverses Twingate or authenticates CT110.
+Then edit `${XDG_CONFIG_HOME:-~/.config}/fm/config` (it stays on the device, untracked) and create `${XDG_CONFIG_HOME:-~/.config}/fm/ssh_config` from [config/ssh_config.example](config/ssh_config.example), replacing every placeholder. Set one `Host` alias matching `FM_HOST`, a distinct literal `HostName` for the Twingate resource, `User`, `IdentityFile`, and `IdentitiesOnly yes`. This dedicated file supplies the route; `FM_CONFIG` changes only the fm key file path. `fm status` refuses missing or unconfigured routes before connecting. General `~/.ssh/config` and system SSH settings are not inherited, so copy any settings this route needs into the dedicated file. Source checks cannot establish that a real connection traverses Twingate or authenticates CT110.
 
 ## Using fm
 
@@ -74,7 +74,7 @@ No reconnect or remote Ctrl+C behavior can be claimed until attachment is availa
 | Device tracer | [docs/tracer.md](docs/tracer.md), one device first | Intended to test OSC 52, paste, Ctrl+C/V, attach, reconnect, no-creation on the real host once attachment is supported | Not run; attach-dependent steps blocked |
 | Device matrix | Fold cover, Fold DeX, Xiaomi Pad 8 Pro in [docs/tracer.md](docs/tracer.md#test-matrix) | Per-device results | Not run yet |
 
-`make check` needs `shellcheck`, `bats`, `zsh`, `script`, and `python3`. The tests use fake `ssh`, `pkg`, `dpkg`, `chsh`, `uname` and Termux:API commands in a sandboxed `HOME`; they cannot reach a real host, device setting, credential or Herdr process.
+`make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, and OpenSSH. The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G` inspects test route files without connecting. They cannot reach a real host, device setting, credential or Herdr process.
 
 ## Known limitations
 

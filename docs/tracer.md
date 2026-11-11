@@ -51,7 +51,7 @@ echo two  café ✓
 
 ### E. Status and attach (needs the gate above)
 
-- **E1** `fm config` shows your host and session. With separate host access permission, `fm status` should print `running` for an existing running session.
+- **E1** `fm config` shows your host and session. Set up the dedicated `${XDG_CONFIG_HOME:-~/.config}/fm/ssh_config` route from the repository template. With separate host access permission, `fm status` should print `running` for an existing running session.
 - **E2** `fm attach` currently exits 6 with an unsupported atomic attach-only message and makes no SSH call. Record this local refusal; it does not prove real host behavior.
 - **E3-E5 BLOCKED:** landing in the existing Herdr UI, detach and reattach, network reconnect, and Ctrl+C inside Herdr require an implemented and reviewed atomic attach-only capability. Do not run them with a launch-or-attach workaround.
 

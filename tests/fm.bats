@@ -177,7 +177,8 @@ CFG
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
   line=$(calls)
   [[ $line == *'|-T|'* && $line == *'|--|ct|herdr|session|list|--json' ]]
-  [[ $line == *"|-F|$HOME/.ssh/config|"* ]]
+  [[ $line == *"|-F|$HOME/.config/fm/ssh_config|"* ]]
+  [[ $line == *'|HostName=ct110.twingate.test|'* ]]
   [[ $line == *'|ClearAllForwardings=yes|'* ]]
   [[ $line == *'|ConnectTimeout=10|'* && $line == *'|ServerAliveInterval=15|'* && $line == *'|ServerAliveCountMax=3|'* ]]
   refute grep -E '[|]-(R|L|D|W|N|f|g|M|O)([|]|[0-9A-Za-z])' "$FAKE_LOG"
@@ -188,41 +189,74 @@ CFG
   write_config
   FM_HOST=ct110.example run "$FM" status
   [ "$status" -eq 2 ]
-  [ ! -s "$FAKE_LOG" ]
+  [ "$(count_calls '^ssh[|]')" -eq 0 ]
   printf 'FM_HOST=unknown\nFM_SESSION=work\n' >"$FM_CONFIG"
   run "$FM" status
   [ "$status" -eq 2 ]
-  [ ! -s "$FAKE_LOG" ]
+  [ "$(count_calls '^ssh[|]')" -eq 0 ]
   write_config
-  rm "$HOME/.ssh/config"
+  rm "$HOME/.config/fm/ssh_config"
   run "$FM" status
   [ "$status" -eq 2 ]
-  [ ! -s "$FAKE_LOG" ]
-  printf 'Host *\n  HostName ct110.twingate.test\n' >"$HOME/.ssh/config"
+  [ "$(count_calls '^ssh[|]')" -eq 0 ]
+  printf 'Host *\n  HostName ct110.twingate.test\n' >"$HOME/.config/fm/ssh_config"
   run "$FM" status
   [ "$status" -eq 2 ]
-  [ ! -s "$FAKE_LOG" ]
-  printf 'Host ct\n  User device\n' >"$HOME/.ssh/config"
+  [ "$(count_calls '^ssh[|]')" -eq 0 ]
+  printf 'Host ct\n  User device\n' >"$HOME/.config/fm/ssh_config"
   run "$FM" status
   [ "$status" -eq 2 ]
-  [ ! -s "$FAKE_LOG" ]
-  printf 'Host ct\n  HostName %%h\n' >"$HOME/.ssh/config"
+  [ "$(count_calls '^ssh[|]')" -eq 0 ]
+  printf 'Host ct\n  HostName %%h\n' >"$HOME/.config/fm/ssh_config"
   run "$FM" status
   [ "$status" -eq 2 ]
-  [ ! -s "$FAKE_LOG" ]
-  printf 'Host ct\n  HostName <twingate-resource-address>\n' >"$HOME/.ssh/config"
+  [ "$(count_calls '^ssh[|]')" -eq 0 ]
+  printf 'Host ct\n  HostName <twingate-resource-address>\n' >"$HOME/.config/fm/ssh_config"
   run "$FM" status
   [ "$status" -eq 2 ]
-  [ ! -s "$FAKE_LOG" ]
+  [ "$(count_calls '^ssh[|]')" -eq 0 ]
 }
 
 @test "status accepts a dotted explicit alias through the device SSH config" {
   write_config
-  printf 'Host ct110.example\n  HostName ct110.twingate.test\n  User device\n' >"$HOME/.ssh/config"
+  printf 'Host ct110.example\n  HostName ct110.twingate.test\n  User device\n' >"$HOME/.config/fm/ssh_config"
   FM_HOST=ct110.example run "$FM" status
   [ "$status" -eq 0 ]
   [[ $output == *"session work on ct110.example: running"* ]]
-  [[ $(calls) == *"|-F|$HOME/.ssh/config|"*'|--|ct110.example|herdr|session|list|--json' ]]
+  [[ $(calls) == *"|-F|$HOME/.config/fm/ssh_config|"*'|--|ct110.example|herdr|session|list|--json' ]]
+}
+
+@test "XDG_CONFIG_HOME selects the dedicated route file" {
+  write_config
+  mkdir -p "$SANDBOX/xdg/fm"
+  cp "$HOME/.config/fm/ssh_config" "$SANDBOX/xdg/fm/ssh_config"
+  XDG_CONFIG_HOME=$SANDBOX/xdg run "$FM" status
+  [ "$status" -eq 0 ]
+  [[ $(calls) == *"|-F|$SANDBOX/xdg/fm/ssh_config|"* ]]
+}
+
+@test "dedicated route ignores general SSH wildcard settings" {
+  write_config
+  mkdir -p "$HOME/.ssh"
+  printf 'Host *\n  HostName other.example\n  User unintended\n' >"$HOME/.ssh/config"
+  general_host=$("$REAL_SSH_BIN" -G -F "$HOME/.ssh/config" -o CanonicalizeHostname=no -- ct | awk '$1 == "hostname" { print $2; exit }')
+  dedicated_host=$("$REAL_SSH_BIN" -G -F "$HOME/.config/fm/ssh_config" -o CanonicalizeHostname=no -- ct | awk '$1 == "hostname" { print $2; exit }')
+  [ "$general_host" = other.example ]
+  [ "$dedicated_host" = ct110.twingate.test ]
+  run "$FM" status
+  [ "$status" -eq 0 ]
+  [[ $(calls) == *'|HostName=ct110.twingate.test|'* ]]
+  [[ $(calls) == *"|-F|$HOME/.config/fm/ssh_config|"* ]]
+}
+
+@test "a wildcard before the dedicated alias cannot redirect status" {
+  write_config
+  printf 'Host *\n  HostName other.example\nHost ct\n  HostName ct110.twingate.test\n' >"$HOME/.config/fm/ssh_config"
+  resolved=$("$REAL_SSH_BIN" -G -F "$HOME/.config/fm/ssh_config" -o CanonicalizeHostname=no -- ct | awk '$1 == "hostname" { print $2; exit }')
+  [ "$resolved" = other.example ]
+  run "$FM" status
+  [ "$status" -eq 2 ]
+  [ "$(count_calls '^ssh[|]')" -eq 0 ]
 }
 
 @test "status refuses stopped, malformed and different-session answers" {

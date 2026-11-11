@@ -14,7 +14,7 @@ A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. It
 
 ## Rules every slice follows
 
-- Read-only status SSH uses `fm_session_check` and `fm_ssh <words...>` to require an exact, one-name `Host` stanza with a literal `HostName` in `~/.ssh/config`; `fm_ssh` passes that file via `-F`. Missing, wildcard-only, and unknown aliases are refused before a network connection. `fm_ssh` puts `--` before the host and sets `ClearAllForwardings=yes`. A slice that needs forwarding (fm-port, Lavish) must add its own narrowly scoped, loopback-only `ssh -L` call with its own tests and review; it does not weaken this status path.
+- Read-only status SSH uses `fm_session_check` to inspect the effective route with OpenSSH `-G`, then `fm_ssh <words...>` passes the dedicated `${XDG_CONFIG_HOME:-~/.config}/fm/ssh_config` via `-F` and pins the inspected destination. General user and system SSH config is not inherited. Missing, wildcard-only, unknown, and unconfigured routes are refused before a connection. The dedicated file needs `Host`, a distinct literal `HostName`, `User`, `IdentityFile`, and `IdentitiesOnly yes`; copy other settings this route needs from general config. `fm_ssh` puts `--` before the alias and sets `ClearAllForwardings=yes`. A slice that needs forwarding (fm-port, Lavish) must add its own narrowly scoped, loopback-only `ssh -L` call with its own tests and review.
 - Remote words are validated against a fixed character set before use. Never build a remote command from unvalidated input, and never use `eval`.
 - Config is parsed, never sourced. Adding a key means: one line in the `fm_load_config` case, one default, one validation, one line in `fm config`, one line in `config/fm.conf.example`.
 - Never start, create, stop or restart a Herdr session or server. `fm_session_check` is read-only status and cannot authorize a later launch-or-attach command. Attachment requires a supported atomic attach-only capability; until then `fm attach` exits 6 without SSH.
@@ -27,7 +27,7 @@ File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. Environment va
 
 | Key | Required | Default | Rule |
 | --- | --- | --- | --- |
-| `FM_HOST` | yes | none | SSH alias: letters, digits, `. _ -`, starts with a letter or digit; must have an exact, one-name `Host` stanza and literal `HostName` in `~/.ssh/config` before status connects |
+| `FM_HOST` | yes | none | SSH alias: letters, digits, `. _ -`, starts with a letter or digit; must resolve through the dedicated route to a distinct literal `HostName` before status connects |
 | `FM_SESSION` | yes | none | existing Herdr session name: letters, digits, `. _ -`, starts with a letter or digit, at most 64 chars; `default` is Herdr's default session |
 | `FM_HERDR_BIN` | no | `herdr` | plain command or path on the host: letters, digits, `. _ / ~ + -`, no leading `-` |
 

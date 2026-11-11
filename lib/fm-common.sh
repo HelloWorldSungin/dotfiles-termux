@@ -115,23 +115,21 @@ fm_require_cmd() {
   command -v "$1" >/dev/null 2>&1 || fm_die "$FM_E_DEP" "$1 not found. $2"
 }
 
-fm_require_alias() {
-  [ -n "${HOME:-}" ] || fm_die "$FM_E_USAGE" "HOME is not set; cannot read the SSH alias configuration"
-  fm_ssh_config=$HOME/.ssh/config
-  [ -f "$fm_ssh_config" ] && [ -r "$fm_ssh_config" ] ||
-    fm_die "$FM_E_USAGE" "SSH config is missing or unreadable: $fm_ssh_config"
-  awk -v alias="$FM_HOST" '
-    {
-      key = tolower($1)
-      if (key == "host" || key == "match") {
-        selected = key == "host" && NF == 2 && $2 == alias
-        next
-      }
-      if (selected && key == "hostname" && NF == 2 && $2 !~ /[%*?<>]/) found = 1
-    }
-    END { exit !found }
-  ' "$fm_ssh_config" ||
-    fm_die "$FM_E_USAGE" "FM_HOST '$FM_HOST' needs an explicit Host and literal HostName in $fm_ssh_config"
+fm_require_route() {
+  [ -n "${HOME:-}" ] || fm_die "$FM_E_USAGE" "HOME is not set; cannot read the dedicated SSH route"
+  fm_route_config=${XDG_CONFIG_HOME:-$HOME/.config}/fm/ssh_config
+  [ -f "$fm_route_config" ] && [ -r "$fm_route_config" ] && [ ! -L "$fm_route_config" ] ||
+    fm_die "$FM_E_USAGE" "dedicated SSH route is missing or unreadable: $fm_route_config"
+  fm_route_output=$(command ssh -G -F "$fm_route_config" -o CanonicalizeHostname=no -- "$FM_HOST") ||
+    fm_die "$FM_E_USAGE" "could not inspect the dedicated SSH route for '$FM_HOST'"
+  fm_route_host=$(printf '%s\n' "$fm_route_output" | awk '$1 == "hostname" { print $2; exit }')
+  fm_probe_output=$(command ssh -G -F "$fm_route_config" -o CanonicalizeHostname=no -- fm-unconfigured-route-probe.invalid) ||
+    fm_die "$FM_E_USAGE" "could not inspect the dedicated SSH route"
+  fm_probe_host=$(printf '%s\n' "$fm_probe_output" | awk '$1 == "hostname" { print $2; exit }')
+  case $fm_route_host in
+    '' | "$FM_HOST" | "$fm_probe_host" | [!A-Za-z0-9]* | *[!A-Za-z0-9._:-]*)
+      fm_die "$FM_E_USAGE" "FM_HOST '$FM_HOST' has no distinct configured destination in $fm_route_config" ;;
+  esac
 }
 
 # fm_ssh REMOTE_WORD...
@@ -142,12 +140,13 @@ fm_require_alias() {
 # Remote words are limited to the validated charsets above, so ssh's
 # space-joined remote command string cannot be split or injected into.
 fm_ssh() {
-  fm_require_alias
-  command ssh -F "$fm_ssh_config" -T \
+  command ssh -F "$fm_route_config" -T \
     -o ClearAllForwardings=yes \
+    -o CanonicalizeHostname=no \
     -o ConnectTimeout=10 \
     -o ServerAliveInterval=15 \
     -o ServerAliveCountMax=3 \
+    -o HostName="$fm_route_host" \
     -- "$FM_HOST" "$@"
 }
 
@@ -160,7 +159,7 @@ fm_ssh() {
 # "running":true for this exact session name is a refusal.
 fm_session_check() {
   command -v ssh >/dev/null 2>&1 || return "$FM_E_DEP"
-  fm_require_alias
+  fm_require_route
   # stderr is left on the terminal on purpose: ssh auth/host-key errors and a
   # missing remote herdr are the diagnostics the user needs.
   fm_out=$(fm_ssh "$FM_HERDR_BIN" session list --json)
