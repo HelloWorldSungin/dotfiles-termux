@@ -31,7 +31,7 @@ sh bootstrap.sh
 
 - installs `zsh`, `openssh`, `termux-api` from the stock Termux repositories, only if missing (no upgrades, no repository changes);
 - sets zsh as the login shell if it is not already;
-- adds a marked block to `~/.zshrc` (puts `bin/` on `PATH`) and to `~/.termux/termux.properties` (pins the stock extra-keys layout, nothing remapped);
+- adds a marked block to `~/.zshrc` (puts `bin/` on `PATH`) and to `~/.termux/termux.properties` (pins [Termux's stock extra-keys layout](https://github.com/termux/termux-app/blob/master/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java#L1568-L1573), including the `|` popup on `-`, with terminal controls unchanged);
 - creates `~/.config/fm/config` from [config/fm.conf.example](config/fm.conf.example) only if absent (mode 600).
 
 Existing files are preserved: only the marked block is replaced or removed, the first change to a file saves `<file>.dotfiles-termux.bak` (never overwritten later), a symlinked target is skipped with a warning, and damaged markers are left alone. An unmanaged `extra-keys` setting wins even if added after the first run; bootstrap removes its own block to leave one effective setting. Restart Termux after the first run so the login shell and properties apply.

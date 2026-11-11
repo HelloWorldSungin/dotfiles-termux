@@ -496,12 +496,34 @@ PROBE
   [[ $output == *preserved* ]]
 }
 
-@test "installed extra keys expose CTRL without configuring a copy shortcut" {
+@test "installed stock extra keys preserve CTRL and the dash popup" {
   make_termux
   boot
   [ "$status" -eq 0 ]
+  for phase in fresh replacement; do
+    if [ "$phase" = replacement ]; then
+      python3 - "$HOME/.termux/termux.properties" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+lines = path.read_text().splitlines()
+for index, line in enumerate(lines):
+    if line.startswith("extra-keys = "):
+        lines[index] = "extra-keys = [['ESC','/','-','HOME','UP','END','PGUP'],['TAB','CTRL','ALT','LEFT','DOWN','RIGHT','PGDN']]"
+        break
+else:
+    raise AssertionError("generated extra-keys setting missing")
+path.write_text("\n".join(lines) + "\n")
+PY
+      reset_fakes
+      boot
+      [ "$status" -eq 0 ]
+      [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+    fi
   python3 - "$HOME/.termux/termux.properties" <<'PY'
 import ast
+import re
 import sys
 
 properties = {}
@@ -513,10 +535,16 @@ for line in open(sys.argv[1], encoding="utf-8"):
     assert key not in properties
     properties[key] = value
 assert set(properties) == {"extra-keys"}
-keys = ast.literal_eval(properties["extra-keys"])
+normalized = re.sub(r'(?<=[{,])\s*(key|popup)\s*:', lambda match: '"' + match.group(1) + '":', properties["extra-keys"])
+keys = ast.literal_eval(normalized)
 assert keys == [
-    ["ESC", "/", "-", "HOME", "UP", "END", "PGUP"],
+    ["ESC", "/", {"key": "-", "popup": "|"}, "HOME", "UP", "END", "PGUP"],
     ["TAB", "CTRL", "ALT", "LEFT", "DOWN", "RIGHT", "PGDN"],
 ]
 PY
+  done
+  reset_fakes
+  boot
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
 }
