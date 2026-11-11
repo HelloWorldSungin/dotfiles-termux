@@ -58,7 +58,9 @@ fm_load_config() {
   fm_f_host='' fm_f_session='' fm_f_herdr=''
   fm_route_hostname='' fm_route_user='' fm_route_key=''
   if [ -e "$fm_cfg" ]; then
-    [ -f "$fm_cfg" ] && [ -r "$fm_cfg" ] || fm_die "$FM_E_USAGE" "config is not a readable file: $fm_cfg"
+    if [ ! -f "$fm_cfg" ] || [ ! -r "$fm_cfg" ]; then
+      fm_die "$FM_E_USAGE" "config is not a readable file: $fm_cfg"
+    fi
     fm_n=0
     while IFS= read -r fm_line || [ -n "$fm_line" ]; do
       fm_n=$((fm_n + 1))
@@ -141,14 +143,16 @@ fm_require_cmd() {
 }
 
 fm_require_route() {
-  [ -n "$fm_f_host" ] && [ "$FM_HOST" = "$fm_f_host" ] ||
+  if [ -z "$fm_f_host" ] || [ "$FM_HOST" != "$fm_f_host" ]; then
     fm_die "$FM_E_USAGE" "FM_HOST must match the one alias in the device config file"
+  fi
   [ -n "$fm_route_hostname" ] || fm_die "$FM_E_USAGE" "FM_HOSTNAME is not set in the device config file"
   [ -n "$fm_route_user" ] || fm_die "$FM_E_USAGE" "FM_SSH_USER is not set in the device config file"
   [ -n "$fm_route_key" ] || fm_die "$FM_E_USAGE" "FM_KEY_NAME is not set in the device config file"
   [ -n "${HOME:-}" ] || fm_die "$FM_E_USAGE" "HOME is not set; cannot select the device key"
-  [ -f "$HOME/.ssh/$fm_route_key" ] && [ -r "$HOME/.ssh/$fm_route_key" ] ||
+  if [ ! -f "$HOME/.ssh/$fm_route_key" ] || [ ! -r "$HOME/.ssh/$fm_route_key" ]; then
     fm_die "$FM_E_USAGE" "configured device key file is missing or unreadable: $HOME/.ssh/$fm_route_key"
+  fi
 }
 
 # fm_ssh REMOTE_WORD...

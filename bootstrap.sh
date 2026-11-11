@@ -301,7 +301,9 @@ done
 
 # Refuse everywhere except Termux before any side effect, including mktemp.
 is_termux || die "$EX_NOT_TERMUX" "this script only runs inside Termux on Android (nothing was changed)"
-[ -n "${HOME:-}" ] && [ -d "$HOME" ] || die "$EX_FAIL" "HOME is not set to a directory"
+if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
+  die "$EX_FAIL" "HOME is not set to a directory"
+fi
 
 root=$(cd -P "$(dirname "$0")" >/dev/null 2>&1 && pwd -P) || die "$EX_FAIL" "cannot resolve repository directory"
 for required in config/zshrc config/termux.properties config/fm.conf.example; do
