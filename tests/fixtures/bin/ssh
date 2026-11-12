@@ -19,7 +19,14 @@
   for a in "$@"; do printf '|%s' "$a"; done
   printf '\n'
 } >>"${FAKE_LOG:?}"
-"${REAL_SSH_BIN:?}" -G "$@" >"${FAKE_STATE:?}/ssh-effective" || exit 97
+ssh_effective=$("${REAL_SSH_BIN:?}" -G "$@") || exit 97
+printf '%s\n' "$ssh_effective" >"${FAKE_STATE:?}/ssh-effective"
+fake_proxy=''
+while read -r option value; do
+  [ "$option" != proxycommand ] || fake_proxy=$value
+done <<EOF
+$ssh_effective
+EOF
 
 # Everything after "--" is: host, then remote words.
 seen_dashes=0
@@ -73,6 +80,17 @@ fake_port_pause() {
   done
 }
 
+fake_mux_failure() {
+  echo 'master hello exchange failed' >&2
+  if [ "$fake_proxy" = false ]; then
+    printf 'blocked|%s|%s\n' "$ctrl" "$host" >>"$FAKE_LOG.mux"
+    exit 255
+  fi
+  printf 'attempted|%s|%s\n' "$ctrl" "$host" >>"$FAKE_LOG.mux"
+  echo 'UNEXPECTED network fallback after mux failure' >&2
+  exit 98
+}
+
 if [ -n "$ctrl" ]; then
   # A control request only ever talks to the socket; never a real connection.
   case $ctrl in
@@ -82,8 +100,7 @@ if [ -n "$ctrl" ]; then
   if [ -n "$ctlpath" ] && [ -e "$ctlpath" ] && [ -z "${FAKE_PORT_DOWN:-}" ]; then
     if [ "$ctrl" = check ]; then
       if [ -n "${FAKE_PORT_CHECK_FAIL:-}" ]; then
-        echo 'master hello exchange failed' >&2
-        exit 255
+        fake_mux_failure
       fi
       if [ -e "$FAKE_STATE/check-unknown" ]; then
         echo 'unrecognized answer' >&2
@@ -99,6 +116,7 @@ if [ -n "$ctrl" ]; then
     fake_port_pause || exit 95
     case ${FAKE_PORT_EXIT:-ok} in
       fail) exit 255 ;;
+      handshake) fake_mux_failure ;;
       unknown) : >"$FAKE_STATE/check-unknown"; exit 255 ;;
       live) exit 0 ;;
     esac

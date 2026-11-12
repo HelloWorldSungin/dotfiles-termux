@@ -95,7 +95,7 @@ fm_port_husk() {
 # connection to ALIAS; it only talks to the control socket CTL.
 fm_port_check() {
   fm_port_pid=''
-  fm_ck_out=$(command ssh -F none -T -S "$1" -O check -- "$2" 2>&1)
+  fm_ck_out=$(command ssh -F none -T -o ProxyCommand=false -S "$1" -O check -- "$2" 2>&1)
   fm_ck_rc=$?
   [ "$fm_ck_rc" -ne 127 ] || fm_die "$FM_E_DEP" "ssh not found (Termux: pkg install openssh)"
   if [ "$fm_ck_rc" -ne 0 ]; then
@@ -118,7 +118,7 @@ fm_port_check() {
 # fm_port_exit_master CTL ALIAS: ask the master itself to exit over fm's own
 # control socket. Never a signal, never by pid.
 fm_port_exit_master() {
-  command ssh -F none -T -S "$1" -O exit -- "$2" 2>/dev/null
+  command ssh -F none -T -o ProxyCommand=false -S "$1" -O exit -- "$2" 2>/dev/null
 }
 
 fm_port_lock() {

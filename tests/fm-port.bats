@@ -180,10 +180,10 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   "$FM" port add lavish 7431 7431
   root=$(state_root)
   check=$(check_calls)
-  [[ $check == 'ssh|-F|none|-T|-S|'"$root"'/lavish/c|-O|check|--|ct' ]]
+  [[ $check == 'ssh|-F|none|-T|-o|ProxyCommand=false|-S|'"$root"'/lavish/c|-O|check|--|ct' ]]
   "$FM" port delete lavish
   ex=$(exit_calls)
-  [[ $ex == 'ssh|-F|none|-T|-S|'"$root"'/lavish/c|-O|exit|--|ct' ]]
+  [[ $ex == 'ssh|-F|none|-T|-o|ProxyCommand=false|-S|'"$root"'/lavish/c|-O|exit|--|ct' ]]
   refute grep -E '[|](herdr|session|list)[|]' "$FAKE_LOG"
 }
 
@@ -546,6 +546,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [ -e "$(state_root)/lavish/c" ]
   [ -f "$(state_root)/lavish/pid" ]
   python3 "$FM_PEER" check "$FAKE_STATE/peer"
+  [ "$(cat "$FAKE_LOG.mux")" = "$(printf 'blocked|check|ct\nblocked|check|ct\nblocked|check|ct')" ]
   unset FAKE_PORT_CHECK_FAIL
   "$FM" port delete lavish
   refute python3 "$FM_PEER" check "$FAKE_STATE/peer"
@@ -830,4 +831,34 @@ PY
   [ "$(python3 "$FM_PEER" check "$FAKE_STATE/peer")" = "$(cat "$(state_root)/lavish/pid")" ]
   "$FM" port delete lavish
   refute python3 "$FM_PEER" check "$FAKE_STATE/peer"
+}
+
+@test "exit handshake failure blocks fallback and preserves the owned tunnel" {
+  write_config
+  export FAKE_PORT_PEER=1
+  "$FM" port add lavish 7431 7431
+  peer_pid=$(cat "$(state_root)/lavish/pid")
+  FAKE_PORT_EXIT=handshake run "$FM" port delete lavish
+  [ "$status" -eq 1 ]
+  [[ $output == *"state kept"* ]]
+  [ "$(cat "$FAKE_LOG.mux")" = 'blocked|exit|ct' ]
+  [ -e "$(state_root)/lavish/c" ]
+  [ "$(cat "$(state_root)/lavish/pid")" = "$peer_pid" ]
+  [ "$(python3 "$FM_PEER" check "$FAKE_STATE/peer")" = "$peer_pid" ]
+  "$FM" port delete lavish
+  refute python3 "$FM_PEER" check "$FAKE_STATE/peer"
+}
+
+@test "startup check handshake failure blocks fallback and preserves recovery state" {
+  write_config
+  export FAKE_PORT_PEER=1
+  FAKE_PORT_CHECK_FAIL=1 run "$FM" port add lavish 7431 7431
+  [ "$status" -eq 1 ]
+  [[ $output == *"state kept"* ]]
+  [ "$(cat "$FAKE_LOG.mux")" = 'blocked|check|ct' ]
+  [ -e "$(state_root)/lavish/c" ]
+  [ -f "$(state_root)/lavish/def" ]
+  [ ! -e "$(state_root)/lavish/pid" ]
+  python3 "$FM_PEER" check "$FAKE_STATE/peer"
+  [ -z "$(exit_calls)" ]
 }
