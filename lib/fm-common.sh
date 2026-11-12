@@ -14,6 +14,8 @@ FM_E_REMOTE=3     # remote precondition failed (session not running, herdr missi
 FM_E_CONNECT=4    # SSH transport failure (ssh exit 255)
 FM_E_DEP=5        # missing local dependency (ssh, Termux:API)
 FM_E_UNSUPPORTED=6 # attach-only capability is unavailable
+FM_E_COLLISION=7   # a destination name already exists; nothing was overwritten
+FM_E_CANCEL=8      # the user cancelled a picker or share sheet
 
 fm_die() {
   fm_code=$1
@@ -55,7 +57,7 @@ fm_unquote() {
 # loudly. Missing required keys are left empty; fm_require_target checks them.
 fm_load_config() {
   fm_cfg=$(fm_config_path) || exit "$?"
-  fm_f_host='' fm_f_session='' fm_f_herdr=''
+  fm_f_host='' fm_f_session='' fm_f_herdr='' fm_f_upload=''
   fm_route_hostname='' fm_route_user='' fm_route_key=''
   if [ -e "$fm_cfg" ]; then
     if [ ! -f "$fm_cfg" ] || [ ! -r "$fm_cfg" ]; then
@@ -79,6 +81,7 @@ fm_load_config() {
         FM_KEY_NAME) fm_route_key=$fm_val ;;
         FM_SESSION) fm_f_session=$fm_val ;;
         FM_HERDR_BIN) fm_f_herdr=$fm_val ;;
+        FM_UPLOAD_DIR) fm_f_upload=$fm_val ;;
         *) fm_die "$FM_E_USAGE" "$fm_cfg:$fm_n: unknown key '$fm_key'" ;;
       esac
     done <"$fm_cfg"
@@ -89,6 +92,7 @@ fm_load_config() {
   FM_HOST=${FM_HOST-$fm_f_host}
   FM_SESSION=${FM_SESSION-$fm_f_session}
   FM_HERDR_BIN=${FM_HERDR_BIN-${fm_f_herdr:-herdr}}
+  FM_UPLOAD_DIR=${FM_UPLOAD_DIR-$fm_f_upload}
   fm_validate_config
 }
 
@@ -125,6 +129,10 @@ fm_validate_config() {
         fm_die "$FM_E_USAGE" "FM_SESSION may only contain letters, digits, . _ - and must start with a letter or digit" ;;
     esac
     [ "${#FM_SESSION}" -le 64 ] || fm_die "$FM_E_USAGE" "FM_SESSION is longer than 64 characters"
+  fi
+  if [ -n "${FM_UPLOAD_DIR:-}" ]; then
+    fm_ud=$(printf '%s' "$FM_UPLOAD_DIR" | LC_ALL=C tr -d '[:cntrl:]')
+    [ "$fm_ud" = "$FM_UPLOAD_DIR" ] || fm_die "$FM_E_USAGE" "FM_UPLOAD_DIR must not contain control characters"
   fi
   case $FM_HERDR_BIN in
     -* | '' | *[!A-Za-z0-9._/~+-]*)
@@ -210,4 +218,109 @@ fm_explain_check() {
     "$FM_E_DEP") printf 'ssh not found (Termux: pkg install openssh)' ;;
     *) printf 'unexpected error (%s)' "$1" ;;
   esac
+}
+
+# --- file transfer helpers (files and photos slice) -----------------------
+#
+# Transfers stream one file at a time through fm_ssh stdin/stdout. The remote
+# side uses only the standard remote shell, cat, ln, rm and test: no remote
+# helper, no daemon, no sftp subsystem. Every remote command is ONE argument
+# built here from validated paths, so it is a single remote word for ssh.
+
+# fm_check_path PATH LABEL: a transfer path must be non-empty and free of
+# control characters (newline, tab, ...). Spaces, Unicode and a leading '-'
+# are fine. The check compares the string before and after deleting all
+# control bytes, because line-oriented tools cannot see an embedded newline.
+# Fails closed with exit 2.
+fm_check_path() {
+  [ -n "$2" ] || fm_die "$FM_E_USAGE" "internal: fm_check_path needs PATH and LABEL"
+  [ -n "$1" ] || fm_die "$FM_E_USAGE" "$2 is empty"
+  fm_cp=$(printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]')
+  [ "$fm_cp" = "$1" ] || fm_die "$FM_E_USAGE" "$2 contains control characters and cannot be transferred safely"
+}
+
+# fm_no_dash PATH: print PATH prefixed "./" when it starts with '-', so it can
+# never be parsed as an option by a file utility on either side.
+fm_no_dash() {
+  case $1 in
+    -*) printf './%s' "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# fm_shq WORD: print WORD single-quoted for the remote POSIX shell. Every '
+# inside WORD becomes '\''. The result contains no unquoted metacharacters,
+# so command substitution, globbing and ;&|>< can never take effect remotely.
+fm_shq() {
+  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+}
+
+# fm_remote_tmpname: unique remote temp name for an atomic upload. Random from
+# /dev/urandom plus the pid, so two devices pushing at the same moment can
+# never share a temp file (and never delete each other's in-flight temp).
+fm_remote_tmpname() {
+  fm_r=$(od -An -N4 -tu4 /dev/urandom 2>/dev/null | tr -d ' \t\n')
+  case $fm_r in
+    '' | *[!0-9]*) fm_r=0 ;;
+  esac
+  printf '.fm-%s-%s' "$fm_r" "$$"
+}
+
+# fm_remote_upload_cmd DST TMP: build the single remote word that uploads one
+# file. Semantics, in order:
+#   test ! -e DST || exit 10   advisory fast collision report (the exclusive
+#                              create below is what actually protects DST)
+#   set -C                     noclobber: creations refuse existing names
+#   cat > TMP && ln TMP DST    stream into a hidden temp, then promote with ln,
+#                              which is an atomic create-that-fails-if-DST-exists
+#   && rm TMP                  drop the temp after a successful promote
+#   || { rm -f TMP; exit 11; } on any failure clean up our temp and report 11
+# A connection that dies mid-stream leaves at most a hidden .fm-* temp; the
+# final name is only ever created whole, and never over anything existing.
+fm_remote_upload_cmd() {
+  fm_u_dst=$(fm_shq "$(fm_no_dash "$1")")
+  fm_u_tmp=$(fm_shq "$(fm_no_dash "$2")")
+  printf "test ! -e '%s' || exit 10; set -C; cat > '%s' && ln '%s' '%s' && rm '%s' || { rm -f '%s'; exit 11; }" \
+    "$fm_u_dst" "$fm_u_tmp" "$fm_u_tmp" "$fm_u_dst" "$fm_u_tmp" "$fm_u_tmp"
+}
+
+# fm_remote_read_cmd SRC: build the single remote word that streams one file
+# back. A missing or unreadable file makes cat fail non-zero with its message
+# on stderr (which ssh forwards), and no local file is created.
+fm_remote_read_cmd() {
+  printf "cat '%s'" "$(fm_shq "$(fm_no_dash "$1")")"
+}
+
+# fm_upload_one SRC DST: stream local file SRC to exact remote path DST over
+# fm_ssh. The remote temp lives in DST's own directory so the ln promote stays
+# on one filesystem. Returns ssh's exit status: 0 uploaded, 10 DST already
+# exists, 11 remote write failed or the stream was interrupted, 255 transport
+# failure. SRC is only ever read; DST is never overwritten.
+fm_upload_one() {
+  fm_up_dir=${2%/*}
+  [ "$fm_up_dir" = "$2" ] && fm_up_dir=.
+  fm_up_cmd=$(fm_remote_upload_cmd "$2" "$fm_up_dir/$(fm_remote_tmpname)")
+  fm_ssh "$fm_up_cmd" <"$1"
+  return $?
+}
+
+# fm_cleanup_on_signal TMP: arm traps so an interrupted transfer removes
+# its own local temp file. EXIT covers normal failure paths too. The path is
+# kept in a fixed global and referenced from single-quoted traps, so nothing
+# from the path is ever interpolated into a command string.
+fm_cleanup_on_signal() {
+  FM_CLEANUP_FILE=$1
+  trap 'rm -f "$FM_CLEANUP_FILE"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+}
+
+# fm_run_api CMD...: run a Termux:API command with a generous timeout (the
+# picker and share sheet wait for a human), or without timeout if absent.
+fm_run_api() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 300 "$@"
+  else
+    "$@"
+  fi
 }

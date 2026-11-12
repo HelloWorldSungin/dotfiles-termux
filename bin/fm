@@ -27,12 +27,17 @@ commands:
   attach    report unavailable until Herdr supports atomic attach-only
   status    report whether the configured Herdr session is running (read-only)
   clip      get|set the Android clipboard through Termux:API (local fallback)
+  push      upload files to a remote directory (never overwrites)
+  pull      download one remote file (never overwrites)
+  pick      upload a file chosen with the Android document picker
+  share     download a remote file and offer it to the Android share sheet
+  shot      upload the newest device screenshot (renames on collision)
   config    print the resolved configuration (no network)
   port      add|list|delete loopback-only SSH tunnels to host dev ports
   help      show this help
 
 Config: ${XDG_CONFIG_HOME:-~/.config}/fm/config (override with FM_CONFIG).
-Exit codes: 0 ok, 1 failure, 2 usage/config, 3 remote refused, 4 connection, 5 missing dependency, 6 unsupported.
+Exit codes: 0 ok, 1 failure, 2 usage/config, 3 remote refused, 4 connection, 5 missing dependency, 6 unsupported, 7 name collision (nothing overwritten), 8 cancelled.
 USAGE
 }
 

@@ -165,6 +165,22 @@ fi
 session=${FAKE_SESSION:-work}
 # shellcheck disable=SC2088 # the tilde is a literal part of the remote command
 case $remote in
+  # File transfer commands: simulate the remote shell and filesystem. The
+  # paths inside the command string are sandbox paths the test chose, so the
+  # fake simply executes the command string as the remote shell would, with
+  # stdin/stdout/stderr and the exit status passed through. Only the two
+  # command shapes fm is allowed to send are accepted; anything else fails
+  # loudly. FAKE_FILE_MODE forces an outcome instead of executing:
+  #   exec (default) 255 10 11
+  "test ! -e '"* | "cat '"*)
+    case ${FAKE_FILE_MODE:-exec} in
+      255) exit 255 ;;
+      10) exit 10 ;;
+      11) exit 11 ;;
+      exec) exec sh -c "$remote" ;;
+      *) echo "fake ssh: bad FAKE_FILE_MODE $FAKE_FILE_MODE" >&2; exit 96 ;;
+    esac
+    ;;
   "herdr session list --json" | "~/.local/bin/herdr session list --json")
     mode=${FAKE_LIST_SCRIPT:-running}
     case $mode in

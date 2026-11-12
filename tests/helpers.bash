@@ -16,72 +16,8 @@ setup_sandbox() {
   export FAKE_LOG=$SANDBOX/calls.log
   : >"$FAKE_LOG"
   unset XDG_CONFIG_HOME PREFIX \
-    FM_CONFIG FM_HOST FM_HOSTNAME FM_SSH_USER FM_KEY_NAME FM_SESSION FM_HERDR_BIN \
+    FM_CONFIG FM_HOST FM_HOSTNAME FM_SSH_USER FM_KEY_NAME FM_SESSION FM_HERDR_BIN FM_UPLOAD_DIR \
     FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_SESSION \
     FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT \
-    FAKE_CHSH_FAIL FAKE_CHSH_NOOP \
-    FAKE_PORT_START FAKE_PORT_DOWN FAKE_MASTER_PID FAKE_PORT_CHECK_FAIL \
-    FAKE_PORT_EXIT FAKE_PORT_PAUSE FAKE_PID_WRITE_FAIL FAKE_PORT_PEER
-  # Resolve the shell under test (dash by default, bash via FM_TEST_SH=bash) and
-  # expose it as plain "sh" so shebangs and `exec sh` use it.
-  ln -sf "$(command -v "${FM_TEST_SH:-sh}")" "$SANDBOX/shbin/sh"
-  FIXTURES=$SANDBOX/fixtures
-  cp -r "$REPO/tests/fixtures/bin" "$FIXTURES"
-  PATH=$SANDBOX/shbin:$FIXTURES:/usr/bin:/bin
-  export PATH
-  export FM_PEER=$REPO/tests/fixtures/port-peer.py
-  FM=$REPO/bin/fm
-  export FM
-  # Hermeticity guard: the only ssh/pkg reachable is the fake, and no real herdr is on PATH.
-  for cmd in ssh pkg chsh; do
-    [ "$(command -v "$cmd")" = "$FIXTURES/$cmd" ] || { echo "sandbox leak: $cmd resolves to $(command -v "$cmd")" >&2; return 1; }
-  done
-  if command -v herdr >/dev/null 2>&1; then
-    echo "sandbox leak: a real herdr is on PATH" >&2
-    return 1
-  fi
-}
-
-# Pretend to be Termux: Android uname and a com.termux-shaped PREFIX.
-make_termux() {
-  export FAKE_ANDROID=1
-  export PREFIX=$SANDBOX/data/data/com.termux/files/usr
-  mkdir -p "$PREFIX/bin" "$PREFIX/tmp"
-  ln -s /bin/true "$PREFIX/bin/zsh"
-  ln -s "$FIXTURES/chsh" "$PREFIX/bin/chsh"
-  export TMPDIR=$PREFIX/tmp
-}
-
-# Write the standard device config used by most fm tests.
-write_config() {
-  export FM_CONFIG=$SANDBOX/fm.conf
-  printf 'FM_HOST=ct\nFM_HOSTNAME=ct110.twingate.test\nFM_SSH_USER=device\nFM_KEY_NAME=device-key\nFM_SESSION=work\n%s' "${1:-}" >"$FM_CONFIG"
-  mkdir -p "$HOME/.ssh"
-  : >"$HOME/.ssh/device-key"
-  chmod 600 "$HOME/.ssh/device-key"
-}
-
-# Remove fixture commands so the "dependency missing" paths can be exercised.
-hide_fixture() {
-  for name in "$@"; do rm -f "${FIXTURES:?}/${name:?}"; done
-}
-
-# Reset the fake-call log between phases of one test.
-reset_fakes() {
-  : >"$FAKE_LOG"
-}
-
-# Lines of the call log, one per fake invocation.
-calls() { cat "$FAKE_LOG"; }
-count_calls() { grep -c -E "$1" "$FAKE_LOG" || true; }
-
-# Everything in HOME (for "nothing was touched" assertions).
-home_listing() { find "$HOME" -mindepth 1 2>/dev/null | sort; }
-
-# refute CMD...: fail the test if CMD succeeds. Bats does not fail a test on a
-# bare `! cmd`, so negative assertions must go through this.
-refute() {
-  if "$@"; then
-    return 1
-  fi
-}
+ \
+    FAKE_CHSH_FAIL FAKE_CHSH_NOOP FAKE_FILE_MODE FAKE_PICK FAKE_SHARE

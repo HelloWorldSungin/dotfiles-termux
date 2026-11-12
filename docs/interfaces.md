@@ -33,6 +33,7 @@ File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `
 | `FM_KEY_NAME` | status, port add | none | File-only existing readable device key filename in `~/.ssh`: letters, digits, `. _ -`, starts with a letter or digit |
 | `FM_SESSION` | status | none | existing Herdr session name: letters, digits, `. _ -`, starts with a letter or digit, at most 64 chars; `default` is Herdr's default session |
 | `FM_HERDR_BIN` | no | `herdr` | plain command or path on the host: letters, digits, `. _ / ~ + -`, no leading `-` |
+| `FM_UPLOAD_DIR` | shot | none | remote directory `fm shot` uploads to when no `REMOTE_DIR` is given; any path characters except control characters; the directory must already exist on the host |
 
 ## fm port (tunnels)
 
@@ -55,5 +56,19 @@ File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `
 | 4 | SSH transport failure (ssh exit 255) on a status check |
 | 5 | missing local dependency (ssh, Termux:API) |
 | 6 | attach-only capability unavailable; no SSH call made |
+| 7 | a destination name already exists; nothing was overwritten or discarded |
+| 8 | the user cancelled the picker or share sheet; nothing was sent |
 
 Messages go to stderr prefixed `fm:`. `fm status` prints one line on stdout when the session is running.
+
+## Files and photos slice (B)
+
+`fm push FILE... DEST_DIR`, `fm pull REMOTE [LOCAL]`, `fm pick push REMOTE_PATH`, `fm share REMOTE` and `fm shot [REMOTE_DIR]` transfer one file per SSH stream over the same single validated route as status (`fm_ssh`; no session required). There is no background synchronization, no SFTP app, no remote helper, service or daemon: the remote side uses only the login shell's standard `cat`, `ln`, `rm` and `test`, and the host login shell must be POSIX-compatible (sh, bash, zsh).
+
+- Every remote command is ONE argument built by `fm_remote_upload_cmd`/`fm_remote_read_cmd` from paths that were first checked to be non-empty and free of control characters (spaces, Unicode, quotes and shell metacharacters are fine; they travel single-quote-escaped, so they can never split, glob or execute remotely). A path starting with `-` is prefixed `./` so no file utility can parse it as an option.
+- Collision safety: an upload streams into a hidden `.fm-*` temp and is promoted with `ln`, which is an atomic create that fails if the final name exists; `set -C` additionally guards the temp creation. The `test ! -e` prefix is only an advisory fast report - the exclusive create is what actually protects the destination, and a check-then-write race can never overwrite anything. A download streams into a local `.fm-*` temp next to the destination and is promoted the same way. `push`/`pull`/`pick` report a collision and skip (exit 7); `shot` alone retries with `name-1.ext` ... `name-99.ext`.
+- A connection that dies mid-upload leaves at most a hidden `.fm-*` temp on that side; the final name is only ever created whole. `push` validates every local file before the first connection, so a bad argument never produces a partial transfer, and stops the run on a transport failure (exit 4) after reporting what went. Sources are only ever read; existing destination data is only ever left alone.
+- `pick` needs the Termux:API app (`termux-storage-get`); the Android picker does not pass the picked document's name through the CLI, so the destination path is an argument. Cancelling the sheet (or an answer with no file) is exit 8 and makes no connection. `share` downloads fully first and only then hands the temp to `termux-share -a send -d`; a failed download never opens the sheet. Both use a 300s timeout because a human answers them.
+- `shot` picks the newest `*.png/*.jpg/*.jpeg` (any case) directly under `~/storage/pictures/Screenshots` or `~/storage/dcim/Screenshots` (created by `termux-setup-storage`; Samsung and Xiaomi devices use the DCIM one) and needs `FM_UPLOAD_DIR` or an explicit `REMOTE_DIR`. It does not recurse or follow symlinks.
+- Modes and timestamps are not preserved; downloads land with mode 644, uploads keep the local file untouched. There are no checksums, resume or partial-file recovery: ssh's own stream integrity is the contract.
+- Tests live in `tests/files.bats` against the fake ssh (which executes the command string against sandbox paths), a fake picker and a fake share sheet. No real Android gallery, share sheet, storage grant, SSH or Twingate behavior is claimed from them; the device checklist is in `docs/tracer.md`.

@@ -1,0 +1,62 @@
+# shellcheck shell=sh
+# fm push FILE... DEST_DIR: upload local files to an existing remote directory.
+#
+# One file per SSH stream, no remote helper. Files keep their names. An
+# existing remote file is never overwritten: it is reported and skipped
+# (exit 7 if any collision). All local files are validated before the first
+# connection, so a bad argument never causes a partial transfer. The source
+# files are only ever read.
+
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+fm_die_usage() {
+  fm_die "$FM_E_USAGE" "usage: fm push FILE... DEST_DIR  (DEST_DIR is an existing remote directory; files keep their names)"
+}
+
+[ $# -ge 2 ] || fm_die_usage
+fm_load_config
+fm_require_route
+
+fm_dest=
+for fm_a in "$@"; do fm_dest=$fm_a; done
+fm_check_path "$fm_dest" "DEST_DIR"
+
+# Validate every file first: regular, readable, sane name. Nothing is sent
+# until all of them pass.
+fm_i=0
+for fm_a in "$@"; do
+  fm_i=$((fm_i + 1))
+  [ "$fm_i" -eq "$#" ] && continue
+  fm_base=${fm_a##*/}
+  case $fm_base in
+    '' | . | ..) fm_die "$FM_E_USAGE" "not a file path: $fm_a" ;;
+  esac
+  fm_check_path "$fm_a" "FILE"
+  [ -f "$fm_a" ] || fm_die "$FM_E_USAGE" "not a regular file: $fm_a"
+  [ -r "$fm_a" ] || fm_die "$FM_E_USAGE" "not readable (permission denied): $fm_a"
+done
+
+fm_final=0
+fm_i=0
+for fm_a in "$@"; do
+  fm_i=$((fm_i + 1))
+  [ "$fm_i" -eq "$#" ] && continue
+  fm_base=${fm_a##*/}
+  fm_target=$fm_dest/$fm_base
+  fm_upload_one "$fm_a" "$fm_target"
+  fm_rc=$?
+  case $fm_rc in
+    0) printf 'pushed %s\n' "$fm_target" ;;
+    10)
+      printf 'fm: %s already exists on %s and was not overwritten\n' "$fm_target" "$FM_HOST" >&2
+      fm_final=$FM_E_COLLISION
+      ;;
+    255) fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; files listed above were pushed, the rest were not sent" ;;
+    *)
+      printf 'fm: pushing %s failed (status %s)\n' "$fm_a" "$fm_rc" >&2
+      [ "$fm_final" -eq "$FM_E_COLLISION" ] || fm_final=$FM_E_FAIL
+      ;;
+  esac
+done
+exit "$fm_final"

@@ -1,0 +1,64 @@
+# shellcheck shell=sh
+# fm shot [REMOTE_DIR]: upload the newest device screenshot.
+#
+# Screenshots live under ~/storage/pictures/Screenshots or
+# ~/storage/dcim/Screenshots (created by termux-setup-storage; Samsung and
+# Xiaomi devices use the DCIM one). The newest image file by modification
+# time is uploaded under its own name. Unlike push, a name collision is
+# resolved by retrying with name-1.ext up to name-99.ext instead of failing:
+# the write itself is still exclusive-create, so an existing file is never
+# overwritten no matter which suffix wins.
+
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+fm_die_usage() {
+  fm_die "$FM_E_USAGE" "usage: fm shot [REMOTE_DIR]  (default REMOTE_DIR is FM_UPLOAD_DIR from the config)"
+}
+
+[ $# -le 1 ] || fm_die_usage
+fm_load_config
+fm_require_route
+fm_dir=${1-"${FM_UPLOAD_DIR:-}"}
+if [ -z "$fm_dir" ]; then
+  cfg=$(fm_config_path) || exit "$?"
+  fm_die "$FM_E_USAGE" "REMOTE_DIR not given and FM_UPLOAD_DIR is unset or empty (remote directory for uploads). Set it in $cfg or pass REMOTE_DIR"
+fi
+fm_check_path "$fm_dir" "REMOTE_DIR"
+
+[ -n "${HOME:-}" ] || fm_die "$FM_E_USAGE" "HOME is not set; cannot find ~/storage"
+fm_best=''
+for fm_d in "$HOME/storage/pictures/Screenshots" "$HOME/storage/dcim/Screenshots"; do
+  [ -d "$fm_d" ] || continue
+  for fm_f in "$fm_d"/*.[Pp][Nn][Gg] "$fm_d"/*.[Jj][Pp][Gg] "$fm_d"/*.[Jj][Pp][Ee][Gg]; do
+    [ -f "$fm_f" ] || continue
+    if [ -z "$fm_best" ] || [ "$fm_f" -nt "$fm_best" ]; then fm_best=$fm_f; fi
+  done
+done
+[ -n "$fm_best" ] || fm_die "$FM_E_DEP" "no screenshots found in ~/storage/pictures/Screenshots or ~/storage/dcim/Screenshots. Run termux-setup-storage and take a screenshot first"
+
+fm_base=${fm_best##*/}
+fm_check_path "$fm_base" "screenshot name"
+fm_name=$fm_base
+fm_stem=${fm_base%.*}
+fm_ext=${fm_base##*.}
+fm_suffix=1
+while :; do
+  fm_upload_one "$fm_best" "$fm_dir/$fm_name"
+  fm_rc=$?
+  [ "$fm_rc" -eq 0 ] && break
+  case $fm_rc in
+    255) fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; nothing was uploaded" ;;
+    10)
+      [ "$fm_suffix" -le 99 ] || fm_die "$FM_E_COLLISION" "$fm_dir already has $fm_base up to $fm_stem-99.$fm_ext; nothing was overwritten"
+      if [ "$fm_stem" = "$fm_base" ]; then
+        fm_name=$fm_base-$fm_suffix
+      else
+        fm_name=$fm_stem-$fm_suffix.$fm_ext
+      fi
+      fm_suffix=$((fm_suffix + 1))
+      ;;
+    *) fm_die "$FM_E_FAIL" "uploading $fm_best failed (status $fm_rc)" ;;
+  esac
+done
+printf 'uploaded %s -> %s\n' "$fm_best" "$fm_dir/$fm_name"

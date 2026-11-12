@@ -1,0 +1,50 @@
+# shellcheck shell=sh
+# fm pick push REMOTE_PATH: choose a file with the Android document picker
+# (Termux:API) and upload it to an exact remote path.
+#
+# The Android picker does not expose the picked document's name through the
+# CLI, so REMOTE_PATH names the upload. Cancelling the picker (or a picker
+# that produces no file) is exit 8 and never opens a connection. The picked
+# copy is a temp file that fm removes afterwards; the original is untouched.
+
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+fm_hint="Install the Termux:API Android app (manual) and run: pkg install termux-api"
+
+fm_die_usage() {
+  fm_die "$FM_E_USAGE" "usage: fm pick push REMOTE_PATH  (the picker does not pass the picked name through, so you name the destination)"
+}
+
+[ $# -eq 2 ] && [ "$1" = push ] || fm_die_usage
+fm_remote=$2
+fm_check_path "$fm_remote" "REMOTE_PATH"
+fm_load_config
+fm_require_route
+fm_require_cmd termux-storage-get "$fm_hint"
+fm_require_cmd mktemp "Termux: pkg install coreutils"
+
+fm_tmp=$(mktemp "${TMPDIR:-/tmp}/fm-pick-XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temp file for the picker"
+fm_cleanup_on_signal "$fm_tmp"
+# mktemp already created the file; remove it so a picker answer of "nothing"
+# (cancelled without an error status) cannot be mistaken for a picked file.
+rm -f "$fm_tmp"
+
+fm_run_api termux-storage-get "$fm_tmp"
+fm_rc=$?
+case $fm_rc in
+  0) ;;
+  124) fm_die "$FM_E_DEP" "the picker did not answer within 300s. $fm_hint" ;;
+  *) fm_die "$FM_E_CANCEL" "picker cancelled; nothing was sent" ;;
+esac
+[ -f "$fm_tmp" ] || fm_die "$FM_E_CANCEL" "the picker returned no file (cancelled); nothing was sent"
+[ -r "$fm_tmp" ] || fm_die "$FM_E_FAIL" "the picked file is not readable (permission denied)"
+
+fm_upload_one "$fm_tmp" "$fm_remote"
+fm_rc=$?
+case $fm_rc in
+  0) printf 'pushed picked file -> %s\n' "$fm_remote" ;;
+  10) fm_die "$FM_E_COLLISION" "$fm_remote already exists on $FM_HOST and was not overwritten" ;;
+  255) fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; nothing was written" ;;
+  *) fm_die "$FM_E_FAIL" "uploading the picked file failed (status $fm_rc)" ;;
+esac

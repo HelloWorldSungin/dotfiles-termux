@@ -1,0 +1,28 @@
+#!/bin/sh
+# Fake termux-share: the Android share sheet. Records argv; mode FAKE_SHARE:
+#   ok      succeed (leave the file for fm's own cleanup to remove)
+#   delete  succeed and delete the file, like termux-share -d does
+#   fail    exit 1 (sheet dismissed with an error)
+#   timeout exit 124 (sheet never answered)
+{
+  printf 'termux-share'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+} >>"${FAKE_LOG:?}"
+case ${FAKE_SHARE:-ok} in
+  ok) ;;
+  delete)
+    # delete the last non-flag argument (the file), like -d does
+    for a in "$@"; do
+      case $a in
+        -*) continue ;;
+        *) file=$a ;;
+      esac
+    done
+    rm -f "${file:?}"
+    ;;
+  fail) exit 1 ;;
+  timeout) exit 124 ;;
+  *) echo "fake termux-share: bad FAKE_SHARE $FAKE_SHARE" >&2; exit 96 ;;
+esac
+exit 0

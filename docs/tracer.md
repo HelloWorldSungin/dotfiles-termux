@@ -88,6 +88,23 @@ Each step ends by pasting in a different Android app (Keep, Chrome address bar, 
 - **T6a** With `FM_SESSION=no-such-session`, run `fm attach`. Expect: exit 6 and the same unsupported-capability result as E2; it makes no SSH call, regardless of session name.
 - **T6b BLOCKED:** once atomic attach-only is implemented, compare `herdr session list` before and after a missing-session refusal with the host owner. Expect: no new session. Do not stop or start the real session for this test.
 
+### H. Files and photos (push, pull, pick, share, shot)
+
+These need the same gate as section E plus a real remote directory that exists on the host (fm never creates directories). Set `FM_UPLOAD_DIR` in the device config first. Run every step from Termux on the device; the host side is only read or written by the fm command itself. Requires the Termux:API app for H5-H8 and `termux-setup-storage` for H9-H10.
+
+- **H1** `fm push note.txt <REMOTE_DIR>` over the real Twingate route, with a file whose name contains spaces and non-ASCII characters. Expect: `pushed ...` on stdout, byte-identical file on the host (`cmp` from a host shell), the local file unchanged.
+- **H2** `fm pull <REMOTE_DIR>/note.txt` into an empty directory. Expect: byte-identical local file, mode 644, no `.fm-*` files left in the directory.
+- **H3** Collision: run H1 again. Expect: exit 7, `already exists ... not overwritten`, the host file's content and mtime unchanged. Then pull onto an existing local file: exit 7, local file unchanged.
+- **H4** Interruption: start a large push, then cut the network (airplane mode) mid-stream. Expect: nonzero exit, no partial file under the final name on the host, at most a hidden `.fm-*` temp. Record what is left and that a re-run succeeds.
+- **H5** `fm pick push <REMOTE_DIR>/picked.png` and pick a photo in the Android document picker. Expect: upload succeeds, the picked original is untouched, no `fm-pick-*` temp left in `$TMPDIR`.
+- **H6** Cancel the picker (back or cancel button). Expect: exit 8, `picker cancelled`, no SSH connection made (check on the host or via timing). Record the real exit behavior of the picker app on each device.
+- **H7** Deny the storage permission for Termux:API, then H5. Expect: a clear failure (record which exit code and message the real API gives), nothing uploaded.
+- **H8** `fm share <REMOTE_DIR>/photo.jpg`. Expect: the Android share sheet opens with the photo; choosing an app hands it over; dismissing the sheet reports a failure. Record real share exit codes.
+- **H9** Take a screenshot, then `fm shot`. Expect: the newest screenshot uploads to `FM_UPLOAD_DIR` under its own name. Record which of `~/storage/pictures/Screenshots` or `~/storage/dcim/Screenshots` the device actually uses.
+- **H10** `fm shot` again with the same screenshot still newest. Expect: `name-1.ext` upload, the original remote file unchanged. Run twice more to reach `name-2.ext` (then `name-3.ext`).
+- **H11** Permission denial: make the local file unreadable (`chmod 000`), then push it. Expect: exit 2 before any connection. Pull into an unwritable directory: exit 2, nothing written.
+- **H12** Verify on the host that no file outside `<REMOTE_DIR>` was created or modified by H1-H10 (including hidden `.fm-*` temps after the successful runs).
+
 ## Test matrix
 
 Columns are the three configurations to cover. Fill a cell only with an observation made on that configuration. `NOT RUN` is the correct value until then.
@@ -110,6 +127,11 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 | H1-H7 fm port tunnels, conflicts, reconnect, cleanup | NOT RUN | NOT RUN | NOT RUN |
 | T6a attach refusal | NOT RUN | NOT RUN | NOT RUN |
 | T6b no-creation after future attach implementation | BLOCKED | BLOCKED | BLOCKED |
+| H1-H4 push/pull, collisions, interruption | NOT RUN | NOT RUN | NOT RUN |
+| H5-H7 picker success/cancel/permission | NOT RUN | NOT RUN | NOT RUN |
+| H8 share sheet | NOT RUN | NOT RUN | NOT RUN |
+| H9-H10 screenshot upload and rename | NOT RUN | NOT RUN | NOT RUN |
+| H11-H12 denial and no-stray-writes audit | NOT RUN | NOT RUN | NOT RUN |
 
 Source and CI status is separate and lives in the pull request checks. It never fills a cell above.
 
@@ -120,5 +142,6 @@ Source and CI status is separate and lives in the pull request checks. It never 
 - Whether DeX mouse selection and copy reach the Android clipboard.
 - Whether Termux:API clipboard access works from the background on the Android version in use.
 - Whether reconnect after a network change is reliable with the Twingate client in between.
-- Whether Android Chrome on each device reliably reaches an SSH-forwarded `127.0.0.1` port (H2), how fast a dead tunnel is detected (H4), and whether any Android power saver suspends the Termux master.
-- A biometric protection guarantee is **not** part of this slice and nothing here claims one.
+- Whether the Android document picker and share sheet behave as `fm pick`/`fm share` assume (exit codes on cancel, name availability, storage-permission denial), on each device and Android version.
+- Which screenshot directory each device writes (`Pictures/Screenshots` vs `DCIM/Screenshots`), and whether newest-by-mtime matches what the gallery shows.
+- Whether the host login shell and coreutils behave per POSIX as the transfer commands assume (only matters if the host login shell is unusual).
