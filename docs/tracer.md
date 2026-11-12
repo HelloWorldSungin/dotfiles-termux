@@ -102,7 +102,7 @@ These need the same gate as section E plus a real remote directory that exists o
 - **H8** `fm share <REMOTE_DIR>/photo.jpg <EXISTING_LOCAL_DIR>`. Expect: the Android chooser offers the photo with its original filename and image MIME; delay choosing an app until after fm exits, then verify the recipient can read every byte. The local copy remains at the disclosed path on success, dismissal, API failure or timeout. CLI status cannot confirm selection, cancellation or delivery. Remove the copy manually only after the recipient finishes using it. NOT RUN; unsupported native publication must refuse before opening the chooser.
 - **H9** Take a screenshot, then `fm shot`. Expect: the newest screenshot uploads to `FM_UPLOAD_DIR` under its own name. Record which of `~/storage/pictures/Screenshots` or `~/storage/dcim/Screenshots` the device actually uses.
 - **H10** `fm shot` again with the same screenshot still newest. Expect: `name-1.ext` upload, the original remote file unchanged. Run twice more to reach `name-2.ext` (then `name-3.ext`).
-- **H11** Permission denial: make the local file unreadable (`chmod 000`), then push it. Expect: exit 2 before any connection. Pull into an unwritable directory: exit 2, nothing written.
+- **H11** Permission denial: make the local file unreadable (`chmod 000`), then push it. Expect: exit 2 before any connection. Pull into an unwritable directory: exit 1, nothing written.
 - **H12** Verify on the host that no file outside `<REMOTE_DIR>` was created or modified by H1-H10 (including hidden `.fm-*` temps after the successful runs).
 
 ## Test matrix
