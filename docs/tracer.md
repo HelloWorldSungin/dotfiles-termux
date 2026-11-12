@@ -1,6 +1,6 @@
 # One-device tracer: attach and clipboard
 
-**Status: NOT RUN on any device.** Attach-dependent checks are **BLOCKED** until Herdr has a supported atomic attach-only capability and `fm attach` uses it. Everything below is a procedure to execute, not a result. Do not copy a result into the README or a PR description unless you actually observed it, on the device named in the row.
+**Status: NOT RUN on any device.** `fm attach` now implements exact-instance attachment in source (read-only discovery, then `herdr attach-existing --session <name> --instance-id <id>` over a forced PTY), but the Herdr **installed on the host (0.9.5) predates the capability**, so on the current host `fm attach` refuses with exit 6 after read-only discovery. Attach-dependent checks below stay **BLOCKED** until a host Herdr with the capability exists and this tracer runs on a device. Everything below is a procedure to execute, not a result. Do not copy a result into the README or a PR description unless you actually observed it, on the device named in the row.
 
 Source CI (`make check`) never counts as a pass for any step here. It runs against fakes and cannot see Android, Termux, a real SSH link or Herdr.
 
@@ -12,7 +12,7 @@ This procedure touches a real device and a real host. Before starting, you need 
 - [ ] creating a device SSH key and enrolling its public half on the host (host security change);
 - [ ] using an existing Herdr session on the host for status and future attach checks.
 
-Starting, stopping or creating Herdr sessions is **not** part of the tracer. If the session you want does not exist, stop and ask the host owner. The current `fm attach` always refuses without SSH, even for a running session.
+Starting, stopping or creating Herdr sessions is **not** part of the tracer. If the session you want does not exist, stop and ask the host owner. `fm attach` never starts or creates a session; on a host whose Herdr publishes no instance id it refuses with exit 6.
 
 Pick **one** device for the first pass. Record its name, Android and Termux versions, the keyboard in use, and whether it is on the Fold cover screen, Fold DeX, or the Xiaomi Pad 8 Pro.
 
@@ -52,8 +52,10 @@ echo two  café ✓
 ### E. Status and attach (needs the gate above)
 
 - **E1** `fm config` shows the alias, literal resource address, host user, key filename, and session from the device-local config. With separate host access permission, `fm status` should print `running` for an existing running session.
-- **E2** `fm attach` currently exits 6 with an unsupported atomic attach-only message and makes no SSH call. Record this local refusal; it does not prove real host behavior.
-- **E3-E5 BLOCKED:** landing in the existing Herdr UI, detach and reattach, network reconnect, and Ctrl+C inside Herdr require an implemented and reviewed atomic attach-only capability. Do not run them with a launch-or-attach workaround.
+- **E2** On the current host (installed Herdr 0.9.5), `fm attach` exits 6 with "publishes no instance id" after one read-only discovery SSH call; no attach command is sent. Record this refusal. On a host whose Herdr supports `attach-existing`, continue to E3.
+- **E3** On a host whose Herdr supports `attach-existing`, `fm attach` from a terminal shows the full interface of the exact running instance. Record that it lands in the expected session (check the session name and workspace contents).
+- **E4** Detach with Herdr's detach key. Expect: `fm attach` exits 0 and `fm status` still reports running. Then run `fm attach` again (a fresh explicit selection) and expect it to attach to the same instance again.
+- **E5** Network loss and remote Ctrl+C: drop the network (or lock/unlock the device with Twingate reconnecting), record `fm attach`'s exit code and whether a fresh `fm attach` still reaches the session; press Ctrl+C inside Herdr and record whether it reaches the remote program rather than killing the attach. No automatic reconnect is claimed or expected: fm exits and a fresh explicit run is required.
 
 ### F. Clipboard: Herdr to Android (BLOCKED until E3-E5 can run)
 
@@ -85,8 +87,8 @@ Each step ends by pasting in a different Android app (Keep, Chrome address bar, 
 
 ### T6. Refusal and no-creation
 
-- **T6a** With `FM_SESSION=no-such-session`, run `fm attach`. Expect: exit 6 and the same unsupported-capability result as E2; it makes no SSH call, regardless of session name.
-- **T6b BLOCKED:** once atomic attach-only is implemented, compare `herdr session list` before and after a missing-session refusal with the host owner. Expect: no new session. Do not stop or start the real session for this test.
+- **T6a** With `FM_SESSION=no-such-session`, run `fm attach`. Expect: exit 3 (session not found) after one read-only discovery SSH call; with a host whose Herdr publishes no id, expect exit 6 instead. Neither path creates or starts anything.
+- **T6b BLOCKED until a capability host exists:** with the host owner, compare `herdr session list` before and after a missing-session refusal. Expect: no new session. Do not stop or start the real session for this test. Source tests already prove the fm side never sends a creating command; this row is about the real host's inventory.
 
 ### I. Files and photos (push, pull, pick, share, shot)
 
@@ -120,12 +122,13 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 | C1-C2 paste: Ctrl+Shift+V | NOT RUN | NOT RUN | NOT RUN |
 | C1-C2 paste: mouse right-click | n/a | NOT RUN | NOT RUN |
 | D1-D2 `fm clip` set/get | NOT RUN | NOT RUN | NOT RUN |
-| E1 status, E2 attach refusal | NOT RUN | NOT RUN | NOT RUN |
+| E1 status | NOT RUN | NOT RUN | NOT RUN |
+| E2 attach refusal on the installed host | NOT RUN | NOT RUN | NOT RUN |
 | E3-E5 attach, detach, reconnect, remote Ctrl+C | BLOCKED | BLOCKED | BLOCKED |
 | F1-F6 OSC 52 and Herdr clipboard | BLOCKED | BLOCKED | BLOCKED |
 | G1-G2 paste and Ctrl+V inside Herdr | BLOCKED | BLOCKED | BLOCKED |
 | H1-H7 fm port tunnels, conflicts, reconnect, cleanup | NOT RUN | NOT RUN | NOT RUN |
-| T6a attach refusal | NOT RUN | NOT RUN | NOT RUN |
+| T6a attach refusal (exit 3 missing / exit 6 unsupported host) | NOT RUN | NOT RUN | NOT RUN |
 | T6b no-creation after future attach implementation | BLOCKED | BLOCKED | BLOCKED |
 | I1-I4 push/pull, collisions, interruption | NOT RUN | NOT RUN | NOT RUN |
 | I5-I7 picker success/cancel/permission | NOT RUN | NOT RUN | NOT RUN |

@@ -163,15 +163,29 @@ fm_require_route() {
 }
 
 # fm_ssh REMOTE_WORD...
-# Status and transfer SSH invocation; tunnels follow docs/interfaces.md's fm port
-# contract instead. Flags that matter:
+# Status and transfer remote commands over the one device route, without a terminal.
+# fm_ssh_pty REMOTE_WORD...
+# Interactive remote command on a forced remote PTY (the full Herdr interface).
+# Both share one SSH option block; tunnels follow
+# docs/interfaces.md's separate fm port contract.
+# Flags that matter:
 #   --                       the host can never be parsed as an ssh option
 #   ClearAllForwardings=yes  no SSH forwarding is enabled
 # Callers must validate session words or shell-quote transfer paths before
 # passing them here: ssh joins remote arguments into a shell command string.
 fm_ssh() {
+  fm_ssh_with -T "$@"
+}
+
+fm_ssh_pty() {
+  fm_ssh_with -tt "$@"
+}
+
+fm_ssh_with() {
+  fm_tty=$1
+  shift
   fm_require_route
-  command ssh -F none -T \
+  command ssh -F none "$fm_tty" \
     -o ClearAllForwardings=yes \
     -o CanonicalizeHostname=no \
     -o ConnectTimeout=10 \

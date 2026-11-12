@@ -10,14 +10,14 @@ libexec/fm-<name>      one file per subcommand (run with `sh`, so no shebang or 
 lib/fm-common.sh       sourced helpers: exit codes, config, validation, fm_ssh, session check
 ```
 
-A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. Remote commands start with `. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"`, call `fm_load_config` and `fm_require_route`, and reach the host through `fm_ssh`; forwarding uses the separate `fm port` contract below. Session commands additionally call `fm_require_target`; file transfers do not require `FM_SESSION`.
+A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. Remote commands start with `. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"`, call `fm_load_config` and `fm_require_route`, and reach the host through `fm_ssh` (no terminal) or `fm_ssh_pty` (forced remote PTY for interactive attach); forwarding uses the separate `fm port` contract below. Session commands additionally call `fm_require_target`; file transfers do not require `FM_SESSION`.
 
 ## Rules every slice follows
 
 - Status and file-transfer SSH use one route from the parsed device-local fm config: the file's `FM_HOST` alias plus literal `FM_HOSTNAME`, `FM_SSH_USER`, and `FM_KEY_NAME` under `~/.ssh`. `fm_ssh <words...>` passes them through OpenSSH's `-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, and `IdentityAgent=none` options. No general user or system SSH config or agent identity is inherited. Missing values, a mismatched alias, tokens, and wildcard patterns are refused before a connection; a syntactically valid but wrong destination cannot be identified from source alone. `fm_ssh` puts `--` before the alias and sets `ClearAllForwardings=yes`. A slice that needs forwarding must follow `fm port`'s pattern below: its own narrowly scoped, loopback-only `ssh -L` call with its own tests and review.
 - Session command words use a fixed character set; transfer paths use the validation and shell quoting in [Files and photos](#files-and-photos-slice-b). Never build a remote command from unvalidated input, and never use `eval`.
 - Config is parsed, never sourced. Adding a key means: one line in the `fm_load_config` case, one default, one validation, one line in `fm config`, one line in `config/fm.conf.example`.
-- Never start, create, stop or restart a Herdr session or server. `fm_session_check` is read-only status and cannot authorize a later launch-or-attach command. Attachment requires a supported atomic attach-only capability; until then `fm attach` exits 6 without SSH.
+- Never start, create, stop or restart a Herdr session or server. `fm_session_check` is read-only status and cannot authorize a launch-or-attach command; the only attach command fm ever sends is `attach-existing` with an explicit session name and instance id (see below). `herdr session attach` and a bare `herdr` launch can both start a session and are never sent by fm.
 - No reverse SSH. The only listeners fm ever creates are `fm port`'s explicit loopback forwards (bind `127.0.0.1` only); no other slice adds a listener, and fm owns no daemon beyond the SSH master processes it can positively attribute and stop (see `fm port`).
 - Tests extend `tests/fixtures/bin/ssh` (fake) and add a bats file. A slice's tests must run with no network and no real credentials.
 
@@ -52,8 +52,8 @@ File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `
 | 0 | success |
 | 1 | unexpected failure |
 | 2 | usage or configuration error |
-| 3 | remote precondition failed: session not running, herdr missing, or an answer that could not be parsed |
-| 4 | SSH transport failure (ssh exit 255); an attempted upload's outcome may be unknown |
+| 3 | remote precondition failed: session not running, herdr missing, an answer that could not be parsed, or the expected instance no longer behind the session name (replaced or disappeared) |
+| 4 | SSH transport failure (ssh exit 255) on discovery, attach, or transfer; an attempted upload's outcome may be unknown |
 | 5 | required local command or screenshot unavailable, or a Termux:API request timed out |
 | 6 | required capability unavailable: attach-only, or native atomic no-replace publication |
 | 7 | a destination name already exists; the existing destination was not changed |
@@ -90,3 +90,26 @@ The [official picker API](https://github.com/termux/termux-api/blob/master/app/s
 Other regression oracles are OpenSSH's pipe EOF semantics, POSIX `cksum`'s checksum and byte count, and the [ShareAPI](https://github.com/termux/termux-api/blob/master/app/src/main/java/com/termux/api/apis/ShareAPI.java) lifecycle: launch returns before the recipient opens the original pathname, with display name and default MIME derived from that path. The share fixture follows the [official CLI](https://github.com/termux/termux-api-package/blob/master/scripts/termux-share.in) option meanings. Tests open the retained JPEG after CLI exit and compare its name, MIME and payload; an extensionless temp, chooser bypass or early deletion fails those assertions. The transfer peer closes a truncated input pipe and lets the actual remote shell finish; publication of that prefix fails the regression. No live device or network acceptance was performed.
 
 The download write-error oracle follows OpenSSH's [output-channel handler](https://github.com/openssh/openssh-portable/blob/master/channels.c) and [remote status return](https://github.com/openssh/openssh-portable/blob/master/clientloop.c): a failed local output write need not change the remote exit status. A native fixture returns short writes followed by `ENOSPC` or `EDQUOT` for local staging files, while a controlled SSH consumer retains the successful remote status. Pull must refuse publication for default, file, directory and occupied destinations, and share must never request its API. A second transport fixture executes real publication before discarding the status and returning 255; tests compare the published bytes and require the unknown-outcome diagnostic and unattempted later files. These are local source checks, not live SSH or Android acceptance.
+
+## Attach (exact-instance)
+
+`fm attach` takes no arguments and needs fm's stdin and stdout to be a terminal; it refuses with exit 2 before any SSH call otherwise. It runs two phases over the same dedicated route:
+
+1. **Read-only discovery**: `herdr session list --json` over `fm_ssh` (`-T`). The entry for `FM_SESSION` must be running and must publish `instance_id`: exactly 32 lowercase hex characters, present only when the running Herdr supports `attach-existing`. A stopped, missing, unparseable, duplicated or malformed answer refuses with exit 3; ssh exit 255 is exit 4. Discovery only reads; it is not a lock and authorizes nothing.
+2. **Verified attach**: `herdr attach-existing --session <name> --instance-id <id>` over `fm_ssh_pty` (`-tt`, same route options, so the full interface renders and the same no-inheritance rules hold). The connected server itself verifies the expected instance before the client accepts input or draws anything; a replaced server behind the same name is refused by that check, not by fm's discovery snapshot.
+
+fm maps the native exit status onto its own contract rather than copying the numbers:
+
+| native `attach-existing` exit | fm exit | fm report |
+| --- | --- | --- |
+| 0 (clean detach) | 0 | success; the session keeps running on the host |
+| 2 (usage) | 2 | the host herdr rejected the request shape |
+| 3 (`target_unavailable`) | 3 | the session stopped or disappeared; fm created nothing |
+| 4 (`instance_mismatch`) | 3 | a different server (name reused by a replacement) answered; fm did not attach and does not auto-reconnect |
+| 5 (`unsupported`) | 6 | the server cannot verify its identity (predates attach-existing) |
+| 6 (`handshake_failed`) | 1 | the verified handshake could not complete |
+| 1 (loss after attaching) | 1 | the attach ended without a clean detach |
+| ssh 255 | 4 | SSH transport failure or drop |
+| anything else | 1 | unexpected failure |
+
+A host whose Herdr publishes no `instance_id` (the installed 0.9.5 today) is refused with exit 6 after discovery, and no attach command is sent: fm never degrades to a launch-or-attach path. fm never retries an attach, never falls back to another session, a direct-terminal stream, or a replacement instance; a fresh `fm attach` run is the only way to select a new instance, and it is always an explicit user action. The remote words are the validated session name, the validated Herdr path and the 32-hex id, so the space-joined remote command cannot be split or injected.

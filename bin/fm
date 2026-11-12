@@ -24,7 +24,7 @@ usage() {
 usage: fm <command> [args]
 
 commands:
-  attach    report unavailable until Herdr supports atomic attach-only
+  attach    attach the full interface to the exact running Herdr session instance
   status    report whether the configured Herdr session is running (read-only)
   clip      get|set the Android clipboard through Termux:API (local fallback)
   push      upload files to a remote directory (never overwrites)

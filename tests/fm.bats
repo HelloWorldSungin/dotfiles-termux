@@ -286,24 +286,28 @@ CFG
   [[ $output == *"session default on ct: running"* ]]
 }
 
-@test "attach reports unsupported capability without contacting SSH for any session state" {
+@test "attach without a terminal refuses before any SSH call, whatever the session state" {
   write_config
-  for mode in running stopped fail255; do
+  for mode in running stopped fail255 id; do
     reset_fakes
     FAKE_LIST_SCRIPT=$mode run "$FM" attach
-    [ "$status" -eq 6 ] || { echo "mode $mode -> $status"; return 1; }
-    [[ $output == *"atomic attach-only"* && $output == *"could start a session"* ]]
+    [ "$status" -eq 2 ] || { echo "mode $mode -> $status"; return 1; }
+    [[ $output == *"needs fm's stdin and stdout to be a terminal"* ]]
     [ ! -s "$FAKE_LOG" ]
   done
 }
 
-@test "a running status result never licenses a later launch-or-attach" {
+@test "a running status result never licenses a launch-or-attach" {
   write_config
   FAKE_LIST_SCRIPT=running run "$FM" status
   [ "$status" -eq 0 ]
+  # Without a terminal, attach stops before any further SSH; with one (see
+  # tests/attach.bats) the only attach command ever sent is attach-existing.
   run "$FM" attach
-  [ "$status" -eq 6 ]
+  [ "$status" -eq 2 ]
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
+  refute grep -q '[|]ct[|]herdr$' "$FAKE_LOG"
+  refute grep -q '[|]ct[|]herdr[|]session[|]attach' "$FAKE_LOG"
 }
 
 @test "extra arguments to attach, status, config are usage errors" {

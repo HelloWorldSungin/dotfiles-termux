@@ -1,0 +1,183 @@
+# Attach tests: exact-instance attachment through the dedicated SSH route.
+#
+# Everything here runs against fakes (tests/fixtures/bin/ssh). The "herdr" on
+# the other side is scripted through FAKE_LIST_SCRIPT / FAKE_ATTACH_SCRIPT and
+# never a real binary; the fake exits 98 on any remote command fm is not
+# allowed to send. Cases needing a terminal run fm under `script` so stdin and
+# stdout are a PTY, like a real interactive session. Passing proves the CLI
+# paths only: no Android, SSH, Twingate or native Herdr behavior (NOT RUN).
+
+load helpers
+
+setup() {
+  setup_sandbox
+  write_config
+}
+
+# Run fm attach with a PTY (stdin and stdout are the pseudo-terminal).
+attach_with_pty() {
+  command -v script >/dev/null || skip "script not installed"
+  run script -q -e -c "${1:-$FM attach}" /dev/null
+}
+
+# The single ssh call log line of an attach run, verified to be the exact
+# two-phase shape: read-only discovery, then the one allowed attach command.
+attach_calls_ok() {
+  [ "$(count_calls '^ssh[|]')" -eq 2 ] || { echo "expected 2 ssh calls, got:"; calls; return 1; }
+  list_line=$(grep -n 'session|list|--json' "$FAKE_LOG" | cut -d: -f1)
+  attach_line=$(grep -n 'attach-existing' "$FAKE_LOG" | cut -d: -f1)
+  [ -n "$list_line" ] && [ -n "$attach_line" ] || { echo "missing call:"; calls; return 1; }
+  [ "$list_line" -lt "$attach_line" ] || { echo "attach before discovery:"; calls; return 1; }
+}
+
+@test "attach refuses without a terminal before any SSH call" {
+  run "$FM" attach
+  [ "$status" -eq 2 ]
+  [[ $output == *"needs fm's stdin and stdout to be a terminal"* ]]
+  [ ! -s "$FAKE_LOG" ]
+}
+
+@test "attach discovers the exact instance read-only, then attaches over a forced PTY" {
+  FAKE_LIST_SCRIPT=id attach_with_pty
+  [ "$status" -eq 0 ]
+  attach_calls_ok
+  line=$(grep 'attach-existing' "$FAKE_LOG")
+  # The attach call: forced remote PTY, same dedicated route, exact words.
+  [[ $line == *'|-tt|'* ]]
+  [[ $line != *'|-T|'* ]]
+  [[ $line == *'|-F|none|'* && $line == *'|HostName=ct110.twingate.test|'* ]]
+  [[ $line == *'|-l|device|'* && $line == *"|-i|$HOME/.ssh/device-key|"* ]]
+  [[ $line == *'|IdentitiesOnly=yes|'* && $line == *'|IdentityAgent=none|'* ]]
+  [[ $line == *'|ClearAllForwardings=yes|'* ]]
+  [[ $line == *'|--|ct|herdr|attach-existing|--session|work|--instance-id|0123456789abcdef0123456789abcdef' ]]
+  # Discovery stays read-only and terminal-less.
+  dline=$(grep 'session|list' "$FAKE_LOG")
+  [[ $dline == *'|-T|'* ]]
+  [[ $dline == *'herdr|session|list|--json'* ]]
+  refute grep -E '[|]-(R|L|D|W|N|f|g|M|O)([|]|[0-9A-Za-z])' "$FAKE_LOG"
+}
+
+@test "the discovered instance id reaches the attach command unchanged" {
+  FAKE_INSTANCE_ID=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa FAKE_LIST_SCRIPT=id attach_with_pty
+  [ "$status" -eq 0 ]
+  attach_calls_ok
+  [[ $(grep 'attach-existing' "$FAKE_LOG") == *'--instance-id|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ]]
+}
+
+@test "the configured Herdr path is used for both phases" {
+  printf 'FM_HERDR_BIN=~/.local/bin/herdr\n' >>"$FM_CONFIG"
+  FAKE_LIST_SCRIPT=id attach_with_pty
+  [ "$status" -eq 0 ]
+  attach_calls_ok
+  [[ $(grep 'attach-existing' "$FAKE_LOG") == *'|~/.local/bin/herdr|attach-existing|--session|work|--instance-id|0123456789abcdef0123456789abcdef' ]]
+  [[ $(grep 'session|list' "$FAKE_LOG") == *'|~/.local/bin/herdr|session|list|--json' ]]
+}
+
+@test "the configured default session attaches through its published id" {
+  FM_SESSION=default FAKE_SESSION=default FAKE_LIST_SCRIPT=id attach_with_pty
+  [ "$status" -eq 0 ]
+  attach_calls_ok
+  [[ $(grep 'attach-existing' "$FAKE_LOG") == *'--session|default|--instance-id|0123456789abcdef0123456789abcdef' ]]
+}
+
+@test "a dotted session name is matched exactly and passed through" {
+  printf 'FM_SESSION=wo.rk\n' >>"$FM_CONFIG"
+  FM_SESSION=wo.rk FAKE_SESSION=wo.rk FAKE_LIST_SCRIPT=id attach_with_pty
+  [ "$status" -eq 0 ]
+  attach_calls_ok
+  [[ $(grep 'attach-existing' "$FAKE_LOG") == *'--session|wo.rk|--instance-id|0123456789abcdef0123456789abcdef' ]]
+}
+
+@test "a host that publishes no instance id is refused as unsupported, without an attach call" {
+  FAKE_LIST_SCRIPT=running attach_with_pty
+  [ "$status" -eq 6 ]
+  [[ $output == *"publishes no instance id"* ]]
+  [ "$(count_calls '^ssh[|]')" -eq 1 ]
+  [[ $(calls) == *'herdr|session|list|--json' ]]
+  refute grep -q 'attach-existing' "$FAKE_LOG"
+}
+
+@test "stopped, missing, unparseable and ambiguous discovery answers refuse with exit 3" {
+  for mode in stopped id_stopped other garbage empty id_malformed id_wrongtype id_dup; do
+    reset_fakes
+    FAKE_LIST_SCRIPT=$mode attach_with_pty
+    [ "$status" -eq 3 ] || { echo "mode $mode -> $status"; return 1; }
+    [ "$(count_calls '^ssh[|]')" -eq 1 ]
+    refute grep -q 'attach-existing' "$FAKE_LOG"
+  done
+}
+
+@test "discovery distinguishes SSH transport failure from a missing remote herdr" {
+  FAKE_LIST_SCRIPT=fail255 attach_with_pty
+  [ "$status" -eq 4 ]
+  FAKE_LIST_SCRIPT=fail127 attach_with_pty
+  [ "$status" -eq 3 ]
+  [ "$(count_calls '^ssh[|]')" -eq 2 ]
+}
+
+@test "native exit statuses map onto the fm contract" {
+  # native -> fm: 0 detach -> 0; 3 target unavailable -> 3; 4 instance
+  # mismatch -> 3 (remote precondition: the expected instance is not there);
+  # 5 unsupported server -> 6; 6 handshake -> 1; 1 loss while attached -> 1;
+  # 2 usage -> 2; 255 ssh transport -> 4.
+  for spec in 'detach:0' 'unavailable:3' 'mismatch:3' 'unsupported:6' 'handshake:1' 'loss:1' 'usage:2' 'fail255:4'; do
+    mode=${spec%%:*}
+    want=${spec##*:}
+    reset_fakes
+    FAKE_LIST_SCRIPT=id FAKE_ATTACH_SCRIPT=$mode attach_with_pty
+    [ "$status" -eq "$want" ] || { echo "$mode -> $status, want $want"; return 1; }
+  done
+}
+
+@test "an instance mismatch names the replacement and never retries or falls back" {
+  FAKE_LIST_SCRIPT=id FAKE_ATTACH_SCRIPT=mismatch attach_with_pty
+  [ "$status" -eq 3 ]
+  [[ $output == *"not the instance fm read a moment ago"* ]]
+  [[ $output == *"did not attach"* ]]
+  attach_calls_ok
+  # No second attach attempt and no other attach or launch shape, ever.
+  [ "$(count_calls 'attach-existing')" -eq 1 ]
+  refute grep -q '[|]ct[|]herdr$' "$FAKE_LOG"
+  refute grep -q '[|]ct[|]herdr[|]session[|]attach' "$FAKE_LOG"
+}
+
+@test "target unavailable after discovery reports exit 3 without creating anything" {
+  FAKE_LIST_SCRIPT=id FAKE_ATTACH_SCRIPT=unavailable attach_with_pty
+  [ "$status" -eq 3 ]
+  [[ $output == *"stopped or disappeared"* ]]
+  attach_calls_ok
+  [ "$(count_calls 'attach-existing')" -eq 1 ]
+}
+
+@test "an unsupported server behind a new-capability discovery is refused with exit 6" {
+  FAKE_LIST_SCRIPT=id FAKE_ATTACH_SCRIPT=unsupported attach_with_pty
+  [ "$status" -eq 6 ]
+  [[ $output == *"cannot verify its instance identity"* ]]
+  attach_calls_ok
+}
+
+@test "loss while attached exits 1 and does not claim a clean detach" {
+  FAKE_LIST_SCRIPT=id FAKE_ATTACH_SCRIPT=loss attach_with_pty
+  [ "$status" -eq 1 ]
+  [[ $output == *"ended without a clean detach"* ]]
+  attach_calls_ok
+}
+
+@test "attach validates arguments and configuration before any SSH call" {
+  run "$FM" attach extra
+  [ "$status" -eq 2 ]
+  [ ! -s "$FAKE_LOG" ]
+  run env FM_CONFIG="$SANDBOX/none.conf" script -q -e -c "FM_CONFIG=$SANDBOX/none.conf $FM attach" /dev/null
+  [ "$status" -eq 2 ]
+  [ ! -s "$FAKE_LOG" ]
+}
+
+@test "a running status result does not change what attach is allowed to send" {
+  FAKE_LIST_SCRIPT=running run "$FM" status
+  [ "$status" -eq 0 ]
+  reset_fakes
+  FAKE_LIST_SCRIPT=running attach_with_pty
+  [ "$status" -eq 6 ]
+  [ "$(count_calls '^ssh[|]')" -eq 1 ]
+  refute grep -q 'attach-existing' "$FAKE_LOG"
+}
