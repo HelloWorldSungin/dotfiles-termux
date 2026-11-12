@@ -682,7 +682,8 @@ PY
 
 @test "socket length validation counts multibyte paths in bytes" {
   write_config
-  export XDG_STATE_HOME="${SANDBOX#"$REPO"/}/$(printf 'é%.0s' {1..40})"
+  XDG_STATE_HOME="${SANDBOX#"$REPO"/}/$(printf 'é%.0s' {1..40})"
+  export XDG_STATE_HOME
   run "$FM" port add lavish 7431 7431
   [ "$status" -eq 2 ]
   [[ $output == *"control socket path is too long"* ]]
