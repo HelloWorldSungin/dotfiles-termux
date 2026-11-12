@@ -1,32 +1,15 @@
 #!/bin/sh
-# Fake termux-storage-get: the Android document picker. Never touches real
-# storage; writes to the last argument (the destination path fm passed).
-# Modes, selected by FAKE_PICK:
-#   ok          write a picked payload (from $FAKE_STATE/pickdata if present)
-#   cancel      exit 1 (user cancelled the sheet)
-#   noop        exit 0 without creating a file (cancelled, no answer)
-#   unreadable  create the file with mode 000
 {
   printf 'termux-storage-get'
   for a in "$@"; do printf '|%s' "$a"; done
   printf '\n'
 } >>"${FAKE_LOG:?}"
-dest=
-for a in "$@"; do dest=$a; done
-case ${FAKE_PICK:-ok} in
-  ok)
-    if [ -f "${FAKE_STATE:?}/pickdata" ]; then
-      cat "$FAKE_STATE/pickdata" >"$dest" || exit 1
-    else
-      printf 'picked contents \xe2\x9c\x93\n' >"$dest" || exit 1
-    fi
-    ;;
-  cancel) exit 1 ;;
-  noop) exit 0 ;;
-  unreadable)
-    : >"$dest" || exit 1
-    chmod 000 "$dest"
-    ;;
+[ "$#" -eq 1 ] || exit 1
+printf '%s' "$1" >"${FAKE_STATE:?}/picker-path"
+case ${FAKE_PICK:-launch} in
+  launch) exit 0 ;;
+  permission) printf 'ERROR: file parent directory permission denied\n'; exit 0 ;;
+  fail) exit 1 ;;
+  interrupt) kill -TERM "$PPID"; exit 0 ;;
   *) echo "fake termux-storage-get: bad FAKE_PICK $FAKE_PICK" >&2; exit 96 ;;
 esac
-exit 0

@@ -50,12 +50,13 @@ for fm_a in "$@"; do
     0) printf 'pushed %s\n' "$fm_target" ;;
     10)
       printf 'fm: %s already exists on %s and was not overwritten\n' "$fm_target" "$FM_HOST" >&2
-      fm_final=$FM_E_COLLISION
+      [ "$fm_final" -ne 0 ] || fm_final=$FM_E_COLLISION
       ;;
+    12) fm_die "$FM_E_UNSUPPORTED" "strict atomic no-replace publication is unavailable on $FM_HOST; remaining files were not sent" ;;
     255) fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; files listed above were pushed, the rest were not sent" ;;
     *)
       printf 'fm: pushing %s failed (status %s)\n' "$fm_a" "$fm_rc" >&2
-      [ "$fm_final" -eq "$FM_E_COLLISION" ] || fm_final=$FM_E_FAIL
+      fm_final=$FM_E_FAIL
       ;;
   esac
 done

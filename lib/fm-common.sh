@@ -13,9 +13,8 @@ FM_E_USAGE=2      # bad arguments or bad/missing configuration
 FM_E_REMOTE=3     # remote precondition failed (session not running, herdr missing)
 FM_E_CONNECT=4    # SSH transport failure (ssh exit 255)
 FM_E_DEP=5        # missing local dependency (ssh, Termux:API)
-FM_E_UNSUPPORTED=6 # attach-only capability is unavailable
+FM_E_UNSUPPORTED=6 # a required capability is unavailable
 FM_E_COLLISION=7   # a destination name already exists; nothing was overwritten
-FM_E_CANCEL=8      # the user cancelled a picker or share sheet
 
 fm_die() {
   fm_code=$1
@@ -222,11 +221,6 @@ fm_explain_check() {
 
 # --- file transfer helpers (files and photos slice) -----------------------
 #
-# Transfers stream one file at a time through fm_ssh stdin/stdout. The remote
-# side uses only the standard remote shell, cat, cksum, ln, rm and test: no remote
-# helper, no daemon, no sftp subsystem. Every remote command is ONE argument
-# built here from validated paths, so it is a single remote word for ssh.
-
 # fm_check_path PATH LABEL: a transfer path must be non-empty and free of
 # control characters (newline, tab, ...). Spaces, Unicode and a leading '-'
 # are fine. The check compares the string before and after deleting all
@@ -255,22 +249,42 @@ fm_shq() {
   printf '%s' "$1" | sed "s/'/'\\\\''/g"
 }
 
-# fm_remote_tmpname: unique remote temp name for an atomic upload. Random from
-# /dev/urandom plus the pid, so two devices pushing at the same moment can
-# never share a temp file (and never delete each other's in-flight temp).
-fm_remote_tmpname() {
-  fm_r=$(od -An -N4 -tu4 /dev/urandom 2>/dev/null | tr -d ' \t\n')
-  case $fm_r in
-    '' | *[!0-9]*) fm_r=0 ;;
-  esac
-  printf '.fm-%s-%s' "$fm_r" "$$"
+fm_publish_code() {
+  cat <<'PYCODE'
+import errno, os, sys
+try:
+    import ctypes
+    if sys.platform not in ("linux", "android"):
+        raise AttributeError("Linux renameat2 is required")
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+except (ImportError, AttributeError, OSError) as error:
+    print("fm: strict atomic no-replace publication unavailable: " + str(error), file=sys.stderr)
+    sys.exit(12)
+rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+rename.restype = ctypes.c_int
+result = rename(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 1)
+if result:
+    error = ctypes.get_errno()
+    if error == errno.EEXIST:
+        sys.exit(10)
+    print("fm: strict atomic no-replace publication failed: " + os.strerror(error), file=sys.stderr)
+    sys.exit(12 if error in (errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL) else 11)
+PYCODE
+}
+
+fm_publish_one() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf 'fm: strict atomic no-replace publication requires an existing python3 runtime\n' >&2
+    return 12
+  fi
+  python3 -c "$(fm_publish_code)" "$1" "$2"
 }
 
 fm_remote_upload_cmd() {
   fm_u_dst=$(fm_shq "$(fm_no_dash "$1")")
   fm_u_tmp=$(fm_shq "$(fm_no_dash "$2")")
-  printf "test ! -e '%s' || exit 10; set -C; cat > '%s' && fm_sum=\"\$(cksum < '%s')\" && test \"\$fm_sum\" = '%s' && ln '%s' '%s' && rm '%s' || { rm -f '%s'; exit 11; }" \
-    "$fm_u_dst" "$fm_u_tmp" "$fm_u_tmp" "$(fm_shq "$3")" "$fm_u_tmp" "$fm_u_dst" "$fm_u_tmp" "$fm_u_tmp"
+  printf "command -v python3 >/dev/null 2>&1 || { printf 'fm: strict atomic no-replace publication requires an existing python3 runtime\\n' >&2; exit 12; }; fm_tmp=\$(mktemp '%s') || exit 11; if cat > \"\$fm_tmp\" && fm_sum=\"\$(cksum < \"\$fm_tmp\")\" && test \"\$fm_sum\" = '%s'; then python3 -c '%s' \"\$fm_tmp\" '%s'; fm_rc=\$?; else fm_rc=11; fi; rm -f \"\$fm_tmp\" || exit 11; exit \"\$fm_rc\"" \
+    "$fm_u_tmp" "$(fm_shq "$3")" "$(fm_shq "$(fm_publish_code)")" "$fm_u_dst"
 }
 
 # fm_remote_read_cmd SRC: build the single remote word that streams one file
@@ -280,17 +294,12 @@ fm_remote_read_cmd() {
   printf "cat '%s'" "$(fm_shq "$(fm_no_dash "$1")")"
 }
 
-# fm_upload_one SRC DST: stream local file SRC to exact remote path DST over
-# fm_ssh. The remote temp lives in DST's own directory so the ln promote stays
-# on one filesystem. Returns ssh's exit status: 0 uploaded, 10 DST already
-# exists, 11 remote write failed or the stream was interrupted, 255 transport
-# failure. SRC is only ever read; DST is never overwritten.
 fm_upload_one() {
   fm_require_cmd cksum "Termux: pkg install coreutils"
   fm_up_sum=$(cksum <"$1") || return 11
   fm_up_dir=${2%/*}
   [ "$fm_up_dir" = "$2" ] && fm_up_dir=.
-  fm_up_cmd=$(fm_remote_upload_cmd "$2" "$fm_up_dir/$(fm_remote_tmpname)" "$fm_up_sum")
+  fm_up_cmd=$(fm_remote_upload_cmd "$2" "$fm_up_dir/.fm-XXXXXX" "$fm_up_sum")
   fm_ssh "$fm_up_cmd" <"$1"
   return $?
 }

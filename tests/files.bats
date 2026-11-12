@@ -30,6 +30,25 @@ make_shot() {
   [ "$#" -ge 3 ] && touch -d "$3" "$d/$2"
 }
 
+intercept_publication() {
+  cc -shared -fPIC -o "$SANDBOX/renameat2.so" "$REPO/tests/fixtures/renameat2.c" -ldl
+  export LD_PRELOAD=$SANDBOX/renameat2.so
+}
+
+picker_result() {
+  python3 - "$FAKE_STATE/picker-path" "$1" <<'PYRESULT'
+import pathlib, sys
+pending = pathlib.Path(pathlib.Path(sys.argv[1]).read_text())
+if sys.argv[2] == "complete":
+    pending.write_bytes(b"complete selected photo\x00original")
+elif sys.argv[2] == "partial-error":
+    pending.write_bytes(b"partial")
+    print("Android copy failed after partial write", file=sys.stderr)
+elif sys.argv[2] != "cancel":
+    raise SystemExit(96)
+PYRESULT
+}
+
 # --- push ----------------------------------------------------------------
 
 @test "push: one file with spaces, unicode and quotes lands byte-exact over the dedicated route" {
@@ -325,64 +344,96 @@ make_shot() {
 
 # --- pick ----------------------------------------------------------------
 
-@test "pick push: uploads the picked payload to the exact remote path and cleans up" {
-  write_config
-  printf 'picked bytes \xe2\x9c\x93\n' >"$FAKE_STATE/pickdata"
-  run "$FM" pick push "$UP/chosen name.png"
+@test "pick save: delayed StorageGetAPI selection survives CLI exit without automatic upload" {
+  run "$FM" pick save "$HOME/chosen name.jpg"
   [ "$status" -eq 0 ]
-  [[ $output == *"pushed picked file -> $UP/chosen name.png"* ]]
-  cmp "$FAKE_STATE/pickdata" "$UP/chosen name.png"
-  [[ $(calls) == 'termux-storage-get|'*'/fm-pick-'* ]]
-  no_tmp_left "$SANDBOX/tmp"
-  no_tmp_left "$UP"
-}
-
-@test "pick push: cancellation and empty answers never open a connection" {
-  write_config
-  FAKE_PICK=cancel run "$FM" pick push "$UP/x.png"
-  [ "$status" -eq 8 ]
-  [[ $output == *"picker cancelled"* ]]
-  FAKE_PICK=noop run "$FM" pick push "$UP/x.png"
-  [ "$status" -eq 8 ]
-  [[ $output == *"returned no file"* ]]
+  pending=$(cat "$FAKE_STATE/picker-path")
+  [[ $output == *"pending picker path: $pending"* ]]
+  [[ $output == *"copy completion unconfirmed; nothing uploaded"* ]]
+  [ ! -e "$pending" ]
+  [ -d "${pending%/*}" ]
+  [ "$(stat -c %a "${pending%/*}")" = 700 ]
   [ "$(count_calls '^ssh')" -eq 0 ]
-  [ -z "$(ls -A "$UP")" ]
-  no_tmp_left "$SANDBOX/tmp"
-}
-
-@test "pick push: timeout, missing app and unreadable pick are distinct failures" {
-  write_config
-  FAKE_TIMEOUT=1 run "$FM" pick push "$UP/x.png"
-  [ "$status" -eq 5 ]
-  [[ $output == *"did not answer within 300s"* ]]
-  FAKE_PICK=unreadable run "$FM" pick push "$UP/x.png"
-  [ "$status" -eq 1 ]
-  [[ $output == *"not readable (permission denied)"* ]]
+  picker_result complete
+  [ -s "$pending" ]
+  [ "${pending##*/}" = 'chosen name.jpg' ]
   [ "$(count_calls '^ssh')" -eq 0 ]
-  hide_fixture termux-storage-get
-  run "$FM" pick push "$UP/x.png"
-  [ "$status" -eq 5 ]
-  [[ $output == *"Termux:API"* ]]
 }
 
-@test "pick push: collision and usage errors" {
+@test "pick save: explicit push of a user-verified completed local copy preserves the source" {
   write_config
-  printf 'OLD' >"$UP/taken.png"
-  run "$FM" pick push "$UP/taken.png"
-  [ "$status" -eq 7 ]
-  [[ $output == *"already exists on ct and was not overwritten"* ]]
-  [ "$(cat "$UP/taken.png")" = OLD ]
-  no_tmp_left "$SANDBOX/tmp"
-  reset_fakes
-  for args in "pick" "pick pull" "pick push"; do
-    # shellcheck disable=SC2086
-    run "$FM" $args
-    [ "$status" -eq 2 ] || { echo "accepted: $args"; return 1; }
+  run "$FM" pick save "$HOME/photo.jpg"
+  [ "$status" -eq 0 ]
+  picker_result complete
+  pending=$(cat "$FAKE_STATE/picker-path")
+  run "$FM" push "$pending" "$UP"
+  [ "$status" -eq 0 ]
+  cmp "$pending" "$UP/photo.jpg"
+  python3 - "$UP/photo.jpg" <<'PYRESULT'
+import pathlib, sys
+assert pathlib.Path(sys.argv[1]).read_bytes() == b"complete selected photo\x00original"
+PYRESULT
+}
+
+@test "pick save: cancellation and failed partial copies give no completion signal or upload" {
+  for result in cancel partial-error; do
+    run "$FM" pick save "$HOME/$result.jpg"
+    [ "$status" -eq 0 ]
+    [[ $output == *"selection, cancellation and copy completion cannot be confirmed"* ]]
+    pending=$(cat "$FAKE_STATE/picker-path")
+    picker_result "$result"
+    [ -d "${pending%/*}" ]
+    if [ "$result" = cancel ]; then
+      [ ! -e "$pending" ]
+    else
+      [ "$(cat "$pending")" = partial ]
+    fi
+    [ "$(count_calls '^ssh')" -eq 0 ]
+    [ -z "$(ls -A "$UP")" ]
   done
-  run "$FM" pick push a b
+}
+
+@test "pick save: launch errors and timeouts retain the disclosed pending directory" {
+  FAKE_PICK=fail run "$FM" pick save "$HOME/fail.jpg"
+  [ "$status" -eq 1 ]
+  pending=$(cat "$FAKE_STATE/picker-path")
+  [ -d "${pending%/*}" ]
+  [[ $output == *"pending staging retained"* ]]
+  FAKE_TIMEOUT=1 run "$FM" pick save "$HOME/timeout.jpg"
+  [ "$status" -eq 5 ]
+  [[ $output == *"timed out after 300s"* ]]
+  [ "$(find "$HOME" -name 'fm-pick-*' -type d | wc -l)" -eq 2 ]
+  FAKE_PICK=permission run "$FM" pick save "$HOME/denied.jpg"
+  [ "$status" -eq 0 ]
+  [[ $output == *"ERROR: file parent directory permission denied"* ]]
+  [[ $output == *"copy completion unconfirmed"* ]]
+  [ "$(count_calls '^ssh')" -eq 0 ]
+}
+
+@test "pick save: interrupted launch leaves the disclosed path available for a later copy" {
+  FAKE_PICK=interrupt run "$FM" pick save "$HOME/photo.jpg"
+  [ "$status" -eq 143 ]
+  pending=$(cat "$FAKE_STATE/picker-path")
+  [[ $output == *"pending picker path: $pending"* ]]
+  [ -d "${pending%/*}" ]
+  picker_result complete
+  [ -s "$pending" ]
+  [ "$(count_calls '^ssh')" -eq 0 ]
+}
+
+@test "pick save: invalid arguments and missing app never create staging" {
+  run "$FM" pick push remote
   [ "$status" -eq 2 ]
-  run "$FM" pick push ""
+  run "$FM" pick save
   [ "$status" -eq 2 ]
+  for name in '' "$HOME/" "$HOME/." "$HOME/.." "$HOME/missing/file" $'bad\nname'; do
+    run "$FM" pick save "$name"
+    [ "$status" -eq 2 ]
+  done
+  hide_fixture termux-storage-get
+  run "$FM" pick save "$HOME/file.jpg"
+  [ "$status" -eq 5 ]
+  [ -z "$(find "$HOME" -name 'fm-pick-*')" ]
   [ "$(count_calls '^ssh')" -eq 0 ]
 }
 
@@ -633,7 +684,7 @@ make_shot() {
   for word in push pull pick share shot; do
     [[ $output == *"$word"* ]] || { echo "help missing: $word"; return 1; }
   done
-  [[ $output == *"7 name collision"* && $output == *"8 cancelled"* ]]
+  [[ $output == *"6 unsupported"* && $output == *"7 name collision"* ]]
 }
 
 @test "the private key file is never read, written or echoed" {
@@ -648,4 +699,205 @@ make_shot() {
   [ "$(cat "$HOME/.ssh/device-key")" = FAKE-KEY-MATERIAL ]
   refute grep -F 'FAKE-KEY-MATERIAL' "$FAKE_LOG"
   refute grep -F 'FAKE-KEY-MATERIAL' "$FAKE_STATE/ssh-effective"
+}
+
+@test "publication: native Linux no-replace rejects racing files, directories and all symlink targets in both directions" {
+  write_config
+  intercept_publication
+  printf 'source bytes' >"$HOME/source.jpg"
+  printf 'remote bytes' >"$UP/remote.jpg"
+  printf 'link target bytes' >"$SANDBOX/referent"
+  mkdir "$SANDBOX/link-dir"
+  for direction in push pull; do
+    for kind in file directory symlink-file symlink-dir symlink-dangling; do
+      mode=$kind
+      case $kind in
+        symlink-file) mode=symlink; link=$SANDBOX/referent ;;
+        symlink-dir) mode=symlink; link=$SANDBOX/link-dir ;;
+        symlink-dangling) mode=symlink; link=$SANDBOX/absent ;;
+        *) link= ;;
+      esac
+      if [ "$direction" = push ]; then
+        target=$UP/source.jpg
+        FAKE_RENAME_MODE=$mode FAKE_RENAME_TARGET=$target FAKE_RENAME_LINK=$link run "$FM" push "$HOME/source.jpg" "$UP"
+      else
+        target=$HOME/download.jpg
+        FAKE_RENAME_MODE=$mode FAKE_RENAME_TARGET=$target FAKE_RENAME_LINK=$link run "$FM" pull "$UP/remote.jpg" "$target"
+      fi
+      [ "$status" -eq 7 ] || { echo "$direction/$kind: $output"; return 1; }
+      case $kind in
+        file) [ "$(cat "$target")" = rival ]; rm "$target" ;;
+        directory) [ -z "$(ls -A "$target")" ]; rmdir "$target" ;;
+        symlink-*) [ "$(readlink "$target")" = "$link" ]; rm "$target" ;;
+      esac
+      [ "$(cat "$HOME/source.jpg")" = 'source bytes' ]
+      [ "$(cat "$UP/remote.jpg")" = 'remote bytes' ]
+      [ "$(cat "$SANDBOX/referent")" = 'link target bytes' ]
+      [ -z "$(ls -A "$SANDBOX/link-dir")" ]
+      [ ! -e "$SANDBOX/absent" ]
+      no_tmp_left "$HOME"
+      no_tmp_left "$UP"
+    done
+  done
+}
+
+@test "publication: two concurrent CLI uploads have exactly one winner without replacing either source" {
+  write_config
+  mkdir "$HOME/a" "$HOME/b"
+  printf 'first writer' >"$HOME/a/photo.jpg"
+  printf 'second writer' >"$HOME/b/photo.jpg"
+  python3 - "$FM" "$HOME/a/photo.jpg" "$HOME/b/photo.jpg" "$UP" <<'PYRACE'
+import pathlib, subprocess, sys
+processes = [subprocess.Popen([sys.argv[1], "push", source, sys.argv[4]], stdout=subprocess.PIPE, stderr=subprocess.PIPE) for source in sys.argv[2:4]]
+results = [process.communicate() for process in processes]
+assert sorted(process.returncode for process in processes) == [0, 7], results
+assert pathlib.Path(sys.argv[4], "photo.jpg").read_bytes() in (b"first writer", b"second writer")
+assert pathlib.Path(sys.argv[2]).read_bytes() == b"first writer"
+assert pathlib.Path(sys.argv[3]).read_bytes() == b"second writer"
+PYRACE
+  no_tmp_left "$UP"
+}
+
+@test "publication: native no-replace rejects existing dangling links without following them" {
+  write_config
+  printf 'payload' >"$HOME/photo.jpg"
+  ln -s "$UP/absent" "$UP/photo.jpg"
+  run "$FM" push "$HOME/photo.jpg" "$UP"
+  [ "$status" -eq 7 ]
+  [ "$(readlink "$UP/photo.jpg")" = "$UP/absent" ]
+  ln -s "$HOME/absent" "$HOME/download.jpg"
+  run "$FM" pull "$HOME/photo.jpg" "$HOME/download.jpg"
+  [ "$status" -eq 7 ]
+  [ "$(readlink "$HOME/download.jpg")" = "$HOME/absent" ]
+  [ ! -e "$UP/absent" ]
+  [ ! -e "$HOME/absent" ]
+}
+
+@test "publication: unsupported kernel or filesystem refuses in both directions without a weaker fallback" {
+  write_config "FM_UPLOAD_DIR=$UP"
+  intercept_publication
+  printf 'keep source' >"$HOME/photo.jpg"
+  printf 'keep remote' >"$UP/remote.jpg"
+  make_shot pictures scroll.png '2023-01-01 00:00'
+  for mode in unsupported no-syscall invalid-flags; do
+    FAKE_RENAME_MODE=$mode run "$FM" push "$HOME/photo.jpg" "$UP"
+    [ "$status" -eq 6 ]
+    [[ $output == *"strict atomic no-replace publication"* ]]
+    [ ! -e "$UP/photo.jpg" ]
+    FAKE_RENAME_MODE=$mode run "$FM" pull "$UP/remote.jpg" "$HOME/download.jpg"
+    [ "$status" -eq 6 ]
+    [ ! -e "$HOME/download.jpg" ]
+    FAKE_RENAME_MODE=$mode run "$FM" shot
+    [ "$status" -eq 6 ]
+    [ ! -e "$UP/scroll.png" ]
+    [ ! -e "$UP/scroll-1.png" ]
+    [ "$(cat "$HOME/photo.jpg")" = 'keep source' ]
+    [ "$(cat "$UP/remote.jpg")" = 'keep remote' ]
+    no_tmp_left "$UP"
+    no_tmp_left "$HOME"
+  done
+}
+
+@test "publication: permission failures are errors rather than collisions or screenshot retries" {
+  write_config "FM_UPLOAD_DIR=$UP"
+  intercept_publication
+  printf 'source' >"$HOME/photo.jpg"
+  printf 'remote' >"$UP/remote.jpg"
+  make_shot pictures scroll.png '2023-01-01 00:00'
+  FAKE_RENAME_MODE=permission run "$FM" push "$HOME/photo.jpg" "$UP"
+  [ "$status" -eq 1 ]
+  FAKE_RENAME_MODE=permission run "$FM" pull "$UP/remote.jpg" "$HOME/download.jpg"
+  [ "$status" -eq 1 ]
+  [[ $output == *"Permission denied"* ]]
+  FAKE_RENAME_MODE=permission run "$FM" shot
+  [ "$status" -eq 1 ]
+  [ "$(count_calls '^ssh')" -eq 3 ]
+  [ ! -e "$UP/scroll-1.png" ]
+  [ ! -e "$HOME/download.jpg" ]
+  no_tmp_left "$UP"
+  no_tmp_left "$HOME"
+}
+
+@test "shot: authoritative late collision retries the suffix for every destination type" {
+  write_config "FM_UPLOAD_DIR=$UP"
+  intercept_publication
+  make_shot pictures scroll.png '2023-01-01 00:00'
+  mkdir "$SANDBOX/link-dir"
+  for mode in file directory symlink; do
+    FAKE_RENAME_MODE=$mode FAKE_RENAME_TARGET=$UP/scroll.png FAKE_RENAME_LINK=$SANDBOX/link-dir run "$FM" shot
+    [ "$status" -eq 0 ]
+    cmp "$HOME/storage/pictures/Screenshots/scroll.png" "$UP/scroll-1.png"
+    case $mode in
+      file) [ "$(cat "$UP/scroll.png")" = rival ]; rm "$UP/scroll.png" ;;
+      directory) [ -z "$(ls -A "$UP/scroll.png")" ]; rmdir "$UP/scroll.png" ;;
+      symlink) [ "$(readlink "$UP/scroll.png")" = "$SANDBOX/link-dir" ]; rm "$UP/scroll.png" ;;
+    esac
+    rm "$UP/scroll-1.png"
+  done
+}
+
+@test "share: racing destination directory and unsupported publication never request the chooser" {
+  write_config
+  intercept_publication
+  printf 'original photo' >"$UP/photo.jpg"
+  FAKE_RENAME_MODE=directory FAKE_RENAME_TARGET=$HOME/photo.jpg run "$FM" share "$UP/photo.jpg" "$HOME"
+  [ "$status" -eq 7 ]
+  [ -z "$(ls -A "$HOME/photo.jpg")" ]
+  [ "$(count_calls '^termux-share')" -eq 0 ]
+  rmdir "$HOME/photo.jpg"
+  FAKE_RENAME_MODE=unsupported run "$FM" share "$UP/photo.jpg" "$HOME"
+  [ "$status" -eq 6 ]
+  [ ! -e "$HOME/photo.jpg" ]
+  [ "$(count_calls '^termux-share')" -eq 0 ]
+  [ "$(cat "$UP/photo.jpg")" = 'original photo' ]
+}
+
+@test "pull: transport loss after a prefix never publishes partial download bytes" {
+  write_config
+  printf 'complete remote payload' >"$UP/photo.jpg"
+  FAKE_FILE_MODE=short-read run "$FM" pull "$UP/photo.jpg" "$HOME/photo.jpg"
+  [ "$status" -eq 4 ]
+  [ ! -e "$HOME/photo.jpg" ]
+  [ "$(cat "$UP/photo.jpg")" = 'complete remote payload' ]
+  no_tmp_left "$HOME"
+}
+
+@test "publication: missing Python runtime refuses upload and download without installing anything" {
+  write_config
+  printf 'source' >"$HOME/photo.jpg"
+  printf 'remote' >"$UP/remote.jpg"
+  minimal=$SANDBOX/no-python
+  mkdir "$minimal"
+  for tool in sh cat cksum mktemp sed tr rm chmod dirname readlink grep mkdir; do
+    ln -s "$(command -v "$tool")" "$minimal/$tool"
+  done
+  ln -s "$FIXTURES/ssh" "$minimal/ssh"
+  PATH=$minimal run "$FM" push "$HOME/photo.jpg" "$UP"
+  [ "$status" -eq 6 ]
+  [[ $output == *"requires an existing python3 runtime"* ]]
+  PATH=$minimal run "$FM" pull "$UP/remote.jpg" "$HOME/download.jpg"
+  [ "$status" -eq 6 ]
+  [[ $output == *"requires an existing python3 runtime"* ]]
+  [ ! -e "$UP/photo.jpg" ]
+  [ ! -e "$HOME/download.jpg" ]
+  [ "$(cat "$HOME/photo.jpg")" = source ]
+  [ "$(cat "$UP/remote.jpg")" = remote ]
+  no_tmp_left "$UP"
+  no_tmp_left "$HOME"
+}
+
+@test "push: publication errors dominate collisions regardless of file order" {
+  write_config
+  intercept_publication
+  printf 'source collision' >"$HOME/taken.jpg"
+  printf 'source failure' >"$HOME/fail.jpg"
+  printf 'original destination' >"$UP/taken.jpg"
+  FAKE_RENAME_MODE=permission FAKE_RENAME_TARGET=$UP/fail.jpg run "$FM" push "$HOME/taken.jpg" "$HOME/fail.jpg" "$UP"
+  [ "$status" -eq 1 ]
+  FAKE_RENAME_MODE=permission FAKE_RENAME_TARGET=$UP/fail.jpg run "$FM" push "$HOME/fail.jpg" "$HOME/taken.jpg" "$UP"
+  [ "$status" -eq 1 ]
+  [ "$(cat "$UP/taken.jpg")" = 'original destination' ]
+  [ ! -e "$UP/fail.jpg" ]
+  [ "$(cat "$HOME/taken.jpg")" = 'source collision' ]
+  [ "$(cat "$HOME/fail.jpg")" = 'source failure' ]
 }

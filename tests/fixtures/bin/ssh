@@ -172,11 +172,21 @@ case $remote in
   # command shapes fm is allowed to send are accepted; anything else fails
   # loudly. FAKE_FILE_MODE forces an outcome instead of executing:
   #   exec (default) 255 10 11
-  "test ! -e '"* | "cat '"*)
+  "command -v python3 "* | "cat '"*)
     case ${FAKE_FILE_MODE:-exec} in
       255) exit 255 ;;
       10) exit 10 ;;
       11) exit 11 ;;
+      short-read)
+        exec python3 -c '
+import subprocess, sys
+process = subprocess.Popen(["sh", "-c", sys.argv[1]], stdout=subprocess.PIPE)
+sys.stdout.buffer.write(process.stdout.read(3))
+process.stdout.close()
+process.wait()
+sys.exit(255)
+' "$remote"
+        ;;
       short-eof)
         exec python3 -c '
 import os, pathlib, subprocess, sys

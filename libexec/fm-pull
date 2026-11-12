@@ -1,11 +1,6 @@
 # shellcheck shell=sh
 # fm pull REMOTE [LOCAL]: download one remote file.
 #
-# The file streams over fm_ssh into a hidden temp file next to the
-# destination, then is promoted with ln, which atomically creates the final
-# name and fails if it already exists. An existing local file is never
-# overwritten or truncated (exit 7). The remote file is only ever read.
-
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
 
@@ -33,7 +28,6 @@ fm_local=$(fm_no_dash "$fm_local")
 fm_dir=${fm_local%/*}
 [ "$fm_dir" = "$fm_local" ] && fm_dir=.
 [ -d "$fm_dir" ] || fm_die "$FM_E_USAGE" "destination directory does not exist: $fm_dir"
-[ -e "$fm_local" ] && fm_die "$FM_E_COLLISION" "$fm_local already exists and was not overwritten"
 
 fm_require_cmd mktemp "Termux: pkg install coreutils"
 fm_tmp=$(mktemp "$fm_dir/.fm-XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temp file in $fm_dir"
@@ -44,7 +38,13 @@ fm_rc=$?
 [ "$fm_rc" -ne 255 ] || fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; nothing was written"
 [ "$fm_rc" -eq 0 ] || fm_die "$FM_E_FAIL" "could not read $fm_remote on $FM_HOST (status $fm_rc); nothing was written"
 
-chmod 644 "$fm_tmp"
-ln "$fm_tmp" "$fm_local" 2>/dev/null || fm_die "$FM_E_COLLISION" "$fm_local was created after the check and was not overwritten"
-rm -f "$fm_tmp"
+chmod 644 "$fm_tmp" || fm_die "$FM_E_FAIL" "cannot set download permissions"
+fm_publish_one "$fm_tmp" "$fm_local"
+fm_rc=$?
+case $fm_rc in
+  0) ;;
+  10) fm_die "$FM_E_COLLISION" "$fm_local already exists and was not overwritten" ;;
+  12) fm_die "$FM_E_UNSUPPORTED" "strict atomic no-replace publication is unavailable; destination was not changed" ;;
+  *) fm_die "$FM_E_FAIL" "publishing $fm_local failed (status $fm_rc); destination was not changed" ;;
+esac
 printf 'pulled %s -> %s\n' "$fm_remote" "$fm_local"
