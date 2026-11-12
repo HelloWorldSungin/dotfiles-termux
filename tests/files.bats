@@ -184,13 +184,15 @@ PYRESULT
   [ "$(count_calls '^ssh')" -eq 0 ]
 }
 
-@test "push: transport failure stops the run and reports which files went" {
+@test "push: transport failure stops the run and reports the attempted destination as unknown" {
   write_config
   printf 'a' >"$HOME/a.txt"
   printf 'b' >"$HOME/b.txt"
   FAKE_FILE_MODE=255 run "$FM" push "$HOME/a.txt" "$HOME/b.txt" "$UP"
   [ "$status" -eq 4 ]
   [[ $output == *"could not reach ct over SSH"* ]]
+  [[ $output == *"outcome unknown for $UP/a.txt (it may already exist)"* ]]
+  [[ $output == *"later files were not attempted"* ]]
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
   [ -z "$(ls -A "$UP")" ]
 }
@@ -900,4 +902,89 @@ PYRACE
   [ ! -e "$UP/fail.jpg" ]
   [ "$(cat "$HOME/taken.jpg")" = 'source collision' ]
   [ "$(cat "$HOME/fail.jpg")" = 'source failure' ]
+}
+
+@test "pull: local ENOSPC and EDQUOT refuse publication despite a successful remote status" {
+  write_config
+  cc -shared -fPIC -o "$SANDBOX/write-error.so" "$REPO/tests/fixtures/write-error.c" -ldl
+  printf 'complete remote payload' >"$UP/photo.jpg"
+  for error in space quota; do
+    for destination in path directory default existing; do
+      mkdir "$HOME/$error-$destination"
+      dir=$HOME/$error-$destination
+      case $destination in
+        path) target=$dir/renamed.jpg; args=("$target") ;;
+        directory) target=$dir/photo.jpg; args=("$dir") ;;
+        default) target=$dir/photo.jpg; args=() ;;
+        existing) target=$dir/photo.jpg; printf 'existing destination' >"$target"; args=("$target") ;;
+      esac
+      (
+        cd "$dir"
+        LD_PRELOAD=$SANDBOX/write-error.so FAKE_WRITE_ROOT=$HOME FAKE_WRITE_ERROR=$error FAKE_FILE_MODE=local-write-error run "$FM" pull "$UP/photo.jpg" "${args[@]}"
+        [ "$status" -eq 1 ]
+        [[ $output == *"could not write download to local staging"* ]]
+        [ "$(cat "$FAKE_STATE/remote-status")" -eq 0 ]
+      )
+      if [ "$destination" = existing ]; then
+        [ "$(cat "$target")" = 'existing destination' ]
+      else
+        [ ! -e "$target" ]
+      fi
+      no_tmp_left "$dir"
+      [ "$(cat "$UP/photo.jpg")" = 'complete remote payload' ]
+    done
+  done
+}
+
+@test "share: local ENOSPC and EDQUOT never offer incomplete attachments" {
+  write_config
+  cc -shared -fPIC -o "$SANDBOX/write-error.so" "$REPO/tests/fixtures/write-error.c" -ldl
+  printf 'complete photo payload' >"$UP/photo.jpg"
+  for error in space quota; do
+    LD_PRELOAD=$SANDBOX/write-error.so FAKE_WRITE_ROOT=$HOME FAKE_WRITE_ERROR=$error FAKE_FILE_MODE=local-write-error run "$FM" share "$UP/photo.jpg" "$HOME"
+    [ "$status" -eq 1 ]
+    [ "$(cat "$FAKE_STATE/remote-status")" -eq 0 ]
+    [ ! -e "$HOME/photo.jpg" ]
+    [ "$(count_calls '^termux-share')" -eq 0 ]
+    no_tmp_left "$HOME"
+    [ "$(cat "$UP/photo.jpg")" = 'complete photo payload' ]
+  done
+}
+
+@test "push: loss of status after publication distinguishes confirmed, unknown and unattempted files" {
+  write_config
+  printf 'first' >"$HOME/a.jpg"
+  printf 'second' >"$HOME/b.jpg"
+  printf 'third' >"$HOME/c.jpg"
+  FAKE_FILE_MODE=lost-status FAKE_LOST_STATUS_CALL=2 run "$FM" push "$HOME/a.jpg" "$HOME/b.jpg" "$HOME/c.jpg" "$UP"
+  [ "$status" -eq 4 ]
+  [[ $output == *"pushed $UP/a.jpg"* ]]
+  [[ $output == *"outcome unknown for $UP/b.jpg (it may already exist)"* ]]
+  [[ $output == *"earlier 'pushed' results are confirmed; later files were not attempted"* ]]
+  [[ $output == *"Check the destination before retrying"* ]]
+  [ "$(cat "$FAKE_STATE/remote-status")" -eq 0 ]
+  cmp "$HOME/a.jpg" "$UP/a.jpg"
+  cmp "$HOME/b.jpg" "$UP/b.jpg"
+  [ ! -e "$UP/c.jpg" ]
+  [ "$(cat "$HOME/a.jpg")" = first ]
+  [ "$(cat "$HOME/b.jpg")" = second ]
+  [ "$(cat "$HOME/c.jpg")" = third ]
+  [ "$(count_calls '^ssh[|]')" -eq 2 ]
+  no_tmp_left "$UP"
+}
+
+@test "shot: loss of status after publication names the actual suffix and warns before retry" {
+  write_config "FM_UPLOAD_DIR=$UP"
+  make_shot pictures scroll.png '2023-01-01 00:00'
+  printf 'existing screenshot' >"$UP/scroll.png"
+  FAKE_FILE_MODE=lost-status FAKE_LOST_STATUS_CALL=2 run "$FM" shot
+  [ "$status" -eq 4 ]
+  [[ $output == *"outcome unknown for $UP/scroll-1.png (it may already exist)"* ]]
+  [[ $output == *"check the destination before retrying to avoid a duplicate suffix"* ]]
+  [ "$(cat "$FAKE_STATE/remote-status")" -eq 0 ]
+  [ "$(cat "$UP/scroll.png")" = 'existing screenshot' ]
+  cmp "$HOME/storage/pictures/Screenshots/scroll.png" "$UP/scroll-1.png"
+  [ ! -e "$UP/scroll-2.png" ]
+  [ "$(count_calls '^ssh[|]')" -eq 2 ]
+  no_tmp_left "$UP"
 }

@@ -33,8 +33,13 @@ fm_require_cmd mktemp "Termux: pkg install coreutils"
 fm_tmp=$(mktemp "$fm_dir/.fm-XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temp file in $fm_dir"
 fm_cleanup_on_signal "$fm_tmp"
 
-fm_ssh "$(fm_remote_read_cmd "$fm_remote")" >"$fm_tmp"
-fm_rc=$?
+fm_rc=$(
+  exec 3>&1
+  { fm_ssh "$(fm_remote_read_cmd "$fm_remote")"; printf '%s' "$?" >&3; } |
+    cat >"$fm_tmp"
+)
+fm_write_rc=$?
+[ "$fm_write_rc" -eq 0 ] || fm_die "$FM_E_FAIL" "could not write download to local staging; destination was not changed"
 [ "$fm_rc" -ne 255 ] || fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; nothing was written"
 [ "$fm_rc" -eq 0 ] || fm_die "$FM_E_FAIL" "could not read $fm_remote on $FM_HOST (status $fm_rc); nothing was written"
 

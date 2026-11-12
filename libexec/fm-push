@@ -53,7 +53,7 @@ for fm_a in "$@"; do
       [ "$fm_final" -ne 0 ] || fm_final=$FM_E_COLLISION
       ;;
     12) fm_die "$FM_E_UNSUPPORTED" "strict atomic no-replace publication is unavailable on $FM_HOST; remaining files were not sent" ;;
-    255) fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; files listed above were pushed, the rest were not sent" ;;
+    255) fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; outcome unknown for $fm_target (it may already exist); earlier 'pushed' results are confirmed; later files were not attempted. Check the destination before retrying" ;;
     *)
       printf 'fm: pushing %s failed (status %s)\n' "$fm_a" "$fm_rc" >&2
       fm_final=$FM_E_FAIL

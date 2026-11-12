@@ -49,7 +49,7 @@ while :; do
   [ "$fm_rc" -eq 0 ] && break
   case $fm_rc in
     12) fm_die "$FM_E_UNSUPPORTED" "strict atomic no-replace publication is unavailable on $FM_HOST; nothing was uploaded" ;;
-    255) fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; nothing was uploaded" ;;
+    255) fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; outcome unknown for $fm_dir/$fm_name (it may already exist); check the destination before retrying to avoid a duplicate suffix" ;;
     10)
       [ "$fm_suffix" -le 99 ] || fm_die "$FM_E_COLLISION" "$fm_dir already has $fm_base up to $fm_stem-99.$fm_ext; nothing was overwritten"
       fm_name=$fm_stem-$fm_suffix.$fm_ext

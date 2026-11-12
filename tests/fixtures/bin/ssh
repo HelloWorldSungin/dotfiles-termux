@@ -177,6 +177,35 @@ case $remote in
       255) exit 255 ;;
       10) exit 10 ;;
       11) exit 11 ;;
+      local-write-error)
+        exec python3 -c '
+import os, pathlib, subprocess, sys
+state = pathlib.Path(os.environ["FAKE_STATE"])
+result = subprocess.run(["sh", "-c", sys.argv[1]], stdout=subprocess.PIPE)
+(state / "remote-status").write_text(str(result.returncode))
+payload = result.stdout
+while payload:
+    try:
+        count = os.write(1, payload)
+        payload = payload[count:]
+    except OSError as error:
+        (state / "ssh-output-error").write_text(str(error.errno))
+        break
+sys.exit(result.returncode)
+' "$remote"
+        ;;
+      lost-status)
+        exec python3 -c '
+import os, pathlib, subprocess, sys
+state = pathlib.Path(os.environ["FAKE_STATE"])
+counter = state / "transfer-count"
+call = int(counter.read_text()) + 1 if counter.exists() else 1
+counter.write_text(str(call))
+result = subprocess.run(["sh", "-c", sys.argv[1]])
+(state / "remote-status").write_text(str(result.returncode))
+sys.exit(255 if result.returncode == 0 and call == int(os.environ.get("FAKE_LOST_STATUS_CALL", "1")) else result.returncode)
+' "$remote"
+        ;;
       short-read)
         exec python3 -c '
 import subprocess, sys
