@@ -1,28 +1,42 @@
 #!/bin/sh
-# Fake termux-share: the Android share sheet. Records argv; mode FAKE_SHARE:
-#   ok      succeed (leave the file for fm's own cleanup to remove)
-#   delete  succeed and delete the file, like termux-share -d does
-#   fail    exit 1 (sheet dismissed with an error)
-#   timeout exit 124 (sheet never answered)
 {
   printf 'termux-share'
   for a in "$@"; do printf '|%s' "$a"; done
   printf '\n'
 } >>"${FAKE_LOG:?}"
+action=view
+default_receiver=false
+mime=
+while getopts ':a:c:dt:' option; do
+  case $option in
+    a) action=$OPTARG ;;
+    c) mime=$OPTARG ;;
+    d) default_receiver=true ;;
+    t) : ;;
+    *) exit 1 ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ "$#" -eq 1 ] && [ -f "$1" ] && [ -r "$1" ] || exit 1
+case $action in edit | send | view) ;; *) exit 1 ;; esac
+file=$(realpath "$1") || exit 1
+if [ -z "$mime" ]; then
+  extension=$(printf '%s' "${file##*.}" | tr '[:upper:]' '[:lower:]')
+  case $extension in
+    jpg | jpeg) mime=image/jpeg ;;
+    png) mime=image/png ;;
+    txt) mime=text/plain ;;
+    *) mime=application/octet-stream ;;
+  esac
+fi
+printf '%s' "$file" >"${FAKE_STATE:?}/share-file"
+printf '%s' "$mime" >"$FAKE_STATE/share-mime"
+printf '%s' "$default_receiver" >"$FAKE_STATE/share-default-receiver"
 case ${FAKE_SHARE:-ok} in
   ok) ;;
-  delete)
-    # delete the last non-flag argument (the file), like -d does
-    for a in "$@"; do
-      case $a in
-        -*) continue ;;
-        *) file=$a ;;
-      esac
-    done
-    rm -f "${file:?}"
-    ;;
   fail) exit 1 ;;
   timeout) exit 124 ;;
+  interrupt) kill -TERM "$PPID" ;;
   *) echo "fake termux-share: bad FAKE_SHARE $FAKE_SHARE" >&2; exit 96 ;;
 esac
 exit 0

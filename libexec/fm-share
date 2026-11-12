@@ -1,38 +1,37 @@
 # shellcheck shell=sh
-# fm share REMOTE: download one remote file and offer it to Android apps
+# fm share REMOTE LOCAL_DIR: download one remote file and offer it to Android apps
 # through the system share sheet (Termux:API).
-#
-# The file is streamed into a temp file first; the share sheet is only
-# opened after the download fully succeeded, so nothing partial is ever
-# offered. termux-share -d hands the temp to the chosen app and removes it;
-# if the sheet is dismissed or fails, fm's own cleanup removes the temp.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
 
 fm_hint="Install the Termux:API Android app (manual) and run: pkg install termux-api"
 
-[ $# -eq 1 ] || fm_die "$FM_E_USAGE" "usage: fm share REMOTE"
+[ $# -eq 2 ] || fm_die "$FM_E_USAGE" "usage: fm share REMOTE LOCAL_DIR  (existing local directory; retained copy, remove manually after use)"
 fm_remote=$1
 fm_check_path "$fm_remote" "REMOTE"
 fm_load_config
 fm_require_route
 fm_require_cmd termux-share "$fm_hint"
-fm_require_cmd mktemp "Termux: pkg install coreutils"
+fm_local_dir=$(fm_no_dash "$2")
+fm_check_path "$fm_local_dir" "LOCAL_DIR"
+[ -d "$fm_local_dir" ] || fm_die "$FM_E_USAGE" "LOCAL_DIR must be an existing local directory: $fm_local_dir"
+fm_base=${fm_remote##*/}
+case $fm_base in
+  '' | . | ..) fm_die "$FM_E_USAGE" "REMOTE must be a file path, not a directory: $fm_remote" ;;
+esac
+fm_local=$fm_local_dir/$fm_base
 
-fm_tmp=$(mktemp "${TMPDIR:-/tmp}/fm-share-XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temp file for the share"
-fm_cleanup_on_signal "$fm_tmp"
-
-fm_ssh "$(fm_remote_read_cmd "$fm_remote")" >"$fm_tmp"
+sh "$FM_ROOT/libexec/fm-pull" "$fm_remote" "$fm_local_dir"
 fm_rc=$?
-[ "$fm_rc" -ne 255 ] || fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; nothing was shared"
-[ "$fm_rc" -eq 0 ] || fm_die "$FM_E_FAIL" "could not read $fm_remote on $FM_HOST (status $fm_rc); nothing was shared"
+[ "$fm_rc" -eq 0 ] || exit "$fm_rc"
+printf 'fm: retained %s; remove it manually only after recipients finish using it\n' "$fm_local" >&2
 
-fm_run_api termux-share -a send -d "$fm_tmp"
+fm_run_api termux-share -a send "$fm_local"
 fm_rc=$?
 case $fm_rc in
   0) ;;
-  124) fm_die "$FM_E_DEP" "the share sheet did not answer within 300s. $fm_hint" ;;
-  *) fm_die "$FM_E_FAIL" "the share sheet did not complete (status $fm_rc)" ;;
+  124) fm_die "$FM_E_DEP" "the share request timed out after 300s. $fm_hint" ;;
+  *) fm_die "$FM_E_FAIL" "the share request failed (status $fm_rc)" ;;
 esac
-printf 'shared %s\n' "$fm_remote"
+printf 'share sheet requested for %s; recipient delivery is unconfirmed\n' "$fm_local"

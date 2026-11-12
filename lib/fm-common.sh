@@ -223,7 +223,7 @@ fm_explain_check() {
 # --- file transfer helpers (files and photos slice) -----------------------
 #
 # Transfers stream one file at a time through fm_ssh stdin/stdout. The remote
-# side uses only the standard remote shell, cat, ln, rm and test: no remote
+# side uses only the standard remote shell, cat, cksum, ln, rm and test: no remote
 # helper, no daemon, no sftp subsystem. Every remote command is ONE argument
 # built here from validated paths, so it is a single remote word for ssh.
 
@@ -266,22 +266,11 @@ fm_remote_tmpname() {
   printf '.fm-%s-%s' "$fm_r" "$$"
 }
 
-# fm_remote_upload_cmd DST TMP: build the single remote word that uploads one
-# file. Semantics, in order:
-#   test ! -e DST || exit 10   advisory fast collision report (the exclusive
-#                              create below is what actually protects DST)
-#   set -C                     noclobber: creations refuse existing names
-#   cat > TMP && ln TMP DST    stream into a hidden temp, then promote with ln,
-#                              which is an atomic create-that-fails-if-DST-exists
-#   && rm TMP                  drop the temp after a successful promote
-#   || { rm -f TMP; exit 11; } on any failure clean up our temp and report 11
-# A connection that dies mid-stream leaves at most a hidden .fm-* temp; the
-# final name is only ever created whole, and never over anything existing.
 fm_remote_upload_cmd() {
   fm_u_dst=$(fm_shq "$(fm_no_dash "$1")")
   fm_u_tmp=$(fm_shq "$(fm_no_dash "$2")")
-  printf "test ! -e '%s' || exit 10; set -C; cat > '%s' && ln '%s' '%s' && rm '%s' || { rm -f '%s'; exit 11; }" \
-    "$fm_u_dst" "$fm_u_tmp" "$fm_u_tmp" "$fm_u_dst" "$fm_u_tmp" "$fm_u_tmp"
+  printf "test ! -e '%s' || exit 10; set -C; cat > '%s' && fm_sum=\"\$(cksum < '%s')\" && test \"\$fm_sum\" = '%s' && ln '%s' '%s' && rm '%s' || { rm -f '%s'; exit 11; }" \
+    "$fm_u_dst" "$fm_u_tmp" "$fm_u_tmp" "$(fm_shq "$3")" "$fm_u_tmp" "$fm_u_dst" "$fm_u_tmp" "$fm_u_tmp"
 }
 
 # fm_remote_read_cmd SRC: build the single remote word that streams one file
@@ -297,9 +286,11 @@ fm_remote_read_cmd() {
 # exists, 11 remote write failed or the stream was interrupted, 255 transport
 # failure. SRC is only ever read; DST is never overwritten.
 fm_upload_one() {
+  fm_require_cmd cksum "Termux: pkg install coreutils"
+  fm_up_sum=$(cksum <"$1") || return 11
   fm_up_dir=${2%/*}
   [ "$fm_up_dir" = "$2" ] && fm_up_dir=.
-  fm_up_cmd=$(fm_remote_upload_cmd "$2" "$fm_up_dir/$(fm_remote_tmpname)")
+  fm_up_cmd=$(fm_remote_upload_cmd "$2" "$fm_up_dir/$(fm_remote_tmpname)" "$fm_up_sum")
   fm_ssh "$fm_up_cmd" <"$1"
   return $?
 }
@@ -315,8 +306,6 @@ fm_cleanup_on_signal() {
   trap 'exit 143' TERM HUP
 }
 
-# fm_run_api CMD...: run a Termux:API command with a generous timeout (the
-# picker and share sheet wait for a human), or without timeout if absent.
 fm_run_api() {
   if command -v timeout >/dev/null 2>&1; then
     timeout 300 "$@"

@@ -177,6 +177,15 @@ case $remote in
       255) exit 255 ;;
       10) exit 10 ;;
       11) exit 11 ;;
+      short-eof)
+        exec python3 -c '
+import os, pathlib, subprocess, sys
+payload = sys.stdin.buffer.read(3)
+result = subprocess.run(["sh", "-c", sys.argv[1]], input=payload)
+pathlib.Path(os.environ["FAKE_STATE"], "remote-status").write_text(str(result.returncode))
+sys.exit(255)
+' "$remote"
+        ;;
       exec) exec sh -c "$remote" ;;
       *) echo "fake ssh: bad FAKE_FILE_MODE $FAKE_FILE_MODE" >&2; exit 96 ;;
     esac

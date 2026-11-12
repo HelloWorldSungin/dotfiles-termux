@@ -30,7 +30,7 @@ commands:
   push      upload files to a remote directory (never overwrites)
   pull      download one remote file (never overwrites)
   pick      upload a file chosen with the Android document picker
-  share     download a remote file and offer it to the Android share sheet
+  share     download into LOCAL_DIR and request sharing (copy retained)
   shot      upload the newest device screenshot (renames on collision)
   config    print the resolved configuration (no network)
   port      add|list|delete loopback-only SSH tunnels to host dev ports

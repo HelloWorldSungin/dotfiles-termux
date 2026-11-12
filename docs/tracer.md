@@ -96,10 +96,10 @@ These need the same gate as section E plus a real remote directory that exists o
 - **H2** `fm pull <REMOTE_DIR>/note.txt` into an empty directory. Expect: byte-identical local file, mode 644, no `.fm-*` files left in the directory.
 - **H3** Collision: run H1 again. Expect: exit 7, `already exists ... not overwritten`, the host file's content and mtime unchanged. Then pull onto an existing local file: exit 7, local file unchanged.
 - **H4** Interruption: start a large push, then cut the network (airplane mode) mid-stream. Expect: nonzero exit, no partial file under the final name on the host, at most a hidden `.fm-*` temp. Record what is left and that a re-run succeeds.
-- **H5** `fm pick push <REMOTE_DIR>/picked.png` and pick a photo in the Android document picker. Expect: upload succeeds, the picked original is untouched, no `fm-pick-*` temp left in `$TMPDIR`.
-- **H6** Cancel the picker (back or cancel button). Expect: exit 8, `picker cancelled`, no SSH connection made (check on the host or via timing). Record the real exit behavior of the picker app on each device.
-- **H7** Deny the storage permission for Termux:API, then H5. Expect: a clear failure (record which exit code and message the real API gives), nothing uploaded.
-- **H8** `fm share <REMOTE_DIR>/photo.jpg`. Expect: the Android share sheet opens with the photo; choosing an app hands it over; dismissing the sheet reports a failure. Record real share exit codes.
+- **H5 (blocked by R2; NOT RUN)** `fm pick push <REMOTE_DIR>/picked.png` and pick a photo in the Android document picker. Expect: upload succeeds, the picked original is untouched, no `fm-pick-*` temp left in `$TMPDIR`.
+- **H6 (blocked by R2; NOT RUN)** Cancel the picker (back or cancel button). Expect: exit 8, `picker cancelled`, no SSH connection made (check on the host or via timing). Record the real exit behavior of the picker app on each device.
+- **H7 (blocked by R2; NOT RUN)** Deny the storage permission for Termux:API, then H5. Expect: a clear failure (record which exit code and message the real API gives), nothing uploaded.
+- **H8** `fm share <REMOTE_DIR>/photo.jpg <EXISTING_LOCAL_DIR>`. Expect: the Android chooser offers the photo with its original filename and image MIME; delay choosing an app until after fm exits, then verify the recipient can read every byte. The local copy remains at the disclosed path on success, dismissal, API failure or timeout. CLI status cannot confirm selection, cancellation or delivery. Remove the copy manually only after the recipient finishes using it. NOT RUN; pull publication remains unresolved (R6-R8).
 - **H9** Take a screenshot, then `fm shot`. Expect: the newest screenshot uploads to `FM_UPLOAD_DIR` under its own name. Record which of `~/storage/pictures/Screenshots` or `~/storage/dcim/Screenshots` the device actually uses.
 - **H10** `fm shot` again with the same screenshot still newest. Expect: `name-1.ext` upload, the original remote file unchanged. Run twice more to reach `name-2.ext` (then `name-3.ext`).
 - **H11** Permission denial: make the local file unreadable (`chmod 000`), then push it. Expect: exit 2 before any connection. Pull into an unwritable directory: exit 2, nothing written.
@@ -142,6 +142,8 @@ Source and CI status is separate and lives in the pull request checks. It never 
 - Whether DeX mouse selection and copy reach the Android clipboard.
 - Whether Termux:API clipboard access works from the background on the Android version in use.
 - Whether reconnect after a network change is reliable with the Twingate client in between.
-- Whether the Android document picker and share sheet behave as `fm pick`/`fm share` assume (exit codes on cancel, name availability, storage-permission denial), on each device and Android version.
+- Whether Android Chrome on each device reliably reaches an SSH-forwarded `127.0.0.1` port (H2), how fast a dead tunnel is detected (H4), and whether any Android power saver suspends the Termux master.
+- Picker success/cancellation cannot be established with the current asynchronous API contract (R2). A supported completion channel is required before H5-H7. Sharing cannot observe recipient delivery; H8 must check a delayed recipient and retained payload manually.
 - Which screenshot directory each device writes (`Pictures/Screenshots` vs `DCIM/Screenshots`), and whether newest-by-mtime matches what the gallery shows.
-- Whether the host login shell and coreutils behave per POSIX as the transfer commands assume (only matters if the host login shell is unusual).
+- Atomic exact-target publication requires an established strict primitive on both ends; current `ln` publication is unresolved, especially on Android shared storage (R6-R8). Transfer-dependent checks cannot establish delivery readiness until that gap is resolved.
+- A biometric protection guarantee is **not** part of this slice and nothing here claims one.

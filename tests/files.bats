@@ -47,15 +47,6 @@ make_shot() {
   [[ $line == *'|-F|none|'* && $line == *'|--|ct|'* ]]
   [[ $line == *'|-l|device|'* && $line == *"|-i|$HOME/.ssh/device-key|"* ]]
   [[ $line == *'|IdentitiesOnly=yes|'* && $line == *'|IdentityAgent=none|'* && $line == *'|ClearAllForwardings=yes|'* ]]
-  # the whole remote command travelled as one command string with the exact
-  # no-clobber shape (the || below are part of that string, joined by spaces)
-  # the temp lives in the destination's own directory so ln stays on one
-  # filesystem
-  grep -Fq "test ! -e '$UP/$name' || exit 10; set -C; cat > '$UP/.fm-" "$FAKE_LOG"
-  grep -Fq "&& ln '$UP/.fm-" "$FAKE_LOG"
-  grep -Fq "'$UP/$name' && rm '$UP/.fm-" "$FAKE_LOG"
-  grep -Fq "|| { rm -f '$UP/.fm-" "$FAKE_LOG"
-  grep -Fq "exit 11; }" "$FAKE_LOG"
   no_tmp_left "$UP"
 }
 
@@ -207,6 +198,37 @@ make_shot() {
   run "$FM" push "$HOME/keep me.txt" "$UP"
   [ "$status" -eq 0 ]
   [ "$(home_listing)" = "$before" ]
+}
+
+@test "push: OpenSSH pipe EOF on disconnect never publishes a truncated payload" {
+  write_config
+  printf 'complete source payload' >"$HOME/source.txt"
+  FAKE_FILE_MODE=short-eof run "$FM" push "$HOME/source.txt" "$UP"
+  [ "$status" -eq 4 ]
+  [ "$(cat "$FAKE_STATE/remote-status")" -eq 11 ]
+  [ ! -e "$UP/source.txt" ]
+  [ "$(cat "$HOME/source.txt")" = 'complete source payload' ]
+  no_tmp_left "$UP"
+}
+
+@test "shot: OpenSSH pipe EOF on disconnect never publishes a partial screenshot or suffix" {
+  write_config "FM_UPLOAD_DIR=$UP"
+  make_shot pictures scroll.png '2023-01-01 00:00'
+  FAKE_FILE_MODE=short-eof run "$FM" shot
+  [ "$status" -eq 4 ]
+  [ "$(cat "$FAKE_STATE/remote-status")" -eq 11 ]
+  [ -z "$(ls -A "$UP")" ]
+  [ "$(cat "$HOME/storage/pictures/Screenshots/scroll.png")" = 'shot scroll.png' ]
+}
+
+@test "push: an empty regular file is a complete payload" {
+  write_config
+  : >"$HOME/empty.bin"
+  run "$FM" push "$HOME/empty.bin" "$UP"
+  [ "$status" -eq 0 ]
+  [ -f "$UP/empty.bin" ]
+  [ ! -s "$UP/empty.bin" ]
+  no_tmp_left "$UP"
 }
 
 # --- pull ----------------------------------------------------------------
@@ -366,52 +388,111 @@ make_shot() {
 
 # --- share ---------------------------------------------------------------
 
-@test "share: downloads first, then opens the share sheet with the temp file" {
+@test "share: ShareAPI delayed recipient gets original JPEG filename, MIME and bytes after CLI exit" {
   write_config
-  printf 'share me \xe2\x9c\x93\n' >"$UP/doc.txt"
-  FAKE_SHARE=delete run "$FM" share "$UP/doc.txt"
+  name=$'caf\xc3\xa9 photo.JPG'
+  printf 'photo\x00original\n' >"$UP/$name"
+  mkdir "$HOME/retained photos"
+  run "$FM" share "$UP/$name" "$HOME/retained photos"
   [ "$status" -eq 0 ]
-  [[ $output == *"shared $UP/doc.txt"* ]]
-  [[ $(calls) == *'termux-share|-a|send|-d|'*'/fm-share-'* ]]
+  [[ $output == *"retained $HOME/retained photos/$name; remove it manually"* ]]
+  [[ $output == *"recipient delivery is unconfirmed"* ]]
+  [ "$(cat "$FAKE_STATE/share-default-receiver")" = false ]
+  [ "$(cat "$FAKE_STATE/share-mime")" = image/jpeg ]
+  [ "$(cat "$FAKE_STATE/share-file")" = "$HOME/retained photos/$name" ]
+  cmp "$UP/$name" "$(cat "$FAKE_STATE/share-file")"
   no_tmp_left "$SANDBOX/tmp"
 }
 
-@test "share: a failed or missing download never opens the sheet" {
+@test "share: a failed, interrupted or missing download never opens the sheet" {
   write_config
-  run "$FM" share "$UP/missing.txt"
+  run "$FM" share "$UP/missing.txt" "$HOME"
   [ "$status" -eq 1 ]
   [[ $output == *"could not read $UP/missing.txt"* ]]
-  [ "$(grep -c '^termux-share' "$FAKE_LOG" || true)" -eq 0 ]
-  no_tmp_left "$SANDBOX/tmp"
-  FAKE_FILE_MODE=255 run "$FM" share "$UP/missing.txt"
+  [ "$(count_calls '^termux-share')" -eq 0 ]
+  no_tmp_left "$HOME"
+  FAKE_FILE_MODE=255 run "$FM" share "$UP/missing.txt" "$HOME"
   [ "$status" -eq 4 ]
+  [ "$(count_calls '^termux-share')" -eq 0 ]
+  [ ! -e "$HOME/missing.txt" ]
 }
 
-@test "share: sheet failure, timeout and missing app are distinct failures" {
+@test "share: API failure and timeout retain disclosed copies, missing app downloads nothing" {
   write_config
   printf 'x' >"$UP/d.txt"
-  FAKE_SHARE=fail run "$FM" share "$UP/d.txt"
+  FAKE_SHARE=fail run "$FM" share "$UP/d.txt" "$HOME"
   [ "$status" -eq 1 ]
-  [[ $output == *"share sheet did not complete"* ]]
-  FAKE_SHARE=timeout run "$FM" share "$UP/d.txt"
+  [[ $output == *"share request failed"* ]]
+  [[ $output == *"retained $HOME/d.txt; remove it manually"* ]]
+  cmp "$UP/d.txt" "$HOME/d.txt"
+  printf 'timeout payload' >"$UP/t.txt"
+  FAKE_SHARE=timeout run "$FM" share "$UP/t.txt" "$HOME"
   [ "$status" -eq 5 ]
-  [[ $output == *"did not answer within 300s"* ]]
+  [[ $output == *"share request timed out after 300s"* ]]
+  [[ $output == *"retained $HOME/t.txt; remove it manually"* ]]
+  cmp "$UP/t.txt" "$HOME/t.txt"
   no_tmp_left "$SANDBOX/tmp"
   hide_fixture termux-share
   printf 'x' >"$UP/e.txt"
   reset_fakes
-  run "$FM" share "$UP/e.txt"
+  run "$FM" share "$UP/e.txt" "$HOME"
   [ "$status" -eq 5 ]
   [[ $output == *"Termux:API"* ]]
   [ "$(count_calls '^ssh')" -eq 0 ]
+  [ ! -e "$HOME/e.txt" ]
 }
 
-@test "share: usage errors" {
+@test "share: interruption during the API request preserves the disclosed copy" {
   write_config
-  run "$FM" share
-  [ "$status" -eq 2 ]
-  run "$FM" share a b
-  [ "$status" -eq 2 ]
+  printf 'original photo' >"$UP/photo.jpg"
+  FAKE_SHARE=interrupt run "$FM" share "$UP/photo.jpg" "$HOME"
+  [ "$status" -eq 143 ]
+  [[ $output == *"retained $HOME/photo.jpg; remove it manually"* ]]
+  cmp "$UP/photo.jpg" "$HOME/photo.jpg"
+}
+
+@test "share: existing retained files and directories never reach the chooser" {
+  write_config
+  printf 'remote' >"$UP/photo.jpg"
+  printf 'previous download' >"$HOME/photo.jpg"
+  run "$FM" share "$UP/photo.jpg" "$HOME"
+  [ "$status" -eq 7 ]
+  [ "$(cat "$HOME/photo.jpg")" = 'previous download' ]
+  [ "$(count_calls '^termux-share')" -eq 0 ]
+  rm "$HOME/photo.jpg"
+  mkdir "$HOME/photo.jpg"
+  run "$FM" share "$UP/photo.jpg" "$HOME"
+  [ "$status" -eq 7 ]
+  [ -z "$(ls -A "$HOME/photo.jpg")" ]
+  [ "$(count_calls '^termux-share')" -eq 0 ]
+}
+
+@test "share: explicit local directory, valid remote basename and arity are required" {
+  write_config
+  for args in 'share' 'share remote' 'share a b c'; do
+    # shellcheck disable=SC2086
+    run "$FM" $args
+    [ "$status" -eq 2 ]
+  done
+  for local_dir in '' "$HOME/missing" $'bad\npath'; do
+    run "$FM" share "$UP/photo.jpg" "$local_dir"
+    [ "$status" -eq 2 ]
+  done
+  for remote in '' "$UP/" "$UP/." "$UP/.."; do
+    run "$FM" share "$remote" "$HOME"
+    [ "$status" -eq 2 ]
+  done
+  [ "$(count_calls '^ssh')" -eq 0 ]
+  [ "$(count_calls '^termux-share')" -eq 0 ]
+}
+
+@test "share: leading-dash local directory keeps the original filename" {
+  write_config
+  printf 'png bytes' >"$UP/photo.png"
+  mkdir "$HOME/-retained"
+  ( cd "$HOME" && "$FM" share "$UP/photo.png" -retained )
+  [ "$(cat "$FAKE_STATE/share-mime")" = image/png ]
+  cmp "$UP/photo.png" "$HOME/-retained/photo.png"
 }
 
 # --- shot ----------------------------------------------------------------
