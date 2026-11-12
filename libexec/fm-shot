@@ -1,10 +1,8 @@
 # shellcheck shell=sh
 # fm shot [REMOTE_DIR]: upload the newest device screenshot.
 #
-# Screenshots live under ~/storage/pictures/Screenshots or
-# ~/storage/dcim/Screenshots (created by termux-setup-storage; Samsung and
-# Xiaomi devices use the DCIM one). The newest image file by modification
-# time is uploaded under its own name. Unlike push, a name collision is
+# Screenshot directory assumptions need device verification; see the
+# files-and-photos checklist in docs/tracer.md. Unlike push, a name collision is
 # resolved by retrying with name-1.ext up to name-99.ext instead of failing:
 # the write itself is still exclusive-create, so an existing file is never
 # overwritten no matter which suffix wins.

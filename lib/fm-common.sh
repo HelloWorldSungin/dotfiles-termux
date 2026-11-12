@@ -51,9 +51,9 @@ fm_unquote() {
 }
 
 # fm_load_config: read the device-local config file (KEY=VALUE lines, parsed
-# never sourced) and apply defaults. Environment variables win over the file.
+# never sourced) and apply defaults. Key precedence is in docs/interfaces.md.
 # Only the keys listed in the case statement below are accepted so typos fail
-# loudly. Missing required keys are left empty; fm_require_target checks them.
+# loudly. Required-key checks depend on the command's route/session needs.
 fm_load_config() {
   fm_cfg=$(fm_config_path) || exit "$?"
   fm_f_host='' fm_f_session='' fm_f_herdr='' fm_f_upload=''
@@ -167,8 +167,8 @@ fm_require_route() {
 # contract instead. Flags that matter:
 #   --                       the host can never be parsed as an ssh option
 #   ClearAllForwardings=yes  no SSH forwarding is enabled
-# Remote words are limited to the validated charsets above, so ssh's
-# space-joined remote command string cannot be split or injected into.
+# Callers must validate session words or shell-quote transfer paths before
+# passing them here: ssh joins remote arguments into a shell command string.
 fm_ssh() {
   fm_require_route
   command ssh -F none -T \
@@ -242,9 +242,9 @@ fm_no_dash() {
   esac
 }
 
-# fm_shq WORD: print WORD single-quoted for the remote POSIX shell. Every '
-# inside WORD becomes '\''. The result contains no unquoted metacharacters,
-# so command substitution, globbing and ;&|>< can never take effect remotely.
+# fm_shq WORD: escape WORD for insertion inside POSIX shell single quotes.
+# Every ' becomes '\''; callers must supply the surrounding quotes so
+# metacharacters cannot take effect remotely.
 fm_shq() {
   printf '%s' "$1" | sed "s/'/'\\\\''/g"
 }
@@ -289,7 +289,7 @@ fm_remote_upload_cmd() {
 
 # fm_remote_read_cmd SRC: build the single remote word that streams one file
 # back. A missing or unreadable file makes cat fail non-zero with its message
-# on stderr (which ssh forwards), and no local file is created.
+# on stderr (which ssh forwards); pull discards staging without publication.
 fm_remote_read_cmd() {
   printf "cat '%s'" "$(fm_shq "$(fm_no_dash "$1")")"
 }

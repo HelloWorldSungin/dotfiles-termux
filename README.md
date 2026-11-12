@@ -73,7 +73,7 @@ fm config   print the resolved configuration (no network)
 fm port     add|list|delete loopback-only SSH tunnels to host dev ports
 ```
 
-Configuration is `KEY=VALUE` lines, parsed (never sourced). Required keys depend on the command; see the [configuration reference](docs/interfaces.md#configuration-keys) for requirements, environment overrides and validation rules, and the rest of [docs/interfaces.md](docs/interfaces.md) for exit codes and the rules later slices follow.
+Configuration is `KEY=VALUE` lines, parsed (never sourced). See the [configuration reference](docs/interfaces.md#configuration-keys) for per-command requirements, environment overrides and validation, and the [exit-code reference](docs/interfaces.md#exit-codes) for command outcomes.
 
 ### Attach safety boundary
 
