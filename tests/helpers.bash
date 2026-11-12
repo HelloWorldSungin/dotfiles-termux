@@ -18,7 +18,8 @@ setup_sandbox() {
     FM_CONFIG FM_HOST FM_HOSTNAME FM_SSH_USER FM_KEY_NAME FM_SESSION FM_HERDR_BIN \
     FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_SESSION \
     FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT \
-    FAKE_CHSH_FAIL FAKE_CHSH_NOOP
+    FAKE_CHSH_FAIL FAKE_CHSH_NOOP \
+    FAKE_PORT_START FAKE_PORT_DOWN FAKE_MASTER_PID
   # Resolve the shell under test (dash by default, bash via FM_TEST_SH=bash) and
   # expose it as plain "sh" so shebangs and `exec sh` use it.
   ln -sf "$(command -v "${FM_TEST_SH:-sh}")" "$SANDBOX/shbin/sh"

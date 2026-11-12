@@ -28,6 +28,7 @@ commands:
   status    report whether the configured Herdr session is running (read-only)
   clip      get|set the Android clipboard through Termux:API (local fallback)
   config    print the resolved configuration (no network)
+  port      add|list|delete loopback-only SSH tunnels to host dev ports
   help      show this help
 
 Config: ${XDG_CONFIG_HOME:-~/.config}/fm/config (override with FM_CONFIG).

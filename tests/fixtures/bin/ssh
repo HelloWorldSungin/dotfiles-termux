@@ -1,9 +1,19 @@
 #!/bin/sh
 # Fake ssh. Never connects anywhere. Records argv in $FAKE_LOG and answers only
-# the read-only remote command fm is allowed to send; anything else exits 98 so a
-# test fails loudly. Behaviour is selected by FAKE_LIST_SCRIPT:
-#   running stopped garbage empty other fail255 fail127
+# the calls fm is allowed to make; anything else exits 98 so a test fails
+# loudly. Behaviour is selected by environment:
+#   FAKE_LIST_SCRIPT   running stopped garbage empty other fail255 fail127
 #   FAKE_SESSION       session name reported as running (default: work)
+#   FAKE_PORT_START    ok (default) | bindfail | fail255   result of a tunnel start
+#   FAKE_PORT_DOWN     when set, -O check/exit act as if the master died and
+#                      left a stale socket file behind
+#   FAKE_MASTER_PID    pid the fake master reports (default: 4242)
+#
+# Tunnel calls are recognized by their options, never by a remote command: a
+# start is `-f -N ... -o ControlPath=SOCKET -L ...`, and control requests are
+# `-o ControlPath=SOCKET -O check|exit`. The fake "master" is the socket file
+# at ControlPath: created on a successful start, removed by -O exit. check
+# answers live only while that file exists and FAKE_PORT_DOWN is unset.
 {
   printf 'ssh'
   for a in "$@"; do printf '|%s' "$a"; done
@@ -24,6 +34,61 @@ for a in "$@"; do
   remote="$remote${remote:+ }$a"
 done
 [ "$seen_dashes" -eq 1 ] || { echo "fake ssh: no -- before host" >&2; exit 97; }
+
+# Tunnel options: control operations and the -f -N start call. The control
+# socket is passed either as `-S PATH` or `-o ControlPath=PATH`.
+ctrl= ; ctlpath= ; has_f=0 ; has_N=0
+prev=
+for a in "$@"; do
+  case $prev in
+    -O) ctrl=$a ;;
+    -S) ctlpath=$a ;;
+    -o) case $a in ControlPath=*) ctlpath=${a#ControlPath=} ;; esac ;;
+  esac
+  [ "$a" = "-f" ] && has_f=1
+  [ "$a" = "-N" ] && has_N=1
+  prev=$a
+done
+
+if [ -n "$ctrl" ]; then
+  # A control request only ever talks to the socket; never a real connection.
+  case $ctrl in
+    check | exit) ;;
+    *) echo "fake ssh: bad control request -$ctrl" >&2; exit 96 ;;
+  esac
+  if [ -n "$ctlpath" ] && [ -e "$ctlpath" ] && [ -z "${FAKE_PORT_DOWN:-}" ]; then
+    if [ "$ctrl" = check ]; then
+      printf 'Master running (pid=%s)\n' "${FAKE_MASTER_PID:-4242}"
+      exit 0
+    fi
+    rm -f "$ctlpath"
+    printf 'Exit request sent.\n'
+    exit 0
+  fi
+  echo "Control socket connect($ctlpath): No such file or directory" >&2
+  exit 255
+fi
+
+if [ "$has_f" = 1 ] || [ "$has_N" = 1 ]; then
+  # A tunnel start: there is never a remote command after the host.
+  [ -z "$remote" ] || { echo "UNEXPECTED remote command: $remote" >>"$FAKE_LOG"; echo "fake ssh: tunnel start with remote command: $remote" >&2; exit 98; }
+  case ${FAKE_PORT_START:-ok} in
+    ok)
+      [ -n "$ctlpath" ] || { echo "fake ssh: tunnel start without ControlPath" >&2; exit 96; }
+      : >"$ctlpath"
+      exit 0
+      ;;
+    bindfail)
+      echo "channel_setup_fwd_listener_tcpip: cannot listen to port: 127.0.0.1: Address already in use" >&2
+      exit 255
+      ;;
+    fail255)
+      echo "ssh: connect to host ct110.twingate.test port 22: Connection timed out" >&2
+      exit 255
+      ;;
+    *) echo "fake ssh: bad FAKE_PORT_START $FAKE_PORT_START" >&2; exit 96 ;;
+  esac
+fi
 
 session=${FAKE_SESSION:-work}
 # shellcheck disable=SC2088 # the tilde is a literal part of the remote command

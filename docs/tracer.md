@@ -71,6 +71,18 @@ Each step ends by pasting in a different Android app (Keep, Chrome address bar, 
 - **G1** Repeat C1/C2 with the Herdr pane focused (shell pane, then an agent prompt). Record each paste method's result.
 - **G2** Repeat B2 in a Herdr pane running `cat -v`: Ctrl+V must show `^V`, not trigger a paste or an image upload.
 
+### H. Web tunnels (needs the gate above, plus the host owner naming the authorized dev port)
+
+`fm port` is source-tested against fakes only. None of this proves Android Chrome, Twingate or a real Lavish listener works; a working desktop Kay tunnel proves nothing about this device. Record every result by hand.
+
+- **H1** `fm port add lavish LOCAL REMOTE` with the host owner's authorized remote port. Expect: one line with `http://127.0.0.1:LOCAL`, `fm port list` shows `running (pid ...)`.
+- **H2** Open `http://127.0.0.1:LOCAL` in Android Chrome. Expect: the Lavish page loads through the tunnel. Record load time and any TLS/mixed-content or redirect problem.
+- **H3** Bind conflict: with LOCAL already held by anything else on the device, `fm port add x LOCAL OTHER`. Expect: exit 4, "already in use; never takes over", and the existing listener keeps working.
+- **H4** Reconnect: switch Wi-Fi/mobile data (or drop the network) until the master exits. Expect: `fm port list` shows `down`, and `fm port add` with the same definition re-establishes it. Record detection latency (ServerAlive 15s x 3).
+- **H5** Cleanup while a browser holds the page open: `fm port delete lavish`. Expect: master exits, page stops updating, `fm port list` empty.
+- **H6** After Android kills Termux (recents), the state may be stale. Expect: `fm port list` shows `down`, `fm port add` reconnects, `fm port delete` removes only fm's own state.
+- **H7** Second live tunnel on the same local port: `fm port add board LOCAL OTHER` while lavish is live. Expect: refused, first tunnel untouched.
+
 ### T6. Refusal and no-creation
 
 - **T6a** With `FM_SESSION=no-such-session`, run `fm attach`. Expect: exit 6 and the same unsupported-capability result as E2; it makes no SSH call, regardless of session name.
@@ -95,6 +107,7 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 | E3-E5 attach, detach, reconnect, remote Ctrl+C | BLOCKED | BLOCKED | BLOCKED |
 | F1-F6 OSC 52 and Herdr clipboard | BLOCKED | BLOCKED | BLOCKED |
 | G1-G2 paste and Ctrl+V inside Herdr | BLOCKED | BLOCKED | BLOCKED |
+| H1-H7 fm port tunnels, conflicts, reconnect, cleanup | NOT RUN | NOT RUN | NOT RUN |
 | T6a attach refusal | NOT RUN | NOT RUN | NOT RUN |
 | T6b no-creation after future attach implementation | BLOCKED | BLOCKED | BLOCKED |
 
@@ -107,4 +120,5 @@ Source and CI status is separate and lives in the pull request checks. It never 
 - Whether DeX mouse selection and copy reach the Android clipboard.
 - Whether Termux:API clipboard access works from the background on the Android version in use.
 - Whether reconnect after a network change is reliable with the Twingate client in between.
+- Whether Android Chrome on each device reliably reaches an SSH-forwarded `127.0.0.1` port (H2), how fast a dead tunnel is detected (H4), and whether any Android power saver suspends the Termux master.
 - A biometric protection guarantee is **not** part of this slice and nothing here claims one.
