@@ -1,6 +1,6 @@
 # Interfaces for later slices
 
-Small on purpose: later slices (files, tunnels, profiles, notifications, ...) add subcommands and config keys on top of this. There is no framework, control plane or daemon.
+Small on purpose: later slices (files, profiles, notifications, ...) add subcommands and config keys on top of this. There is no framework or control plane; background SSH masters are managed as described under `fm port` below.
 
 ## Layout
 
@@ -10,7 +10,7 @@ libexec/fm-<name>      one file per subcommand (run with `sh`, so no shebang or 
 lib/fm-common.sh       sourced helpers: exit codes, config, validation, fm_ssh, session check
 ```
 
-A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. Remote commands start with `. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"`, call `fm_load_config` and `fm_require_target`, and reach the host only through `fm_ssh`.
+A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. Remote commands start with `. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"` and call `fm_load_config`. Session status uses `fm_require_target` and `fm_ssh`; forwarding uses the separate `fm port` contract below.
 
 ## Rules every slice follows
 
@@ -21,24 +21,24 @@ A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. Re
 - No reverse SSH. The only listeners fm ever creates are `fm port`'s explicit loopback forwards (bind `127.0.0.1` only); no other slice adds a listener, and fm owns no daemon beyond the SSH master processes it can positively attribute and stop (see `fm port`).
 - Tests extend `tests/fixtures/bin/ssh` (fake) and add a bats file. A slice's tests must run with no network and no real credentials.
 
-## Configuration keys (slice A)
+## Configuration keys
 
 File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `FM_HOST`, `FM_SESSION`, and `FM_HERDR_BIN` accept environment overrides, including explicit empties. Route destination, login, and key name are file-only. Empty required values are refused before SSH.
 
 | Key | Required | Default | Rule |
 | --- | --- | --- | --- |
-| `FM_HOST` | yes | none | One SSH alias: letters, digits, `. _ -`, starts with a letter or digit; an environment value must match the file's alias before status connects |
-| `FM_HOSTNAME` | status | none | File-only literal Twingate resource address: letters, digits, `. _ : -`, starts with a letter or digit |
-| `FM_SSH_USER` | status | none | File-only plain host login name: letters, digits, `. _ -`, starts with a letter, digit or underscore |
-| `FM_KEY_NAME` | status | none | File-only existing readable device key filename in `~/.ssh`: letters, digits, `. _ -`, starts with a letter or digit |
-| `FM_SESSION` | yes | none | existing Herdr session name: letters, digits, `. _ -`, starts with a letter or digit, at most 64 chars; `default` is Herdr's default session |
+| `FM_HOST` | status, port add | none | One SSH alias: letters, digits, `. _ -`, starts with a letter or digit; an environment value must match the file's alias before connecting |
+| `FM_HOSTNAME` | status, port add | none | File-only literal Twingate resource address: letters, digits, `. _ : -`, starts with a letter or digit |
+| `FM_SSH_USER` | status, port add | none | File-only plain host login name: letters, digits, `. _ -`, starts with a letter, digit or underscore |
+| `FM_KEY_NAME` | status, port add | none | File-only existing readable device key filename in `~/.ssh`: letters, digits, `. _ -`, starts with a letter or digit |
+| `FM_SESSION` | status | none | existing Herdr session name: letters, digits, `. _ -`, starts with a letter or digit, at most 64 chars; `default` is Herdr's default session |
 | `FM_HERDR_BIN` | no | `herdr` | plain command or path on the host: letters, digits, `. _ / ~ + -`, no leading `-` |
 
 ## fm port (tunnels)
 
-`fm port add NAME LOCAL_PORT REMOTE_PORT`, `fm port list` and `fm port delete NAME` manage named SSH local forwards for reaching host loopback dev ports (Lavish) from the device. No configuration keys are added: the route is the same file-only `FM_HOST` alias plus `FM_HOSTNAME`, `FM_SSH_USER`, `FM_KEY_NAME` used by `fm status`, and `FM_SESSION` is not required. `NAME` is `[a-z0-9][a-z0-9-]{0,31}`; both ports are plain 1-65535 numbers, and everything is validated before ssh runs.
+`fm port add NAME LOCAL_PORT REMOTE_PORT`, `fm port list` and `fm port delete NAME` manage named SSH local forwards for reaching host loopback dev ports (Lavish) from the device. `add` uses the configured route from the table above; `list` and `delete` do not load configuration. `NAME` is `[a-z0-9][a-z0-9-]{0,31}`; both ports are decimal numbers from 1 to 65535 without leading zeros, and everything is validated before ssh runs.
 
-- **Loopback only, both ends.** The forward is exactly `-L 127.0.0.1:LOCAL:127.0.0.1:REMOTE`. There is no argument to widen the bind or target; `GatewayPorts=no` is set, and no `-R`/`-D`/`-W` is ever passed. The call keeps `-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, `IdentityAgent=none` from the route above, adds `ExitOnForwardFailure=yes` (a refused bind must fail, not silently continue), and leaves `ClearAllForwardings` at its default `no` because `yes` would clear the `-L` passed on the same command line. The control socket is passed with `-S`, not `-o ControlPath=`, because `-o` values cannot contain spaces.
+- **Loopback only, both ends.** The forward is exactly `-L 127.0.0.1:LOCAL:127.0.0.1:REMOTE`. There is no argument to widen the bind or target; `GatewayPorts=no` is set, and no `-R`/`-D`/`-W` is ever passed. The call keeps `-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, `IdentityAgent=none` from the route above, adds `ExitOnForwardFailure=yes` (a refused bind must fail, not silently continue), and sets `ClearAllForwardings=no` because `yes` would clear the `-L` passed on the same command line. The control socket is passed as a separate `-S` argument to preserve spaces without SSH configuration quoting.
 - **Ownership.** Each tunnel owns `${XDG_STATE_HOME:-~/.local/state}/fm/ports/<NAME>/` holding `def` (`local=`, `remote=`, `alias=`; parsed, never sourced), `pid` (the master pid as reported by `ssh -O check`) and the ControlMaster socket `c` started with `-o ControlMaster=yes -o ControlPersist=yes`. `fm port list` and `fm port delete` never need the config, route or key: they talk only to fm's own control socket through `ssh -O check` / `ssh -O exit`, with `ProxyCommand=false` on both operations so a failed mux handshake cannot fall back to a network connection.
 - **No signals, no scans.** fm never kills by pid (a recorded pid may be reused) and never pgrep/pkill/port-scans. `delete` stops a master only after `ssh -O check` confirmed a live master whose reported pid matches the recorded one; a mismatch, a missing record or an unrecognized answer is refused with nothing touched. A missing socket or an explicit connection-refused response permits stale-state removal. Other failed checks preserve state as uncertain. After an exit request, removal requires a check confirming the master is down. A startup with an unrecognized or unavailable master preserves recovery state; a PID-recording failure stops the just-verified master before removing state, or keeps state if cleanup is uncertain. A local port held by anything else is a reported failure, never a takeover.
 - **Conflicts and reconnect.** `add` refuses every existing live tunnel because its complete original route cannot be verified; explicitly `fm port delete NAME` before adding the desired route, even when ports match. It refuses a local port already bound by another live fm tunnel and reconnects over its own confirmed dead state. Add/delete transactions hold an exclusive directory lock at `fm/ports/.lock` from inspection through cleanup; concurrent mutations fail without touching tunnel state. After an interrupted transaction, inspect it before manually removing a leftover lock. New control paths must be at most 90 bytes, leaving room for OpenSSH's dot and 16-character creation suffix within Linux's 107-byte pathname limit; use a shorter `XDG_STATE_HOME` if refused. Resolved state paths containing `%` or `$`, or starting with `~`, are refused by add, list and delete before accessing state or transport because OpenSSH expands control paths. This applies to both `XDG_STATE_HOME` and the fallback under `HOME`. Directory scans ignore entries whose names do not satisfy the tunnel-name grammar.

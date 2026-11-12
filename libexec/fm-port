@@ -144,9 +144,9 @@ fm_port_stop() {
 # Same explicit route as fm_ssh (no general config, no agent), plus an exact
 # -L, ExitOnForwardFailure (a refused bind must fail, not silently continue),
 # GatewayPorts=no and an fm-owned ControlMaster so list/delete can attribute
-# the connection. The socket path is passed with -S (a plain argument, safe
-# with spaces) because -o ControlPath= values cannot contain spaces.
-# ClearAllForwardings stays at its default "no" on purpose: "yes" would also
+# the connection. The socket path is passed as a separate -S argument to
+# preserve spaces without SSH configuration quoting.
+# ClearAllForwardings is explicitly "no" on purpose: "yes" would also
 # clear the -L passed on this very command line.
 fm_port_ssh_start() {
   command ssh -F none -T -f -N \

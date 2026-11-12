@@ -77,9 +77,9 @@ Each step ends by pasting in a different Android app (Keep, Chrome address bar, 
 
 - **H1** `fm port add lavish LOCAL REMOTE` with the host owner's authorized remote port. Expect: one line with `http://127.0.0.1:LOCAL`, `fm port list` shows `running (pid ...)`.
 - **H2** Open `http://127.0.0.1:LOCAL` in Android Chrome. Expect: the Lavish page loads through the tunnel. Record load time and any TLS/mixed-content or redirect problem.
-- **H3** Bind conflict: with LOCAL already held by anything else on the device, `fm port add x LOCAL OTHER`. Expect: exit 4, "already in use; never takes over", and the existing listener keeps working.
+- **H3** Bind conflict: with LOCAL already held by a non-fm listener on the device, `fm port add x LOCAL OTHER`. Expect: exit 4, a message that the port is already in use and fm never takes over an existing listener, and the existing listener keeps working. Use only a separately authorized disposable listener for this check.
 - **H4** Reconnect: switch Wi-Fi/mobile data (or drop the network) until the master exits. Expect: `fm port list` shows `down`, and `fm port add` with the same definition re-establishes it. Record detection latency (ServerAlive 15s x 3).
-- **H5** Cleanup while a browser holds the page open: `fm port delete lavish`. Expect: master exits, page stops updating, `fm port list` empty.
+- **H5** Cleanup while a browser holds the page open: `fm port delete lavish`. Expect: master exits, page stops updating, `fm port list` reports `no tunnels` if this was the only tunnel.
 - **H6** After Android kills Termux (recents), the state may be stale. Expect: `fm port list` shows `down`, `fm port add` reconnects, `fm port delete` removes only fm's own state.
 - **H7** Second live tunnel on the same local port: `fm port add board LOCAL OTHER` while lavish is live. Expect: refused, first tunnel untouched.
 

@@ -10,9 +10,9 @@
 #   FAKE_MASTER_PID    pid the fake master reports (default: 4242)
 #
 # Tunnel calls are recognized by their options, never by a remote command: a
-# start is `-f -N ... -o ControlPath=SOCKET -L ...`, and control requests are
-# `-o ControlPath=SOCKET -O check|exit`. The fake "master" is the socket file
-# at ControlPath: created on a successful start, removed by -O exit. check
+# start is `-f -N ... -S SOCKET -L ...`, and control requests are
+# `-S SOCKET -O check|exit`. The fake "master" is the socket file
+# at SOCKET: created on a successful start, removed by -O exit. check
 # answers live only while that file exists and FAKE_PORT_DOWN is unset.
 {
   printf 'ssh'
@@ -57,6 +57,7 @@ for a in "$@"; do
   prev=$a
 done
 
+# shellcheck disable=SC2016 # match OpenSSH's literal environment-expansion syntax
 case $ctlpath in
   *'${'*)
     ctlpath=$(python3 - "$ctlpath" <<'PYEXPAND'
@@ -92,7 +93,7 @@ fake_mux_failure() {
 }
 
 if [ -n "$ctrl" ]; then
-  # A control request only ever talks to the socket; never a real connection.
+  # Model mux failure and whether the caller blocks network fallback.
   case $ctrl in
     check | exit) ;;
     *) echo "fake ssh: bad control request -$ctrl" >&2; exit 96 ;;

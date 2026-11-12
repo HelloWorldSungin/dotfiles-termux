@@ -156,7 +156,8 @@ fm_require_route() {
 }
 
 # fm_ssh REMOTE_WORD...
-# Single place where ssh is invoked for the host. Flags that matter:
+# Session-command SSH invocation; tunnels follow docs/interfaces.md's fm port
+# contract instead. Flags that matter:
 #   --                       the host can never be parsed as an ssh option
 #   ClearAllForwardings=yes  no SSH forwarding is enabled
 # Remote words are limited to the validated charsets above, so ssh's

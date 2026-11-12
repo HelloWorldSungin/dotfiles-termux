@@ -1,10 +1,10 @@
 # dotfiles-termux
 
-Android/Termux console foundation for reaching the Firstmate host (CT110) from a Galaxy Z Fold in DeX and a Xiaomi Pad 8 Pro. The intended route is **outbound** SSH over the existing Twingate path to the **already-running** Herdr session. Attachment is pending an atomic attach-only capability. Nothing connects into the device: no sshd, no reverse SSH, no listener, no daemon.
+Android/Termux console foundation for reaching the Firstmate host (CT110) from a Galaxy Z Fold in DeX and a Xiaomi Pad 8 Pro. The intended route is **outbound** SSH over the existing Twingate path to the **already-running** Herdr session. Attachment is pending an atomic attach-only capability. There is no sshd or reverse SSH; local web access uses the managed loopback forwards described below.
 
 ## Status
 
-This is foundation slice A: bootstrap, outbound status, local clipboard fallback, and a tracer plan. **Attachment is incomplete:** Herdr has no established supported atomic attach-only command, so `fm attach` refuses without contacting the host. The no-start guarantee takes priority. CI checks scripts against fakes; no device, OSC 52, keyboard, paste, Twingate, or real Herdr behavior has been verified. The on-device checks in [docs/tracer.md](docs/tracer.md) are **NOT RUN**; attach-dependent checks are blocked until an attach-only capability exists.
+This includes foundation slice A (bootstrap, outbound status, local clipboard fallback, and a tracer plan) plus source-only web tunnel management. **Attachment is incomplete:** Herdr has no established supported atomic attach-only command, so `fm attach` refuses without contacting the host. The no-start guarantee takes priority. CI checks scripts against fakes; no device, OSC 52, keyboard, paste, Twingate, or real Herdr behavior has been verified. The on-device checks in [docs/tracer.md](docs/tracer.md) are **NOT RUN**; attach-dependent checks are blocked until an attach-only capability exists.
 
 Out of scope for this slice (tracked in the parent plan, not retired): file push/pull/picker/share-out, a boot-time tunnel (pending attended biometric/key semantics), device profiles and shortcuts, biometric key storage, notifications, screenshot upload, dictation notes, backup/restore.
 
@@ -50,7 +50,7 @@ fm config   print the resolved configuration (no network)
 fm port     add|list|delete loopback-only SSH tunnels to host dev ports
 ```
 
-Configuration is `KEY=VALUE` lines, parsed (never sourced). `FM_HOST` and `FM_SESSION` are required and have no built-in default; `FM_HOSTNAME`, `FM_SSH_USER`, and `FM_KEY_NAME` are required for outbound status. Environment overrides are supported for `FM_CONFIG`, `FM_HOST`, `FM_SESSION`, and `FM_HERDR_BIN`; an override of `FM_HOST` must match the file's alias. Route identity values are file-only. Every value is validated before it can reach `ssh`. See [docs/interfaces.md](docs/interfaces.md) for the full key list, exit codes and the rules later slices follow.
+Configuration is `KEY=VALUE` lines, parsed (never sourced). Required keys depend on the command; see the [configuration reference](docs/interfaces.md#configuration-keys) for requirements, environment overrides and validation rules, and the rest of [docs/interfaces.md](docs/interfaces.md) for exit codes and the rules later slices follow.
 
 ### Attach safety boundary
 
@@ -64,7 +64,7 @@ No reconnect or remote Ctrl+C behavior can be claimed until attachment is availa
 
 `fm port add NAME LOCAL_PORT REMOTE_PORT` starts one SSH local forward from this device's loopback to the configured host's loopback, for opening a host dev port (Lavish) in Android Chrome as `http://127.0.0.1:LOCAL_PORT`. `fm port list` and `fm port delete NAME` manage it. The forward is exactly `-L 127.0.0.1:LOCAL:127.0.0.1:REMOTE`: there is no way to ask fm for a public, LAN, wildcard or reverse forward, and `ExitOnForwardFailure=yes` makes a refused bind fail loudly. The tunnel ssh call uses the same file-only route values as `fm status` (`-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, `IdentityAgent=none`); no general SSH config or agent identity is inherited, and no forwarding is inherited or silently cleared.
 
-Each tunnel owns one directory under `${XDG_STATE_HOME:-~/.local/state}/fm/ports/<NAME>/` with its definition, its master pid, and the SSH ControlMaster socket fm started. fm never signals pids and never scans processes: `delete` stops a master only after `ssh -O check` confirmed a live master whose reported pid matches fm's own record over fm's own control socket; anything else is refused with nothing touched, confirmed stale state is removed while uncertain status preserves recovery state, and a local port held by any other listener is a reported failure, never a takeover. `add` refuses reuse of a live tunnel because its original route cannot be verified: explicitly delete it before adding the desired route. Add/delete mutations are serialized. `list` and `delete` work even if the config or key is gone. State, fixtures and guarantees are documented in [docs/interfaces.md](docs/interfaces.md); the device checklist is section H of [docs/tracer.md](docs/tracer.md), currently **NOT RUN**.
+To change or restart a live tunnel, explicitly `fm port delete NAME` before adding the desired route. `list` and `delete` work even if the config or key is gone. See the [tunnel reference](docs/interfaces.md#fm-port-tunnels) for state, ownership checks, conflicts, failure recovery and path limits. The device checklist is section H of [docs/tracer.md](docs/tracer.md), currently **NOT RUN**.
 
 ## Clipboard model (what is designed, not what is proven)
 
