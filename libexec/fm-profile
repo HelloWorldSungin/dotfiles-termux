@@ -6,8 +6,8 @@
 # A preset is a static file under config/profiles/. Applying one writes it into the
 # same marked block bootstrap.sh owns, preceded by a header that records the
 # preset name and a checksum of the body. Ownership rules:
-#   - only the marked block is ever replaced or removed; every other byte of the
-#     file, including settings Termux would also read, stays as it was;
+#   - preserve bytes outside the block except its separator boundary, described
+#     in docs/profiles.md; settings Termux would also read must survive;
 #   - a setting the preset also sets OUTSIDE the block is the user's: apply
 #     refuses instead of overriding it, there is no force option;
 #   - a block whose body no longer matches its recorded checksum was edited by
@@ -91,11 +91,10 @@ p_render() {
     printf '%s\n' "$END_MARK"
 }
 
-# p_scan FILE USEMARKS: "LINE<TAB>KEY" for every property FILE defines, read the
-# way java.util.Properties (what Termux uses) reads it: '#'/'!' comments, blank
-# lines, backslash line continuations, keys ending at the first unescaped '=',
-# ':' or whitespace, and \uXXXX / backslash escapes inside keys. With USEMARKS=1
-# the managed block is skipped.
+# p_scan FILE USEMARKS: "LINE<TAB>KEY" for properties outside the managed block
+# when USEMARKS=1. Match Android's java.util.Properties for supported input;
+# refuse unsupported whitespace and ambiguous continuations rather than miss
+# a user-owned key. See docs/profiles.md for the refusal boundaries.
 p_scan() {
   LC_ALL=C awk -F'\t' -v b="$BEGIN_MARK" -v e="$END_MARK" -v usemarks="$2" '
     function hexval(h,   i, c, v, d) {

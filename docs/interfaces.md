@@ -58,10 +58,10 @@ File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `
 | 3 | remote precondition failed: session not running, herdr missing, an answer that could not be parsed, or the expected instance no longer behind the session name (replaced or disappeared) |
 | 4 | SSH transport failure (ssh exit 255) on discovery, attach, or transfer; an attempted upload's outcome may be unknown |
 | 5 | required local command (including jq) or screenshot unavailable, or a Termux:API request timed out |
-| 6 | required capability unavailable: exact-instance attach (see discovery and native-unsupported cases below), native atomic no-replace publication, a shortcut's fm command missing from this checkout, or a local writer outside Termux |
+| 6 | required capability unavailable: exact-instance attach (see discovery and native-unsupported cases below), native atomic no-replace publication, a shortcut's fm command missing from this checkout, a local writer outside Termux, or a shortcut writer's `PREFIX` containing whitespace |
 | 7 | a destination name already exists; the existing destination was not changed; or a local configuration change was refused (unmanaged conflict, edited block, unsafe target), with nothing changed |
 
-Messages go to stderr prefixed `fm:`. `fm status` prints one line on stdout when the session is running.
+Errors and warnings go to stderr prefixed `fm:`. Command results and local profile/shortcut progress go to stdout. `fm status` prints one line on stdout when the session is running.
 
 ## Files and photos slice (B)
 
