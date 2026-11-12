@@ -52,7 +52,7 @@ fm_rc=$?
 # document is ever selected from, and values are checked as published (nothing
 # is stripped or normalized). Verdict, one of:
 #   malformed | absent (no such session, or not running) | noid | badid | id:<32 hex>
-fm_dupkeys_ok='[inputs | select(length == 2) | .[0]] | length == (unique | length)'
+fm_dupkeys_ok='[inputs | if length == 2 then .[0] else .[0][:-1] end | select(length > 0)] | length == (unique | length)'
 # shellcheck disable=SC2016 # $name is a jq variable, not a shell expansion
 fm_verdict_jq='
   def entry_ok:
@@ -60,6 +60,9 @@ fm_verdict_jq='
     and (.name | type == "string")
     and (.default | type == "boolean")
     and (.running | type == "boolean")
+    and (.socket_path | type == "string")
+    and (.session_dir | type == "string")
+    and ((has("connection_error") | not) or (.connection_error | type == "string"))
     and ((has("instance_id") | not) or (.instance_id | type == "string"));
   if length == 1 and (.[0] | type == "object") and (.[0].sessions | type == "array")
      and (.[0].sessions | all(entry_ok))
@@ -68,7 +71,7 @@ fm_verdict_jq='
     (.[0].sessions | map(select(.name == $name))) as $m
     | if ($m | length) == 0 or ($m[0].running | not) then "absent"
       elif ($m[0] | has("instance_id") | not) then "noid"
-      elif ($m[0].instance_id | test("^[0-9a-f]{32}$")) then "id:" + $m[0].instance_id
+      elif ($m[0].instance_id | length == 32 and test("^[0-9a-f]{32}$")) then "id:" + $m[0].instance_id
       else "badid" end
   else "malformed" end'
 if printf '%s' "$fm_out" | jq -e -n --stream "$fm_dupkeys_ok" >/dev/null 2>&1; then

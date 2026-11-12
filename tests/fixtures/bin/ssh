@@ -278,6 +278,26 @@ sys.exit(255)
         # Malformed answer: two 16-hex halves separated by a space inside the
         # string. Stripping whitespace would turn this into a valid-looking id.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"0123456789abcdef 0123456789abcdef"}]}\n' "$session" ;;
+      id_newline)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s\\n"}]}\n' "$session" "$instance_id" ;;
+      id_dup_sessions)
+        printf '{"sessions":[],"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
+      id_dup_sessions_nonempty)
+        printf '{"sessions":[{"unused":true}],"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
+      id_dup_container)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s","details":{"child":{"value":1},"child":{"other":2}}}]}\n' "$session" "$instance_id" ;;
+      id_missing_socket_path)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"session_dir":"/x/s","instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
+      id_wrongtype_socket_path)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":false,"session_dir":"/x/s","instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
+      id_missing_session_dir)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
+      id_wrongtype_session_dir)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":[],"instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
+      id_wrongtype_connection_error)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","connection_error":null,"instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
+      id_neighbor_wrongtype)
+        printf '{"sessions":[{"name":"default","default":true,"running":false,"socket_path":"/x/d.sock","session_dir":"/x/d","connection_error":false},{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
       id_truncated)
         # Malformed answer: the document is cut off after a complete-looking entry.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"' "$session" "$instance_id" ;;

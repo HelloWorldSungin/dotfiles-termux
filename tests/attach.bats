@@ -116,10 +116,11 @@ attach_calls_ok() {
 # accepted by whitespace-stripping and fragment matching; all must now refuse
 # before any attach command can be sent.
 @test "malformed discovery documents are refused before any attach call" {
-  for mode in id_space id_truncated id_dup_stopped id_dupkey id_trailing id_wrongtype id_malformed garbage empty; do
+  for mode in id_space id_newline id_truncated id_dup_stopped id_dupkey id_dup_sessions id_dup_sessions_nonempty id_dup_container id_missing_socket_path id_wrongtype_socket_path id_missing_session_dir id_wrongtype_session_dir id_wrongtype_connection_error id_neighbor_wrongtype id_trailing id_wrongtype id_malformed garbage empty; do
     reset_fakes
     FAKE_LIST_SCRIPT=$mode attach_with_pty
     [ "$status" -eq 3 ] || { echo "mode $mode -> $status: $output"; return 1; }
+    [[ $output == *"malformed"* ]] || { echo "mode $mode did not report malformed discovery: $output"; return 1; }
     [ "$(count_calls '^ssh[|]')" -eq 1 ] || { echo "mode $mode made extra ssh calls"; calls; return 1; }
     refute grep -q 'attach-existing' "$FAKE_LOG"
   done
