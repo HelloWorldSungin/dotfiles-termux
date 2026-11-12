@@ -77,21 +77,18 @@ p_describe() {
 # p_body SOURCE: the preset text, newline-terminated.
 p_body() { awk '{ print }' "$1"; }
 
-# p_sum: "crc size" of stdin.
-p_sum() {
-  cksum | {
-    read -r p_crc p_size _
-    printf '%s %s' "$p_crc" "$p_size"
-  }
-}
+# p_sum FILE: "crc size" of FILE.
+p_sum() { cksum <"$1"; }
 
 # p_render NAME: the complete marked block for a preset.
 p_render() {
   p_source "$1"
-  printf '%s\n' "$BEGIN_MARK"
-  printf '%s%s %s\n' "$HDR_PREFIX" "$1" "$(p_body "$p_src" | p_sum)"
-  p_body "$p_src"
-  printf '%s\n' "$END_MARK"
+  p_body "$p_src" >"$p_work/body" || return 1
+  p_crc=$(p_sum "$p_work/body") || return 1
+  printf '%s\n' "$BEGIN_MARK" &&
+    printf '%s%s %s\n' "$HDR_PREFIX" "$1" "$p_crc" &&
+    cat "$p_work/body" &&
+    printf '%s\n' "$END_MARK"
 }
 
 # p_scan FILE USEMARKS: "LINE<TAB>KEY" for every property FILE defines, read the
@@ -137,9 +134,11 @@ p_scan() {
     {
       raw = $0
       if (substr(raw, length(raw)) == cr) raw = substr(raw, 1, length(raw) - 1)
-      if (usemarks && raw == b) { inb = 1; pend_on = 0; next }
-      if (usemarks && raw == e) { inb = 0; pend_on = 0; next }
-      if (inb) next
+      if (usemarks && (raw == b || raw == e)) {
+        if (pend_on || (raw == b && separator_dep)) exit 7
+        inb = (raw == b); separator_dep = 0; next
+      }
+      was_pending = pend_on; separator_dep = 0
       if (pend_on) { sub(/^[ \t\f]+/, "", raw); cur = pend raw; ln = pln }
       else {
         cur = raw; ln = NR
@@ -149,10 +148,14 @@ p_scan() {
       m = length(cur); n = 0
       while (n < m && substr(cur, m - n, 1) == "\\") n++
       if (n % 2 == 1) { pend = substr(cur, 1, m - 1); pln = ln; pend_on = 1; next }
+      separator_dep = was_pending && raw ~ /^[ \t\f]*$/
       pend_on = 0; pend = ""
-      emit(cur, ln)
+      if (!inb) emit(cur, ln)
     }
-    END { if (pend_on) emit(pend, pln) }
+    END {
+      if (usemarks && pend_on) exit 7
+      if (pend_on) emit(pend, pln)
+    }
   ' "$1"
 }
 
@@ -190,6 +193,14 @@ p_inspect() {
     p_state=damaged p_detail="$p_tgt contains standalone carriage returns; fm cannot safely edit this file"
     return 0
   fi
+  p_scan "$p_tgt" 1 >"$p_work/target.keys" || {
+    p_scan_rc=$?
+    if [ "$p_scan_rc" -eq 7 ]; then
+      p_state=damaged p_detail="$p_tgt has a property continuation dependent on a managed-block boundary or end of file"
+      return 0
+    fi
+    fm_die "$FM_E_FAIL" "cannot scan $p_tgt; nothing was changed"
+  }
   p_nb=$(grep -c -x -F -e "$BEGIN_MARK" "$p_tgt" || true)
   p_ne=$(grep -c -x -F -e "$END_MARK" "$p_tgt" || true)
   # A marker with a carriage return (an editor converted the file to CRLF) is
@@ -201,7 +212,7 @@ p_inspect() {
     return 0
   fi
   if [ "$p_nb" -eq 0 ] && [ "$p_ne" -eq 0 ]; then
-    p_conflicts=$(p_find_conflicts "$FM_ROOT"/config/profiles/*.properties)
+    p_conflicts=$(p_find_conflicts "$FM_ROOT"/config/profiles/*.properties) || fm_die "$FM_E_FAIL" "cannot check unmanaged settings; nothing was changed"
     [ -z "$p_conflicts" ] || p_state=conflict
     return 0
   fi
@@ -216,7 +227,9 @@ p_inspect() {
     return 0
   fi
   p_have_block=1
-  p_first=$(p_inside "$p_tgt" | sed -n 1p)
+  p_inside "$p_tgt" >"$p_work/inside" || fm_die "$FM_E_FAIL" "cannot read managed block; nothing was changed"
+  p_first=$(sed -n 1p "$p_work/inside") || fm_die "$FM_E_FAIL" "cannot read managed header; nothing was changed"
+  p_current=$(sed -n "${p_bl},${p_el}p" "$p_tgt") || fm_die "$FM_E_FAIL" "cannot read managed block; nothing was changed"
   case $p_first in
     "$HDR_PREFIX"*)
       p_rest=${p_first#"$HDR_PREFIX"}
@@ -232,7 +245,8 @@ p_inspect() {
           return 0 ;;
       esac
       p_profile=$1
-      p_body_sum=$(p_inside "$p_tgt" | sed 1d | p_sum)
+      sed 1d "$p_work/inside" >"$p_work/body" || fm_die "$FM_E_FAIL" "cannot read managed body; nothing was changed"
+      p_body_sum=$(p_sum "$p_work/body") || fm_die "$FM_E_FAIL" "cannot checksum managed body; nothing was changed"
       if [ "$p_body_sum" != "$2 $3" ]; then
         p_state=edited p_detail="the managed block ($p_profile) was edited after it was written; fm will not discard your edit. Move your changes outside the block, or delete the block by hand"
         return 0
@@ -241,7 +255,8 @@ p_inspect() {
         p_state=unknown p_detail="the managed block names profile '$p_profile', which this checkout does not have"
         return 0
       fi
-      if [ "$(p_render "$p_profile")" = "$(sed -n "${p_bl},${p_el}p" "$p_tgt")" ]; then
+      p_expected=$(p_render "$p_profile") || fm_die "$FM_E_FAIL" "cannot render profile; nothing was changed"
+      if [ "$p_expected" = "$p_current" ]; then
         p_state=intact
       else
         p_state=outdated
@@ -249,7 +264,8 @@ p_inspect() {
       ;;
     *)
       p_profile=default
-      if [ "$(printf '%s\n' "$BEGIN_MARK"; p_body "$FM_ROOT/config/termux.properties"; printf '%s\n' "$END_MARK")" = "$(sed -n "${p_bl},${p_el}p" "$p_tgt")" ]; then
+      p_expected=$(printf '%s\n' "$BEGIN_MARK" && p_body "$FM_ROOT/config/termux.properties" && printf '%s\n' "$END_MARK") || fm_die "$FM_E_FAIL" "cannot render bootstrap layout; nothing was changed"
+      if [ "$p_expected" = "$p_current" ]; then
         p_state=intact
       else
         p_state=modified p_detail="the managed block is not this checkout's default layout (edited by hand, or written by another checkout). Run sh bootstrap.sh to refresh it, or delete the block by hand"
@@ -259,7 +275,7 @@ p_inspect() {
   case $p_state in
     intact | outdated)
       if [ "$p_profile" = default ]; then p_src=$FM_ROOT/config/termux.properties; else p_source "$p_profile"; fi
-      p_conflicts=$(p_find_conflicts "$p_src")
+      p_conflicts=$(p_find_conflicts "$p_src") || fm_die "$FM_E_FAIL" "cannot check unmanaged settings; nothing was changed"
       [ -z "$p_conflicts" ] || p_state=conflict
       ;;
   esac
@@ -270,8 +286,8 @@ p_inspect() {
 # appear in the target outside the managed block.
 p_find_conflicts() {
   [ -f "$p_tgt" ] || return 0
-  for p_scan_src in "$@"; do p_scan "$p_scan_src" 0; done >"$p_work/preset.keys"
-  p_scan "$p_tgt" 1 | awk -F'\t' 'NR == FNR { pk[$2] = 1; next } $2 in pk' "$p_work/preset.keys" -
+  for p_scan_src in "$@"; do p_scan "$p_scan_src" 0 || return 1; done >"$p_work/preset.keys" || return 1
+  awk -F'\t' 'NR == FNR { pk[$2] = 1; next } $2 in pk' "$p_work/preset.keys" "$p_work/target.keys"
 }
 
 p_say() { printf 'fm profile: %s\n' "$*"; }
@@ -297,7 +313,10 @@ p_commit() {
   fi
   p_tmp=$(mktemp "$p_dir/.termux.properties.XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temporary file in $p_dir; nothing was changed"
   if [ -f "$p_tgt" ]; then
-    cp -p "$p_tgt" "$p_tmp" 2>/dev/null || true
+    cp -p "$p_tgt" "$p_tmp" || {
+      rm -f "$p_tmp"
+      fm_die "$FM_E_FAIL" "cannot preserve $p_tgt permissions; nothing was changed"
+    }
   fi
   if cat "$1" >"$p_tmp" && mv "$p_tmp" "$p_tgt"; then
     :
@@ -334,7 +353,7 @@ p_do_apply() {
   p_inspect
   p_refuse_state
   p_source "$p_name"
-  p_cf=$(p_find_conflicts "$p_src")
+  p_cf=$(p_find_conflicts "$p_src") || fm_die "$FM_E_FAIL" "cannot check unmanaged settings; nothing was changed"
   if [ -n "$p_cf" ]; then
     p_msg=
     while IFS="$(printf '\t')" read -r p_ln p_key; do
@@ -344,25 +363,28 @@ $p_cf
 EOF
     fm_die "$FM_E_REFUSED" "$p_tgt:$p_msg set the same options as profile $p_name outside the managed block; fm will not override your settings. Remove them yourself, or keep them and skip this profile (fm profile show $p_name prints what it would write)"
   fi
-  p_render "$p_name" >"$p_work/block"
+  p_render "$p_name" >"$p_work/block" || fm_die "$FM_E_FAIL" "cannot stage profile; nothing was changed"
   p_cand=$p_work/candidate
   if [ "$p_have_block" -eq 1 ]; then
     awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v blk="$p_work/block" '
-      $0 == b && !done { while ((getline l < blk) > 0) print l; skipping = 1; next }
+      $0 == b && !done { while ((r = getline l < blk) > 0) print l; if (r < 0) exit 1; skipping = 1; next }
       skipping { if ($0 == e) { skipping = 0; done = 1 } ; next }
       { print }
-    ' "$p_tgt" >"$p_cand"
+    ' "$p_tgt" >"$p_cand" || fm_die "$FM_E_FAIL" "cannot stage settings; nothing was changed"
   elif [ -f "$p_tgt" ]; then
     {
-      cat "$p_tgt"
+      cat "$p_tgt" || fm_die "$FM_E_FAIL" "cannot stage existing settings; nothing was changed"
       if [ -s "$p_tgt" ]; then
-        [ -z "$(tail -c1 "$p_tgt")" ] || printf '\n'
-        printf '\n'
+        p_last=$(tail -c1 "$p_tgt") || fm_die "$FM_E_FAIL" "cannot read settings boundary; nothing was changed"
+        if [ -n "$p_last" ]; then
+          printf '\n' || fm_die "$FM_E_FAIL" "cannot stage separator; nothing was changed"
+        fi
+        printf '\n' || fm_die "$FM_E_FAIL" "cannot stage separator; nothing was changed"
       fi
       cat "$p_work/block"
-    } >"$p_cand"
+    } >"$p_cand" || fm_die "$FM_E_FAIL" "cannot stage settings; nothing was changed"
   else
-    cp "$p_work/block" "$p_cand"
+    cp "$p_work/block" "$p_cand" || fm_die "$FM_E_FAIL" "cannot stage settings; nothing was changed"
   fi
   if [ -f "$p_tgt" ] && cmp -s "$p_cand" "$p_tgt"; then
     p_say "profile $p_name is already applied ($p_tgt is up to date)"
@@ -384,10 +406,11 @@ p_do_reset() {
   fi
   # Drop the block and the one blank separator line apply put in front of it.
   p_skip_from=$p_bl
-  if [ "$p_bl" -gt 1 ] && [ -z "$(sed -n "$((p_bl - 1))p" "$p_tgt")" ]; then
-    p_skip_from=$((p_bl - 1))
+  if [ "$p_bl" -gt 1 ]; then
+    p_previous=$(sed -n "$((p_bl - 1))p" "$p_tgt") || fm_die "$FM_E_FAIL" "cannot read settings boundary; nothing was changed"
+    [ -n "$p_previous" ] || p_skip_from=$((p_bl - 1))
   fi
-  awk -v from="$p_skip_from" -v to="$p_el" 'NR < from || NR > to { print }' "$p_tgt" >"$p_work/candidate"
+  awk -v from="$p_skip_from" -v to="$p_el" 'NR < from || NR > to { print }' "$p_tgt" >"$p_work/candidate" || fm_die "$FM_E_FAIL" "cannot stage settings; nothing was changed"
   p_commit "$p_work/candidate"
   p_say "removed the managed block ($p_profile) from $p_tgt; your other settings are unchanged"
   p_reload
@@ -427,7 +450,9 @@ case $p_cmd in
     ;;
   show)
     [ $# -eq 1 ] || fm_die "$FM_E_USAGE" "usage: fm profile show NAME"
-    p_render "$1"
+    p_source "$1"
+    p_start
+    p_render "$1" || fm_die "$FM_E_FAIL" "cannot render profile"
     ;;
   status)
     [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "status takes no arguments"

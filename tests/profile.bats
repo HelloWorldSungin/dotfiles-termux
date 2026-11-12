@@ -713,3 +713,183 @@ PY
   [ "$status" -eq 0 ]
   [ -z "$(find "$TMPDIR" -mindepth 1)" ]
 }
+
+
+@test "Properties continuations at EOF refuse inspection and mutations without changes" {
+  mkdir -p "$HOME/.termux"
+  for ending in '' '\n' '\r\n'; do
+    printf 'terminal-margin-horizontal=6\\%b' "$ending" >"$PROPS"
+    [ "$(props_model get "$PROPS" terminal-margin-horizontal)" = 6 ]
+    cp "$PROPS" "$SANDBOX/before"
+    reset_fakes
+    for attempt in 'status' 'apply fold-cover' 'apply fold-dex' 'apply tablet' 'reset'; do
+      pline "$attempt"
+      [ "$status" -eq 7 ]
+      [[ $output == *"property continuation"* ]]
+      cmp "$PROPS" "$SANDBOX/before"
+      [ ! -e "$PROPS.dotfiles-termux.bak" ]
+    done
+    [ "$(reloads)" -eq 0 ]
+  done
+}
+
+@test "Properties continuation dependencies at either marker or separator are refused" {
+  boot
+  [ "$status" -eq 0 ]
+  cp "$PROPS" "$SANDBOX/legacy"
+  for name in legacy fold-cover fold-dex tablet; do
+    if [ "$name" = legacy ]; then
+      cp "$SANDBOX/legacy" "$SANDBOX/block"
+    else
+      profile show "$name"
+      [ "$status" -eq 0 ]
+      printf '%s\n' "$output" >"$SANDBOX/block"
+    fi
+    for boundary in separator begin end suffix; do
+      python3 - "$SANDBOX/block" "$PROPS" "$boundary" <<'FIXTURE'
+from pathlib import Path
+import sys
+block = Path(sys.argv[1]).read_bytes()
+boundary = sys.argv[3]
+if boundary == "end":
+    block = block.replace(b"# <<< dotfiles-termux <<<", b"note=value\\\n# <<< dotfiles-termux <<<")
+prefix = b"terminal-margin-horizontal=6\\\n" if boundary in ("separator", "begin") else b"terminal-margin-horizontal=6\n"
+if boundary == "separator":
+    prefix += b"\n"
+suffix = b"bell-character=ignore\n"
+if boundary == "suffix":
+    suffix += b"note=value\\\n"
+Path(sys.argv[2]).write_bytes(prefix + block + suffix)
+FIXTURE
+      if [ "$boundary" = separator ]; then
+        [ "$(props_model get "$PROPS" terminal-margin-horizontal)" = 6 ]
+        [ "$(props_model get "$PROPS" bell-character)" = ignore ]
+      fi
+      rm -f "$PROPS.dotfiles-termux.bak"
+      cp "$PROPS" "$SANDBOX/before"
+      reset_fakes
+      for attempt in 'status' 'apply fold-cover' 'apply fold-dex' 'apply tablet' 'reset'; do
+        pline "$attempt"
+        [ "$status" -eq 7 ] || { echo "$name $boundary $attempt: $status $output"; return 1; }
+        [[ $output == *"property continuation"* ]]
+        cmp "$PROPS" "$SANDBOX/before"
+        [ ! -e "$PROPS.dotfiles-termux.bak" ]
+      done
+      [ "$(reloads)" -eq 0 ]
+    done
+  done
+}
+
+@test "complete continuations, escaped backslashes and continued-looking comments remain usable" {
+  mkdir -p "$HOME/.termux"
+  printf 'terminal-margin-horizontal=\\\n  6\n! comment\\\n# comment\\\nnote=path\\\\\n' >"$PROPS"
+  cp "$PROPS" "$SANDBOX/original"
+  for name in fold-cover fold-dex tablet; do
+    profile apply "$name"
+    [ "$status" -eq 0 ]
+    assert_layout "$name" loose
+    [ "$(props_model get "$PROPS" terminal-margin-horizontal)" = 6 ]
+    [ "$(props_model get "$PROPS" note)" = 'path\' ]
+  done
+  printf 'bell-character=ignore\n' >>"$PROPS"
+  profile reset
+  [ "$status" -eq 0 ]
+  [ "$(props_model get "$PROPS" terminal-margin-horizontal)" = 6 ]
+  [ "$(props_model get "$PROPS" bell-character)" = ignore ]
+  [ "$(props_model get "$PROPS" note)" = 'path\' ]
+  cat "$SANDBOX/original" >"$SANDBOX/expected"
+  printf 'bell-character=ignore\n' >>"$SANDBOX/expected"
+  cmp "$PROPS" "$SANDBOX/expected"
+}
+
+restore_profile_seed() {
+  rm -rf "${HOME:?}/.termux"
+  cp -Rp "$SANDBOX/seed" "$HOME/.termux"
+}
+
+profile_tool_failures() {
+  local tool=$1 real_tool count attempt
+  shift
+  real_tool=$(command -v "$tool")
+  ln -s "$SANDBOX/fault-tool" "$SANDBOX/fault-bin/$tool"
+  restore_profile_seed
+  printf '0\n' >"$SANDBOX/fault-count"
+  run env PATH="$SANDBOX/fault-bin:$PATH" PROFILE_REAL_TOOL="$real_tool" PROFILE_TOOL_KIND="$tool" PROFILE_FAIL_AT=0 PROFILE_FAULT_DIR="$SANDBOX" "$FM" profile "$@"
+  [ "$status" -eq 0 ] || { echo "baseline $tool $*: $status $output"; return 1; }
+  read -r count <"$SANDBOX/fault-count"
+  for ((attempt = 1; attempt <= count; attempt++)); do
+    restore_profile_seed
+    before=$(tree_sum "$HOME/.termux")
+    reset_fakes
+    printf '0\n' >"$SANDBOX/fault-count"
+    rm -f "$SANDBOX/fault-hit"
+    run env PATH="$SANDBOX/fault-bin:$PATH" PROFILE_REAL_TOOL="$real_tool" PROFILE_TOOL_KIND="$tool" PROFILE_FAIL_AT="$attempt" PROFILE_FAULT_DIR="$SANDBOX" "$FM" profile "$@"
+    [ -f "$SANDBOX/fault-hit" ]
+    [ "$status" -eq 1 ] || [ "$status" -eq 7 ] || { echo "$tool $attempt/$count $*: $status $output"; return 1; }
+    [ "$(tree_sum "$HOME/.termux")" = "$before" ] || { echo "$tool $attempt/$count $* changed settings"; return 1; }
+    [ "$(reloads)" -eq 0 ]
+  done
+  rm "$SANDBOX/fault-bin/$tool"
+}
+
+@test "failed external scans and staging commands never authorize incomplete profile writes" {
+  mkdir -p "$SANDBOX/fault-bin" "$SANDBOX/seed" "$HOME/.termux"
+  cat >"$SANDBOX/fault-tool" <<'FAULT'
+#!/bin/sh
+read -r n <"$PROFILE_FAULT_DIR/fault-count"
+n=$((n + 1))
+printf '%s\n' "$n" >"$PROFILE_FAULT_DIR/fault-count"
+if [ "$n" -eq "$PROFILE_FAIL_AT" ]; then
+  printf 'hit\n' >"$PROFILE_FAULT_DIR/fault-hit"
+  if [ "$PROFILE_TOOL_KIND" = cp ]; then
+    destination=
+    for argument in "$@"; do destination=$argument; done
+    printf 'partial\n' >"$destination"
+  else
+    printf 'partial\n'
+  fi
+  exit 1
+fi
+exec "$PROFILE_REAL_TOOL" "$@"
+FAULT
+  chmod +x "$SANDBOX/fault-tool"
+  for phase in fresh append replace reset status preview; do
+    rm -rf "${HOME:?}/.termux" "${SANDBOX:?}/seed"
+    mkdir -p "$HOME/.termux" "$SANDBOX/seed"
+    if [ "$phase" != fresh ]; then
+      printf 'bell-character=ignore\n' >"$PROPS"
+      chmod 640 "$PROPS"
+      printf 'existing backup\n' >"$PROPS.dotfiles-termux.bak"
+    fi
+    case $phase in
+      replace | reset | status)
+        profile apply tablet
+        [ "$status" -eq 0 ] ;;
+    esac
+    cp -Rp "$HOME/.termux/." "$SANDBOX/seed/"
+    case $phase in
+      reset | status) set -- "$phase" ;;
+      preview) set -- show fold-dex ;;
+      *) set -- apply fold-dex ;;
+    esac
+    for tool in awk sed cksum cat cp tail; do
+      profile_tool_failures "$tool" "$@"
+    done
+  done
+}
+
+@test "bootstrap next steps recommend the executable single-ID shortcut interface" {
+  boot --dry-run
+  [ "$status" -eq 0 ]
+  [[ $output == *"'fm shortcut list'"* && $output == *"'fm shortcut install ID'"* ]]
+  [[ $output != *"fm shortcut install --all"* ]]
+  run "$FM" shortcut list
+  [ "$status" -eq 0 ]
+  [[ $output == *"status"*"available"* ]]
+  run "$FM" shortcut install status
+  [ "$status" -eq 0 ]
+  [ -x "$HOME/.shortcuts/fm-status" ]
+  run "$FM" shortcut remove status
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.shortcuts/fm-status" ]
+}

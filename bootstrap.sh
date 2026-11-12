@@ -315,7 +315,8 @@ Manual steps this script cannot do (see README.md and docs/tracer.md):
   - Create a device key and have it enrolled on the host. This script does not
     generate keys and the host-side enrollment needs separate authorization.
   - Optional: pick a device preset with 'fm profile list' and 'fm profile apply
-    NAME', and install widget shortcuts with 'fm shortcut install --all'
+    NAME'. List widget shortcuts with 'fm shortcut list' and install each
+    chosen shortcut with 'fm shortcut install ID'
     (docs/profiles.md; the add-ons they need are installed by hand).
   - Run the on-device tracer in docs/tracer.md and record the results.
 NEXT
