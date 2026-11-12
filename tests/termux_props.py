@@ -93,14 +93,14 @@ def logical_lines(text):
     for number, raw in enumerate(text.split("\n"), 1):
         if pending is not None:
             raw = strip_whitespace(raw)
-            if not raw:
+            if not raw or (not pending and raw[0] in "#!"):
                 continue
             current = pending + raw
         else:
             stripped = strip_whitespace(raw)
             if not stripped or stripped[0] in "#!":
                 continue
-            current = raw
+            current = stripped
             start = number
         trailing = len(current) - len(current.rstrip("\\"))
         if trailing % 2 == 1:

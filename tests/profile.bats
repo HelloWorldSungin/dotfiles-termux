@@ -1233,3 +1233,64 @@ FIXTURE
     [ ! -e "$PROPS.dotfiles-termux.bak" ]
   done
 }
+
+
+@test "empty continuation prefixes cannot hide unmanaged settings behind Android comments" {
+  mkdir -p "$HOME/.termux"
+  for owned in no yes; do
+    for key in extra-keys hide-soft-keyboard-on-startup; do
+      for prefix in $'\\\n' $' \t\f\\\n' $'\\\n\t\\\n' $' \t\\\r\n'; do
+        for comment in $'# note\\\n' $' \t! note\\\n' $'# note\n' $'! note\\\r\n'; do
+          : >"$PROPS"
+          if [ "$owned" = yes ]; then
+            profile apply fold-dex
+            [ "$status" -eq 0 ]
+          fi
+          if [ "$key" = extra-keys ]; then value='[["ESC"]]'; else value=false; fi
+          printf '%s%s%s=%s\n' "$prefix" "$comment" "$key" "$value" >>"$PROPS"
+          [ "$(props_model get "$PROPS" "$key")" = "$value" ]
+          rm -f "$PROPS.dotfiles-termux.bak"
+          cp "$PROPS" "$SANDBOX/before"
+          identity=$(stat -c '%i %a %u %g' "$PROPS")
+          reset_fakes
+          for attempt in 'status' 'apply fold-cover' 'apply fold-dex' 'apply tablet' 'reset'; do
+            pline "$attempt"
+            [ "$status" -eq 7 ] || { echo "$owned $key $attempt: $status $output"; return 1; }
+            [[ $output == *"property continuation"* ]]
+            cmp "$PROPS" "$SANDBOX/before"
+            [ "$(stat -c '%i %a %u %g' "$PROPS")" = "$identity" ]
+            [ ! -e "$PROPS.dotfiles-termux.bak" ]
+          done
+          [ "$(reloads)" -eq 0 ]
+        done
+      done
+    done
+  done
+}
+
+@test "Android 35 LineReader recognizes comments only while the logical buffer is empty" {
+  mkdir -p "$HOME/.termux"
+  for prefix in $'\\\n' $' \t\f\\\n' $'\\\n\\\n' $'\u2003\\\n' $'\\\r\n'; do
+    printf '%s# note\\\n! another note\\\nextra-keys=[["ESC"]]\nhide-soft-keyboard-on-startup=false\n' "$prefix" >"$PROPS"
+    run props_model keys "$PROPS"
+    [ "$status" -eq 0 ]
+    [ "$output" = $'extra-keys\nhide-soft-keyboard-on-startup' ]
+    [ "$(props_model get "$PROPS" extra-keys)" = '[["ESC"]]' ]
+    [ "$(props_model get "$PROPS" hide-soft-keyboard-on-startup)" = false ]
+    printf '%s# note\\\n! another note\\\n' "$prefix" >"$PROPS"
+    run props_model keys "$PROPS"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
+  printf 'note=prefix\\\n# literal\\\nextra-keys=[["ESC"]]\n' >"$PROPS"
+  run props_model keys "$PROPS"
+  [ "$status" -eq 0 ]
+  [ "$output" = note ]
+  [ "$(props_model get "$PROPS" note)" = 'prefix# literalextra-keys=[["ESC"]]' ]
+  profile apply tablet
+  [ "$status" -eq 0 ]
+  assert_layout tablet loose
+  profile reset
+  [ "$status" -eq 0 ]
+  [ "$(props_model get "$PROPS" note)" = 'prefix# literalextra-keys=[["ESC"]]' ]
+}
