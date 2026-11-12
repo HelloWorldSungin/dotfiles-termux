@@ -18,6 +18,7 @@ setup() {
 attach_with_pty() {
   command -v script >/dev/null || skip "script not installed"
   run script -q -e -c "${1:-$FM attach}" /dev/null
+  [ -z "$(ls -A "$TMPDIR")" ]
 }
 
 # The single ssh call log line of an attach run, verified to be the exact
@@ -131,6 +132,17 @@ attach_calls_ok() {
   [ "$status" -eq 3 ]
   [[ $output == *"malformed"* ]]
   [[ $output != *"is not running"* ]]
+}
+
+@test "raw NUL bytes in discovery refuse with exit 3 before any attach call" {
+  for mode in id_raw_nul id_raw_nul_name id_raw_nul_key id_raw_nul_trailing id_raw_nul_neighbor; do
+    reset_fakes
+    FAKE_LIST_SCRIPT=$mode attach_with_pty
+    [ "$status" -eq 3 ] || { echo "mode $mode -> $status: $output"; return 1; }
+    [[ $output == *"malformed session list"* ]]
+    [ "$(count_calls '^ssh[|]')" -eq 1 ]
+    refute grep -q 'attach-existing' "$FAKE_LOG"
+  done
 }
 
 @test "a valid pretty-printed discovery document with extra schema fields attaches" {
