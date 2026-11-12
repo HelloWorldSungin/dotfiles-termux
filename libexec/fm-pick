@@ -2,7 +2,9 @@
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
 
-[ $# -eq 2 ] && [ "$1" = save ] || fm_die "$FM_E_USAGE" "usage: fm pick save LOCAL_NAME  (retained staging copy; upload separately after verifying completion)"
+if [ $# -ne 2 ] || [ "$1" != save ]; then
+  fm_die "$FM_E_USAGE" "usage: fm pick save LOCAL_NAME  (retained staging copy; upload separately after verifying completion)"
+fi
 fm_check_path "$2" "LOCAL_NAME"
 fm_local=$(fm_no_dash "$2")
 fm_base=${fm_local##*/}

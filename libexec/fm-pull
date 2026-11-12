@@ -8,7 +8,7 @@ fm_die_usage() {
   fm_die "$FM_E_USAGE" "usage: fm pull REMOTE [LOCAL]  (LOCAL file path or existing directory; default ./<name of REMOTE>)"
 }
 
-[ $# -ge 1 ] && [ $# -le 2 ] || fm_die_usage
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then fm_die_usage; fi
 fm_load_config
 fm_require_route
 

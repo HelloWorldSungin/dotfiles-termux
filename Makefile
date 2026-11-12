@@ -1,3 +1,21 @@
 # Source checks only. Nothing here touches a device, a host, or Herdr; passing
 # proves the scripts behave against fakes, not that Android works (see README).
- libexec/fm-push libexec/fm-pull libexec/fm-pick libexec/fm-share libexec/fm-shot
+SHELL_SOURCES := bootstrap.sh bin/fm lib/fm-common.sh libexec/fm-attach libexec/fm-status libexec/fm-config libexec/fm-clip libexec/fm-port libexec/fm-push libexec/fm-pull libexec/fm-pick libexec/fm-share libexec/fm-shot
+
+.PHONY: check lint test test-bash
+
+check: lint test test-bash
+
+lint:
+	shellcheck -s sh $(SHELL_SOURCES) tests/fixtures/bin/*
+	shellcheck -s bash tests/helpers.bash
+	shellcheck -s bats tests/*.bats
+	sh -n bootstrap.sh
+	@if command -v zsh >/dev/null 2>&1; then zsh -n config/zshrc; else echo "zsh not installed: skipping zsh -n config/zshrc" >&2; exit 1; fi
+
+# The scripts run under Termux's sh; exercise them under dash and bash.
+test:
+	bats tests
+
+test-bash:
+	FM_TEST_SH=bash bats tests

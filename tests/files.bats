@@ -553,8 +553,12 @@ PYRESULT
 @test "shot: uploads the newest screenshot from either storage location" {
   write_config "FM_UPLOAD_DIR=$UP"
   make_shot pictures old.png '2000-01-01 00:00'
-  make_shot pictures newest.png '2020-01-01 00:00'
+  # Explicit mtimes define the newest-file contract across directories and
+  # formats, rejecting first-directory-only scans and second-level rounding.
+  make_shot pictures newest.png '2020-01-01 00:00:00.100'
   make_shot pictures $'caf\xc3\xa9 shot.png' '2010-01-01 00:00'
+  make_shot dcim older.JPG '2020-01-01 00:00:00.050'
+  make_shot dcim 'newest shot.JpEg' '2020-01-01 00:00:00.200'
   d=$HOME/storage/pictures/Screenshots
   printf 'not an image' >"$d/zz-newest.txt"
   touch -d '2030-01-01 00:00' "$d/zz-newest.txt"
@@ -563,8 +567,8 @@ PYRESULT
   touch -d '2040-01-01 00:00' "$d/subdir/deep.png"
   run "$FM" shot
   [ "$status" -eq 0 ]
-  [[ $output == *"uploaded $d/newest.png -> $UP/newest.png"* ]]
-  cmp "$d/newest.png" "$UP/newest.png"
+  [[ $output == *"uploaded $HOME/storage/dcim/Screenshots/newest shot.JpEg -> $UP/newest shot.JpEg"* ]]
+  cmp "$HOME/storage/dcim/Screenshots/newest shot.JpEg" "$UP/newest shot.JpEg"
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
   [ ! -e "$UP/zz-newest.txt" ]
   [ ! -e "$UP/deep.png" ]

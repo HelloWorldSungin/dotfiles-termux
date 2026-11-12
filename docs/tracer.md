@@ -88,22 +88,22 @@ Each step ends by pasting in a different Android app (Keep, Chrome address bar, 
 - **T6a** With `FM_SESSION=no-such-session`, run `fm attach`. Expect: exit 6 and the same unsupported-capability result as E2; it makes no SSH call, regardless of session name.
 - **T6b BLOCKED:** once atomic attach-only is implemented, compare `herdr session list` before and after a missing-session refusal with the host owner. Expect: no new session. Do not stop or start the real session for this test.
 
-### H. Files and photos (push, pull, pick, share, shot)
+### I. Files and photos (push, pull, pick, share, shot)
 
-These need the same gate as section E plus explicit authorization for file reads and writes in a real remote directory that already exists on the host (fm never creates directories). Set `FM_UPLOAD_DIR` in the device config first. Run fm from Termux on the device; use separately authorized read-only host inspection for byte comparisons and the no-stray-writes audit. Requires the Termux:API app for H5-H8 and `termux-setup-storage` for H9-H10. Publishing requires the [native publication capability](interfaces.md#native-publication-contract). If unavailable, expect exit 6 and stop the dependent transfer checks; do not install a dependency or change the guarantee as part of this checklist.
+These need the same gate as section E plus explicit authorization for file reads and writes in a real remote directory that already exists on the host (fm never creates directories). Set `FM_UPLOAD_DIR` in the device config first. Run fm from Termux on the device; use separately authorized read-only host inspection for byte comparisons and the no-stray-writes audit. Requires the Termux:API app for I5-I8 and `termux-setup-storage` for I9-I10. Publishing requires the [native publication capability](interfaces.md#native-publication-contract). If unavailable, expect exit 6 and stop the dependent transfer checks; do not install a dependency or change the guarantee as part of this checklist.
 
-- **H1** `fm push 'café note.txt' <REMOTE_DIR>` over the real Twingate route. Expect: `pushed ...` on stdout, byte-identical file on the host (`cmp` from a host shell), the local file unchanged.
-- **H2** `fm pull '<REMOTE_DIR>/café note.txt'` into an empty directory. Expect: byte-identical local file, mode 644, no `.fm-*` files left in the directory.
-- **H3** Collision: run H1 again. Expect: exit 7, `already exists ... not overwritten`, the host file's content and mtime unchanged. Then pull onto an existing local file: exit 7, local file unchanged.
-- **H4** Interruption: start a large push, then cut the network (airplane mode) mid-stream. Expect: nonzero exit, no partial file under the final name on the host, at most a hidden `.fm-*` temp. Record what is left. The attempted final name may already exist if publication completed before the status was lost. Check that destination before retrying, especially for screenshots, whose retry may create a duplicate suffix. Record a collision separately from a successful new transfer.
-- **H5** `fm pick save ./picked.png`, then choose a photo. Expect: fm prints a retained pending pathname before launch and reports completion unconfirmed, with no SSH connection. After the picker finishes, independently inspect the full local copy, explicitly run `fm push <COMPLETED_PENDING_PATH> <REMOTE_DIR>`, and compare every byte on the host. The picked original and local staging remain untouched. Remove staging manually only when no picker copy is pending. NOT RUN.
-- **H6** Cancel H5's picker. Expect: no upload, no deletion of the pending directory, no claim that cancellation/completion was observed. It is safe to remove the disclosed directory manually after the picker is finished. NOT RUN.
-- **H7** Deny storage permission, then H5, or cause a document-provider copy failure. Expect: diagnostics may come from Android, and a partial local file may remain; fm must never upload automatically or call that copy complete. Verify no remote connection and record the device's actual diagnostic. NOT RUN.
-- **H8** `fm share <REMOTE_DIR>/photo.jpg <EXISTING_LOCAL_DIR>`. Expect: the Android chooser offers the photo with its original filename and image MIME; delay choosing an app until after fm exits, then verify the recipient can read every byte. The local copy remains at the disclosed path on success, dismissal, API failure or timeout. CLI status cannot confirm selection, cancellation or delivery. Remove the copy manually only after the recipient finishes using it. NOT RUN; unsupported native publication must refuse before opening the chooser.
-- **H9** Take a screenshot, then `fm shot`. Expect: the newest screenshot uploads to `FM_UPLOAD_DIR` under its own name. Record which of `~/storage/pictures/Screenshots` or `~/storage/dcim/Screenshots` the device actually uses.
-- **H10** `fm shot` again with the same screenshot still newest. Expect: `name-1.ext` upload, the original remote file unchanged. Run twice more to reach `name-2.ext` (then `name-3.ext`).
-- **H11** Permission denial: make the local file unreadable (`chmod 000`), then push it. Expect: exit 2 before any connection. Pull into an unwritable directory: exit 1, nothing written.
-- **H12** Verify on the host that no file outside `<REMOTE_DIR>` was created or modified by H1-H10 (including hidden `.fm-*` temps after the successful runs).
+- **I1** `fm push 'café note.txt' <REMOTE_DIR>` over the real Twingate route. Expect: `pushed ...` on stdout, byte-identical file on the host (`cmp` from a host shell), the local file unchanged.
+- **I2** `fm pull '<REMOTE_DIR>/café note.txt'` into an empty directory. Expect: byte-identical local file, mode 644, no `.fm-*` files left in the directory.
+- **I3** Collision: run I1 again. Expect: exit 7, `already exists ... not overwritten`, the host file's content and mtime unchanged. Then pull onto an existing local file: exit 7, local file unchanged.
+- **I4** Interruption: start a large push, then cut the network (airplane mode) mid-stream. Expect: nonzero exit, no partial file under the final name on the host, at most a hidden `.fm-*` temp. Record what is left. The attempted final name may already exist if publication completed before the status was lost. Check that destination before retrying, especially for screenshots, whose retry may create a duplicate suffix. Record a collision separately from a successful new transfer.
+- **I5** `fm pick save ./picked.png`, then choose a photo. Expect: fm prints a retained pending pathname before launch and reports completion unconfirmed, with no SSH connection. After the picker finishes, independently inspect the full local copy, explicitly run `fm push <COMPLETED_PENDING_PATH> <REMOTE_DIR>`, and compare every byte on the host. The picked original and local staging remain untouched. Remove staging manually only when no picker copy is pending. NOT RUN.
+- **I6** Cancel I5's picker. Expect: no upload, no deletion of the pending directory, no claim that cancellation/completion was observed. It is safe to remove the disclosed directory manually after the picker is finished. NOT RUN.
+- **I7** Deny storage permission, then I5, or cause a document-provider copy failure. Expect: diagnostics may come from Android, and a partial local file may remain; fm must never upload automatically or call that copy complete. Verify no remote connection and record the device's actual diagnostic. NOT RUN.
+- **I8** `fm share <REMOTE_DIR>/photo.jpg <EXISTING_LOCAL_DIR>`. Expect: the Android chooser offers the photo with its original filename and image MIME; delay choosing an app until after fm exits, then verify the recipient can read every byte. The local copy remains at the disclosed path on success, dismissal, API failure or timeout. CLI status cannot confirm selection, cancellation or delivery. Remove the copy manually only after the recipient finishes using it. NOT RUN; unsupported native publication must refuse before opening the chooser.
+- **I9** Take a screenshot, then `fm shot`. Expect: the newest screenshot uploads to `FM_UPLOAD_DIR` under its own name. Record which of `~/storage/pictures/Screenshots` or `~/storage/dcim/Screenshots` the device actually uses.
+- **I10** `fm shot` again with the same screenshot still newest. Expect: `name-1.ext` upload, the original remote file unchanged. Run twice more to reach `name-2.ext` (then `name-3.ext`).
+- **I11** Permission denial: make the local file unreadable (`chmod 000`), then push it. Expect: exit 2 before any connection. Pull into an unwritable directory: exit 1, nothing written.
+- **I12** Verify on the host that no file outside `<REMOTE_DIR>` was created or modified by I1-I10 (including hidden `.fm-*` temps after the successful runs).
 
 ## Test matrix
 
@@ -127,11 +127,11 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 | H1-H7 fm port tunnels, conflicts, reconnect, cleanup | NOT RUN | NOT RUN | NOT RUN |
 | T6a attach refusal | NOT RUN | NOT RUN | NOT RUN |
 | T6b no-creation after future attach implementation | BLOCKED | BLOCKED | BLOCKED |
-| H1-H4 push/pull, collisions, interruption | NOT RUN | NOT RUN | NOT RUN |
-| H5-H7 picker success/cancel/permission | NOT RUN | NOT RUN | NOT RUN |
-| H8 share sheet | NOT RUN | NOT RUN | NOT RUN |
-| H9-H10 screenshot upload and rename | NOT RUN | NOT RUN | NOT RUN |
-| H11-H12 denial and no-stray-writes audit | NOT RUN | NOT RUN | NOT RUN |
+| I1-I4 push/pull, collisions, interruption | NOT RUN | NOT RUN | NOT RUN |
+| I5-I7 picker success/cancel/permission | NOT RUN | NOT RUN | NOT RUN |
+| I8 share sheet | NOT RUN | NOT RUN | NOT RUN |
+| I9-I10 screenshot upload and rename | NOT RUN | NOT RUN | NOT RUN |
+| I11-I12 denial and no-stray-writes audit | NOT RUN | NOT RUN | NOT RUN |
 
 Source and CI status is separate and lives in the pull request checks. It never fills a cell above.
 
@@ -143,7 +143,7 @@ Source and CI status is separate and lives in the pull request checks. It never 
 - Whether Termux:API clipboard access works from the background on the Android version in use.
 - Whether reconnect after a network change is reliable with the Twingate client in between.
 - Whether Android Chrome on each device reliably reaches an SSH-forwarded `127.0.0.1` port (H2), how fast a dead tunnel is detected (H4), and whether any Android power saver suspends the Termux master.
-- Stock picker success/cancellation cannot be established from the launch result. H5-H7 check retained staging and a separately verified, explicit upload. Sharing cannot observe recipient delivery; H8 must check a delayed recipient and retained payload manually.
+- Stock picker success/cancellation cannot be established from the launch result. I5-I7 check retained staging and a separately verified, explicit upload. Sharing cannot observe recipient delivery; I8 must check a delayed recipient and retained payload manually.
 - Which screenshot directory each device writes (`Pictures/Screenshots` vs `DCIM/Screenshots`), and whether newest-by-mtime matches what the gallery shows.
 - Whether existing Python/ctypes, libc, kernel and each destination filesystem support native `renameat2(RENAME_NOREPLACE)`. Missing support must refuse without weaker fallback. Record a refusal as such; it does not establish Android transfer acceptance.
 - A biometric protection guarantee is **not** part of this slice and nothing here claims one.
