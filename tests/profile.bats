@@ -763,8 +763,9 @@ if boundary == "suffix":
 Path(sys.argv[2]).write_bytes(prefix + block + suffix)
 FIXTURE
       if [ "$boundary" = separator ]; then
-        [ "$(props_model get "$PROPS" terminal-margin-horizontal)" = 6 ]
-        [ "$(props_model get "$PROPS" bell-character)" = ignore ]
+        run props_model get "$PROPS" terminal-margin-horizontal
+        [ "$status" -eq 3 ]
+        [[ $output == *"terminal-margin-horizontal out of range"* ]]
       fi
       rm -f "$PROPS.dotfiles-termux.bak"
       cp "$PROPS" "$SANDBOX/before"
@@ -1173,5 +1174,62 @@ FIXTURE
       cmp "$PROPS.dotfiles-termux.bak" "$SANDBOX/prefix"
       [ "$(stat -c %a "$PROPS")" = 640 ]
     done
+  done
+}
+
+
+@test "Android continuations across blank lines cannot bypass unmanaged-settings preservation" {
+  mkdir -p "$HOME/.termux"
+  for owned in no yes; do
+    for key in extra-keys hide-soft-keyboard-on-startup; do
+      for position in key value; do
+        for gap in $'\n' $' \t\f\n' $'\n \t\n\n' $'\r\n\t\r\n'; do
+          : >"$PROPS"
+          if [ "$owned" = yes ]; then
+            profile apply fold-dex
+            [ "$status" -eq 0 ]
+          fi
+          if [ "$key" = extra-keys ]; then value='[["ESC"]]'; else value=false; fi
+          if [ "$position" = key ]; then
+            printf '%s\\\n%s%s=%s\n' "${key:0:3}" "$gap" "${key:3}" "$value" >>"$PROPS"
+          else
+            printf '%s=\\\n%s%s\n' "$key" "$gap" "$value" >>"$PROPS"
+          fi
+          [ "$(props_model get "$PROPS" "$key")" = "$value" ]
+          rm -f "$PROPS.dotfiles-termux.bak"
+          cp "$PROPS" "$SANDBOX/before"
+          reset_fakes
+          for attempt in 'status' 'apply fold-cover' 'apply fold-dex' 'apply tablet' 'reset'; do
+            pline "$attempt"
+            [ "$status" -eq 7 ] || { echo "$owned $key $position $attempt: $status $output"; return 1; }
+            [[ $output == *"property continuation"* ]]
+            cmp "$PROPS" "$SANDBOX/before"
+            [ ! -e "$PROPS.dotfiles-termux.bak" ]
+          done
+          [ "$(reloads)" -eq 0 ]
+        done
+      done
+    done
+  done
+}
+
+@test "Android LineReader keeps blank continuation gaps open through values, comments and EOF" {
+  mkdir -p "$HOME/.termux"
+  printf 'extra-\\\n\n \t\f\nkeys=[["ESC"]]\nhide-soft-keyboard-on-\\\n\nstartup=\\\n\n false\n' >"$PROPS"
+  run props_model keys "$PROPS"
+  [ "$status" -eq 0 ]
+  [ "$output" = $'extra-keys\nhide-soft-keyboard-on-startup' ]
+  [ "$(props_model get "$PROPS" extra-keys)" = '[["ESC"]]' ]
+  [ "$(props_model get "$PROPS" hide-soft-keyboard-on-startup)" = false ]
+  for gap in $'\n' $' \t\f\n' $'\u2003\n' $'\r\n\r\n'; do
+    printf 'note=prefix\\\n%s# literal value\n' "$gap" >"$PROPS"
+    [ "$(props_model get "$PROPS" note)" = 'prefix# literal value' ]
+    printf 'note=prefix\\\n%s' "$gap" >"$PROPS"
+    [ "$(props_model get "$PROPS" note)" = prefix ]
+    cp "$PROPS" "$SANDBOX/before"
+    profile apply tablet
+    [ "$status" -eq 7 ]
+    cmp "$PROPS" "$SANDBOX/before"
+    [ ! -e "$PROPS.dotfiles-termux.bak" ]
   done
 }

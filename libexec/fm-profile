@@ -139,11 +139,14 @@ p_scan() {
       raw = $0
       if (substr(raw, length(raw)) == cr) raw = substr(raw, 1, length(raw) - 1)
       if (usemarks && (raw == b || raw == e)) {
-        if (pend_on || (raw == b && separator_dep)) exit 7
-        inb = (raw == b); separator_dep = 0; next
+        if (pend_on) exit 7
+        inb = (raw == b); next
       }
-      was_pending = pend_on; separator_dep = 0
-      if (pend_on) { sub(/^[ \t\f]+/, "", raw); cur = pend raw; ln = pln }
+      if (pend_on) {
+        sub(/^[ \t\f]+/, "", raw)
+        if (raw == "") exit 7
+        cur = pend raw; ln = pln
+      }
       else {
         cur = raw; ln = NR
         t = cur; sub(/^[ \t\f]+/, "", t)
@@ -152,7 +155,6 @@ p_scan() {
       m = length(cur); n = 0
       while (n < m && substr(cur, m - n, 1) == "\\") n++
       if (n % 2 == 1) { pend = substr(cur, 1, m - 1); pln = ln; pend_on = 1; next }
-      separator_dep = was_pending && raw ~ /^[ \t\f]*$/
       pend_on = 0; pend = ""
       if (!inb) emit(cur, ln)
     }
@@ -200,7 +202,7 @@ p_inspect() {
   p_scan "$p_tgt" 1 >"$p_work/target.keys" || {
     p_scan_rc=$?
     if [ "$p_scan_rc" -eq 7 ]; then
-      p_state=damaged p_detail="$p_tgt has a property continuation dependent on a managed-block boundary or end of file"
+      p_state=damaged p_detail="$p_tgt has an unsafe property continuation at a blank line, managed-block boundary or end of file"
       return 0
     fi
     if [ "$p_scan_rc" -eq 8 ]; then

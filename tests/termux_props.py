@@ -93,6 +93,8 @@ def logical_lines(text):
     for number, raw in enumerate(text.split("\n"), 1):
         if pending is not None:
             raw = strip_whitespace(raw)
+            if not raw:
+                continue
             current = pending + raw
         else:
             stripped = strip_whitespace(raw)
