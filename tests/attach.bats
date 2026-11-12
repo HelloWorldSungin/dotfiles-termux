@@ -27,7 +27,11 @@ attach_calls_ok() {
   [ "$(count_calls '^ssh[|]')" -eq 2 ] || { echo "expected 2 ssh calls, got:"; calls; return 1; }
   list_line=$(grep -n 'session|list|--json' "$FAKE_LOG" | cut -d: -f1)
   attach_line=$(grep -n 'attach-existing' "$FAKE_LOG" | cut -d: -f1)
-  [ -n "$list_line" ] && [ -n "$attach_line" ] || { echo "missing call:"; calls; return 1; }
+  if [ -z "$list_line" ] || [ -z "$attach_line" ]; then
+    echo "missing call:"
+    calls
+    return 1
+  fi
   [ "$list_line" -lt "$attach_line" ] || { echo "attach before discovery:"; calls; return 1; }
 }
 
