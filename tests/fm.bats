@@ -20,6 +20,7 @@ setup() {
   run "$FM" help
   [ "$status" -eq 0 ]
   [[ $output == *attach* && $output == *status* && $output == *clip* && $output == *config* ]]
+  [[ $output == *profile* && $output == *shortcut* && $output == *"7 local change refused"* ]]
 }
 
 @test "unknown and malformed commands are refused without running anything" {

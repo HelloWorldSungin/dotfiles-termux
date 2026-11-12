@@ -1,2 +1,3 @@
 #!/bin/sh
 echo "termux-reload-settings" >>"${FAKE_LOG:?}"
+[ "${FAKE_RELOAD_FAIL:-}" != 1 ] || exit 1

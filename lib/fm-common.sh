@@ -15,6 +15,7 @@ FM_E_CONNECT=4    # SSH transport failure (ssh exit 255)
 FM_E_DEP=5        # missing local dependency
 FM_E_UNSUPPORTED=6 # a required capability is unavailable
 FM_E_COLLISION=7   # a destination name already exists; nothing was overwritten
+FM_E_REFUSED=7    # local configuration change refused (unmanaged conflict, edited block, unsafe target); nothing was changed
 
 fm_die() {
   fm_code=$1
@@ -143,6 +144,18 @@ fm_require_target() {
   cfg=$(fm_config_path) || exit "$?"
   [ -n "$FM_HOST" ] || fm_die "$FM_E_USAGE" "FM_HOST is not set (SSH alias for the host). Set it in $cfg - see config/fm.conf.example"
   [ -n "$FM_SESSION" ] || fm_die "$FM_E_USAGE" "FM_SESSION is not set (name of the existing Herdr session, 'default' for the default one). Set it in $cfg"
+}
+
+# fm_is_termux: true only on Android with a com.termux-shaped PREFIX (the same
+# test bootstrap.sh uses). Commands that write Termux settings or shortcuts
+# refuse everywhere else instead of writing into an unrelated HOME.
+fm_is_termux() {
+  [ "$(uname -o 2>/dev/null)" = Android ] || return 1
+  case ${PREFIX:-} in
+    */com.termux/files/usr) ;;
+    *) return 1 ;;
+  esac
+  [ -d "$PREFIX/bin" ]
 }
 
 fm_require_cmd() {

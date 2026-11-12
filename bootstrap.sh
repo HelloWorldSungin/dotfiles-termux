@@ -9,7 +9,9 @@
 #      (only the ones that are missing; nothing is upgraded, sources untouched)
 #   2. makes zsh the Termux login shell (chsh -s zsh) if it is not already
 #   3. adds a marked block to ~/.zshrc that puts bin/ on PATH
-#   4. adds a marked block to ~/.termux/termux.properties (pinned extra keys)
+#   4. adds a marked block to ~/.termux/termux.properties (pinned extra keys);
+#      a profile chosen with `fm profile apply` lives in that same block and is
+#      left alone here
 #   5. creates ~/.config/fm/config from config/fm.conf.example if it is absent
 #
 # What it never does: install Android apps, create or copy SSH keys, edit
@@ -243,7 +245,32 @@ step_zshrc() {
   apply_block "$HOME/.zshrc" "$blk" || die "$EX_FAIL" "could not update ~/.zshrc"
 }
 
+# profile_selected FILE: true when the managed block in FILE starts with the
+# "# fm-profile:" header that `fm profile apply` writes.
+profile_selected() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  awk -v b="$BEGIN_MARK" '
+    f { r = (index($0, "# fm-profile: ") == 1); exit }
+    $0 == b { f = 1 }
+    END { exit !r }
+  ' "$1"
+}
+
 step_properties() {
+  props=$HOME/.termux/termux.properties
+  # The user chose that profile (and may have edited it): never replace it.
+  if profile_selected "$props"; then
+    note "$props has a profile selected with 'fm profile'; leaving it untouched"
+    return 0
+  fi
+  # Termux reads only the first of these two files, so creating the first
+  # would hide the second.
+  if [ ! -e "$props" ] && [ ! -L "$props" ] &&
+    { [ -e "$HOME/.config/termux/termux.properties" ] || [ -L "$HOME/.config/termux/termux.properties" ]; }; then
+    warn "$HOME/.config/termux/termux.properties exists; creating $props would hide it from Termux. Merge them by hand, then rerun"
+    skipped=$((skipped + 1))
+    return 0
+  fi
   blk=$work/termux.properties.block
   {
     printf '%s\n' "$BEGIN_MARK"
@@ -287,6 +314,9 @@ Manual steps this script cannot do (see README.md and docs/tracer.md):
     FM_KEY_NAME and FM_SESSION. No general SSH config is inherited.
   - Create a device key and have it enrolled on the host. This script does not
     generate keys and the host-side enrollment needs separate authorization.
+  - Optional: pick a device preset with 'fm profile list' and 'fm profile apply
+    NAME', and install widget shortcuts with 'fm shortcut install --all'
+    (docs/profiles.md; the add-ons they need are installed by hand).
   - Run the on-device tracer in docs/tracer.md and record the results.
 NEXT
 }

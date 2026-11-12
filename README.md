@@ -4,9 +4,11 @@ Android/Termux console foundation for reaching the Firstmate host (CT110) from a
 
 ## Status
 
-This includes foundation slice A plus source-only web tunnel management, files and photos, and exact-instance attachment: bootstrap, outbound status, local clipboard fallback, a tracer plan, file push/pull with Android picker/share hooks and screenshot upload, and `fm attach` wired to Herdr's `attach-existing` capability. **Attachment is implemented in source but not proven on any device**, and the Herdr **currently installed on the host (0.9.5) predates the capability**, so `fm attach` refuses attachment even to its running sessions; see the [compatibility refusal rules](docs/interfaces.md#attach-exact-instance). The no-start guarantee takes priority: fm never sends a command that can start or create a session. CI checks scripts against fakes; no device, OSC 52, keyboard, paste, Twingate, file transfer, or real Herdr behavior has been verified. The on-device checks in [docs/tracer.md](docs/tracer.md) are **NOT RUN**; attach-dependent checks stay blocked until a host Herdr with the capability exists and the tracer runs.
+This includes foundation slice A plus source-only web tunnel management, files and photos, exact-instance attachment, explicit device profiles and shortcuts: bootstrap, outbound status, local clipboard fallback, a tracer plan, file push/pull with Android picker/share hooks and screenshot upload, and `fm attach` wired to Herdr's `attach-existing` capability. **Attachment is implemented in source but not proven on any device**, and the Herdr **currently installed on the host (0.9.5) predates the capability**, so `fm attach` refuses attachment even to its running sessions; see the [compatibility refusal rules](docs/interfaces.md#attach-exact-instance). The no-start guarantee takes priority: fm never sends a command that can start or create a session. CI checks scripts against fakes; no device, OSC 52, keyboard, paste, Twingate, file transfer, Termux:Widget, or real Herdr behavior has been verified. The on-device checks in [docs/tracer.md](docs/tracer.md) and [docs/profiles.md](docs/profiles.md) are **NOT RUN**; attach-dependent checks stay blocked until a host Herdr with the capability exists and the tracer runs.
 
-Out of scope for these slices (tracked in the parent plan, not retired): a boot-time tunnel (pending attended biometric/key semantics), device profiles and shortcuts, biometric key storage, notifications, dictation notes, backup/restore, background synchronization.
+Out of scope for these slices (tracked in the parent plan, not retired): a boot-time tunnel (pending attended biometric/key semantics), biometric key storage, notifications, dictation notes, background synchronization.
+
+Descoped: key-free backup and restore (N-08) was dropped from the active v1 requirements on 2026-11-12. It was never approved or started and nothing here implements it. Device profiles and shortcuts replace it in the plan; `fm profile reset` removes only the block fm wrote and the `.dotfiles-termux.bak` first-change copies are not a restore feature.
 
 ## What you must do by hand
 
@@ -31,10 +33,10 @@ sh bootstrap.sh
 
 - installs `zsh`, `openssh`, `termux-api`, `jq` from the stock Termux repositories, only if missing (no upgrades, no repository changes);
 - sets zsh as the login shell if it is not already;
-- adds a marked block to `~/.zshrc` (puts `bin/` on `PATH`) and to `~/.termux/termux.properties` (pins [Termux's stock extra-keys layout](https://github.com/termux/termux-app/blob/master/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java#L1568-L1573), including the `|` popup on `-`, with terminal controls unchanged);
+- adds a marked block to `~/.zshrc` (puts `bin/` on `PATH`) and to `~/.termux/termux.properties` (pins [Termux's stock extra-keys layout](https://github.com/termux/termux-app/blob/master/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java#L1568-L1573), including the `|` popup on `-`, with terminal controls unchanged). A device profile you choose later with `fm profile apply` lives in that same block, and bootstrap leaves it alone;
 - creates `~/.config/fm/config` from [config/fm.conf.example](config/fm.conf.example) only if absent (mode 600).
 
-Existing files are preserved: only the marked block is replaced or removed, the first change to a file saves `<file>.dotfiles-termux.bak` (never overwritten later), a symlinked target is skipped with a warning, and damaged markers are left alone. An unmanaged `extra-keys` setting wins even if added after the first run; bootstrap removes its own block and leaves unmanaged settings untouched. Restart Termux after the first run so the login shell and properties apply.
+Existing files are preserved: only the marked block is replaced or removed, the first change to a file saves `<file>.dotfiles-termux.bak` (never overwritten later), a symlinked target is skipped with a warning, and damaged markers are left alone. An unmanaged `extra-keys` setting wins even if added after the first run; bootstrap removes its own block and leaves unmanaged settings untouched. If `~/.termux/termux.properties` does not exist but `~/.config/termux/termux.properties` does, bootstrap skips the properties step with a warning, because Termux reads only the first of the two files and a new first file would hide the second. Restart Termux after the first run so the login shell and properties apply.
 
 If Termux `chsh` is missing, fails, or does not persist an executable zsh target, bootstrap finishes the other safe setup steps but exits 1 with a zsh setup warning. Install or repair `termux-tools`, then rerun bootstrap; a successful rerun leaves the completed steps unchanged.
 
@@ -71,9 +73,15 @@ fm share    retain a download in LOCAL_DIR and request the Android share sheet
 fm shot     upload the newest device screenshot (renames on collision)
 fm config   print the resolved configuration (no network)
 fm port     add|list|delete loopback-only SSH tunnels to host dev ports
+fm profile  list|show|status|apply|reset an explicit Termux preset (Fold cover, DeX, tablet)
+fm shortcut list|install|remove|run Termux:Widget shortcuts for fm actions
 ```
 
 Configuration is `KEY=VALUE` lines, parsed (never sourced). See the [configuration reference](docs/interfaces.md#configuration-keys) for per-command requirements, environment overrides and validation, and the [exit-code reference](docs/interfaces.md#exit-codes) for command outcomes.
+
+### Device profiles and shortcuts
+
+`fm profile apply fold-cover|fold-dex|tablet|default` selects a documented Termux preset on purpose; nothing detects hardware or applies one for you. It writes only the marked block in `~/.termux/termux.properties`, refuses to override an option you set yourself or to discard an edit you made inside the block, and `fm profile reset` takes the block out again. `fm shortcut install --all` writes Termux:Widget scripts that run `fm status`, `fm attach` (still refused), `fm clip get`, and, once a checkout has `fm port`, the tunnel commands; a shortcut whose fm command is missing refuses. Ctrl+C and Ctrl+V stay the terminal's literal keys, and Android clipboard actions are separate. Presets, ownership rules, attended prerequisites and the per-device checklist: [docs/profiles.md](docs/profiles.md).
 
 ### Attach safety boundary
 
@@ -102,9 +110,9 @@ To change or restart a live tunnel, explicitly `fm port delete NAME` before addi
 
 | Layer | Command or doc | Proves | Does not prove |
 | --- | --- | --- | --- |
-| Source/CI | `make check` (lint, `bats tests` under dash and bash; runs in GitHub Actions) | Bootstrap idempotence and non-Termux refusal, argument/path/config handling, read-only status SSH, attach discovery/exit mapping and refusal against fakes, local clipboard behavior, file push/pull/pick/share/shot against fake transport, picker and share peers, loopback tunnel add/list/delete against a fake transport including conflicts, stale state, ownership refusal and exact-owned cleanup | Anything about Android, Termux, Herdr, Twingate or the real host |
+| Source/CI | `make check` (lint, `bats tests` under dash and bash; runs in GitHub Actions) | Bootstrap idempotence and non-Termux refusal, argument/path/config handling, read-only status SSH, attach discovery/exit mapping and refusal against fakes, local clipboard behavior, file push/pull/pick/share/shot against fake transport, picker and share peers, loopback tunnel add/list/delete against a fake transport including conflicts, stale state, ownership refusal and exact-owned cleanup, profile apply/reselect/reset/refusal against a Termux settings model, shortcut install/ownership/capability refusal | Anything about Android, Termux, Termux:Widget, Herdr, Twingate or the real host |
 | Device tracer | [docs/tracer.md](docs/tracer.md), one device first | Intended to test OSC 52, paste, Ctrl+C/V, attach, reconnect, no-creation on the real host once attachment is supported | Not run; attach-dependent steps blocked |
-| Device matrix | Fold cover, Fold DeX, Xiaomi Pad 8 Pro in [docs/tracer.md](docs/tracer.md#test-matrix) | Per-device results | Not run yet |
+| Device matrix | Fold cover, Fold DeX, Xiaomi Pad 8 Pro in [docs/tracer.md](docs/tracer.md#test-matrix) and [docs/profiles.md](docs/profiles.md#per-device-manual-acceptance-not-run) | Per-device results | Not run yet |
 
 `make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, `jq`, OpenSSH, and a C compiler (`cc`) for the native publication fault fixture. The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G -F none` inspects the explicit route options without connecting. They cannot reach a real host, device setting, credential or Herdr process.
 

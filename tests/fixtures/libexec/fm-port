@@ -1,0 +1,13 @@
+# shellcheck shell=sh
+# CONTRACT FIXTURE, not the real tunnel command. It stands in for the interface
+# recorded for the unmerged tunnel source PR (fm port add NAME LOCAL REMOTE,
+# fm port list, fm port delete NAME) so the shortcut tests can prove how
+# `fm shortcut run` composes it. It only records its arguments and never touches
+# ssh, sockets or state. Delete it from a test root to model "not installed".
+{
+  printf 'fm-port'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+} >>"${FAKE_LOG:?}"
+echo "fake fm port: $*"
+exit "${FAKE_PORT_RC:-0}"

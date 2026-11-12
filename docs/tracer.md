@@ -128,6 +128,9 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 | F1-F6 OSC 52 and Herdr clipboard | BLOCKED | BLOCKED | BLOCKED |
 | G1-G2 paste and Ctrl+V inside Herdr | BLOCKED | BLOCKED | BLOCKED |
 | H1-H7 fm port tunnels, conflicts, reconnect, cleanup | NOT RUN | NOT RUN | NOT RUN |
+| P1-P7 profile presets ([docs/profiles.md](profiles.md#per-device-manual-acceptance-not-run)) | NOT RUN | NOT RUN | NOT RUN |
+| C1-C2, S1-S3, R1 Android clipboard actions, widget shortcuts, per-device route ([docs/profiles.md](profiles.md#per-device-manual-acceptance-not-run)) | NOT RUN | NOT RUN | NOT RUN |
+| S4 tunnel shortcuts (needs `fm port` merged) | BLOCKED | BLOCKED | BLOCKED |
 | T6a missing-session refusal (exit 3, any host) | NOT RUN | NOT RUN | NOT RUN |
 | T6b no-creation on a capability host | BLOCKED | BLOCKED | BLOCKED |
 | I1-I4 push/pull, collisions, interruption | NOT RUN | NOT RUN | NOT RUN |

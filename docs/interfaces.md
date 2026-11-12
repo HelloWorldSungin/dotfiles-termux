@@ -1,6 +1,6 @@
 # Interfaces for later slices
 
-Small on purpose: the files and tunnels slices extend the foundation below; later slices (profiles, notifications, ...) add subcommands and config keys on top of this. There is no framework or control plane; background SSH masters are managed as described under `fm port` below.
+Small on purpose: the files, tunnels and profiles slices extend the foundation below; later slices (notifications, ...) add subcommands and config keys on top of this. There is no framework or control plane; background SSH masters are managed as described under `fm port` below.
 
 ## Layout
 
@@ -8,6 +8,7 @@ Small on purpose: the files and tunnels slices extend the foundation below; late
 bin/fm                 dispatcher: validates the command name, exec's libexec/fm-<name> with sh
 libexec/fm-<name>      one file per subcommand (run with `sh`, so no shebang or exec bit)
 lib/fm-common.sh       sourced helpers: exit codes, config, validation, fm_ssh, session check
+config/profiles/       static Termux presets (NAME.properties) that fm profile writes verbatim
 ```
 
 A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. Remote commands start with `. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"`, call `fm_load_config` and `fm_require_route`, and reach the host through `fm_ssh` (no terminal) or `fm_ssh_pty` (forced remote PTY for interactive attach); forwarding uses the separate `fm port` contract below. Session commands additionally call `fm_require_target`; file transfers do not require `FM_SESSION`.
@@ -20,6 +21,8 @@ A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. Re
 - Never start, create, stop or restart a Herdr session or server. `fm_session_check` is read-only status and cannot authorize a launch-or-attach command; the only attach command fm ever sends is `attach-existing` with an explicit session name and instance id (see below). `herdr session attach` and a bare `herdr` launch can both start a session and are never sent by fm.
 - No reverse SSH. The only listeners fm ever creates are `fm port`'s explicit loopback forwards (bind `127.0.0.1` only); no other slice adds a listener, and fm owns no daemon beyond the SSH master processes it can positively attribute and stop (see `fm port`).
 - Tests extend `tests/fixtures/bin/ssh` (fake) and add a bats file. A slice's tests must run with no network and no real credentials.
+- Local configuration that fm writes (`fm profile`, `fm shortcut`) is owned, not assumed: fm touches only the marked block or the script it can prove it wrote and that nobody edited, refuses (exit 7, nothing changed) rather than override an unmanaged setting or file, offers no force option, and has no restore or snapshot command. Writers refuse outside Termux (exit 6).
+- A shortcut composes only fm commands whose `libexec/fm-<name>` file exists in the checkout. It never calls `ssh` itself, never starts or creates a session, and refuses (exit 6, nothing run) when its command is missing. A new fm command that should get a shortcut adds one entry to `fm shortcut` and tests for both the available and the missing case; a command that is not in the checkout is never guessed at.
 
 ## Configuration keys
 
@@ -55,8 +58,8 @@ File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `
 | 3 | remote precondition failed: session not running, herdr missing, an answer that could not be parsed, or the expected instance no longer behind the session name (replaced or disappeared) |
 | 4 | SSH transport failure (ssh exit 255) on discovery, attach, or transfer; an attempted upload's outcome may be unknown |
 | 5 | required local command (including jq) or screenshot unavailable, or a Termux:API request timed out |
-| 6 | required capability unavailable: exact-instance attach (see discovery and native-unsupported cases below), or native atomic no-replace publication |
-| 7 | a destination name already exists; the existing destination was not changed |
+| 6 | required capability unavailable: exact-instance attach (see discovery and native-unsupported cases below), native atomic no-replace publication, a shortcut's fm command missing from this checkout, or a local writer outside Termux |
+| 7 | a destination name already exists; the existing destination was not changed; or a local configuration change was refused (unmanaged conflict, edited block, unsafe target), with nothing changed |
 
 Messages go to stderr prefixed `fm:`. `fm status` prints one line on stdout when the session is running.
 
