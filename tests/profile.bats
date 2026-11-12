@@ -704,6 +704,7 @@ PY
   [ "$status" -eq 0 ]
   profile reset
   [ "$status" -eq 0 ]
+  # shellcheck disable=SC2153 # PREFIX is assigned by make_termux in helpers.bash
   [ -z "$(find "$PREFIX/tmp" -mindepth 1)" ]
   unset PREFIX FAKE_ANDROID
   profile status
@@ -791,14 +792,14 @@ FIXTURE
     [ "$status" -eq 0 ]
     assert_layout "$name" loose
     [ "$(props_model get "$PROPS" terminal-margin-horizontal)" = 6 ]
-    [ "$(props_model get "$PROPS" note)" = 'path\' ]
+    [ "$(props_model get "$PROPS" note)" = "path\\" ]
   done
   printf 'bell-character=ignore\n' >>"$PROPS"
   profile reset
   [ "$status" -eq 0 ]
   [ "$(props_model get "$PROPS" terminal-margin-horizontal)" = 6 ]
   [ "$(props_model get "$PROPS" bell-character)" = ignore ]
-  [ "$(props_model get "$PROPS" note)" = 'path\' ]
+  [ "$(props_model get "$PROPS" note)" = "path\\" ]
   cat "$SANDBOX/original" >"$SANDBOX/expected"
   printf 'bell-character=ignore\n' >>"$SANDBOX/expected"
   cmp "$PROPS" "$SANDBOX/expected"
