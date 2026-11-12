@@ -51,19 +51,24 @@ fm_rc=$?
 # a repeated session name, or an entry of the wrong shape. No part of a bad
 # document is ever selected from, and values are checked as published (nothing
 # is stripped or normalized). Verdict, one of:
-#   malformed | absent (no such session, or not running) | noid | badid | id:<32 hex>
+#   malformed | absent (no such session, or not running) | noid | id:<32 hex>
+fm_text_jq='
+  if all(scan("\\\\(?:u[dD][89aAbB][0-9a-fA-F]{2}\\\\u[dD][c-fC-F][0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)"; "s");
+         length == 12 or (test("\\A\\\\u[dD][89a-fA-F]") | not))
+  then . else empty end'
 fm_dupkeys_ok='[inputs | if length == 2 then .[0] else .[0][:-1] end | select(length > 0)] | length == (unique | length)'
 # shellcheck disable=SC2016 # $name is a jq variable, not a shell expansion
 fm_verdict_jq='
   def entry_ok:
     type == "object"
-    and (.name | type == "string")
+    and (.name | type == "string" and length <= 64 and test("\\A[A-Za-z0-9._-]+\\z"))
     and (.default | type == "boolean")
     and (.running | type == "boolean")
     and (.socket_path | type == "string")
     and (.session_dir | type == "string")
     and ((has("connection_error") | not) or (.connection_error | type == "string"))
-    and ((has("instance_id") | not) or (.instance_id | type == "string"));
+    and ((has("instance_id") | not) or
+         (.instance_id | type == "string" and length == 32 and test("\\A[0-9a-f]+\\z")));
   if length == 1 and (.[0] | type == "object") and (.[0].sessions | type == "array")
      and (.[0].sessions | all(entry_ok))
      and ((.[0].sessions | map(.name) | unique | length) == (.[0].sessions | length))
@@ -71,10 +76,10 @@ fm_verdict_jq='
     (.[0].sessions | map(select(.name == $name))) as $m
     | if ($m | length) == 0 or ($m[0].running | not) then "absent"
       elif ($m[0] | has("instance_id") | not) then "noid"
-      elif ($m[0].instance_id | length == 32 and test("^[0-9a-f]{32}$")) then "id:" + $m[0].instance_id
-      else "badid" end
+      else "id:" + $m[0].instance_id end
   else "malformed" end'
-if jq -e -n --stream "$fm_dupkeys_ok" <"$fm_out" >/dev/null 2>&1; then
+if jq -jRs "$fm_text_jq" -- "$fm_out" 2>/dev/null | cmp -s "$fm_out" - &&
+   jq -e -n --stream "$fm_dupkeys_ok" <"$fm_out" >/dev/null 2>&1; then
   fm_verdict=$(jq -r -s --arg name "$FM_SESSION" "$fm_verdict_jq" <"$fm_out" 2>/dev/null) || fm_verdict=malformed
 else
   fm_verdict=malformed
@@ -87,7 +92,6 @@ case $fm_verdict in
   id:*) fm_id=${fm_verdict#id:} ;;
   absent) fm_die "$FM_E_REMOTE" "$(fm_explain_check "$FM_E_REMOTE")" ;;
   noid) fm_die "$FM_E_UNSUPPORTED" "the Herdr server for session $FM_SESSION on $FM_HOST publishes no instance id (its Herdr predates exact-instance attach); fm refuses to attach without one" ;;
-  badid) fm_die "$FM_E_REMOTE" "Herdr published a malformed instance id for session $FM_SESSION on $FM_HOST; fm refuses to guess" ;;
   *) fm_die "$FM_E_REMOTE" "Herdr on $FM_HOST returned a malformed session list; fm refuses to guess" ;;
 esac
 # Defence in depth: the id becomes a remote word, so re-check its shape.

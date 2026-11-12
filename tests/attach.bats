@@ -145,6 +145,35 @@ attach_calls_ok() {
   done
 }
 
+@test "invalid Unicode discovery refuses before any attach call" {
+  for mode in id_raw_ff id_raw_continuation id_raw_overlong id_raw_surrogate id_raw_out_of_range id_raw_truncated \
+    id_surrogate_high id_surrogate_low id_surrogate_separated id_surrogate_reversed id_surrogate_key; do
+    reset_fakes
+    FAKE_LIST_SCRIPT=$mode attach_with_pty
+    [ "$status" -eq 3 ] || { echo "mode $mode -> $status: $output"; return 1; }
+    [[ $output == *"malformed session list"* ]]
+    [ "$(count_calls '^ssh[|]')" -eq 1 ]
+    refute grep -q 'attach-existing' "$FAKE_LOG"
+  done
+}
+
+@test "malformed neighboring names and ids refuse the whole discovery document" {
+  for mode in id_neighbor_bad_name id_neighbor_long_name id_neighbor_newline_name id_neighbor_bad_id id_neighbor_newline_id; do
+    reset_fakes
+    FAKE_LIST_SCRIPT=$mode attach_with_pty
+    [ "$status" -eq 3 ] || { echo "mode $mode -> $status: $output"; return 1; }
+    [[ $output == *"malformed session list"* ]]
+    [ "$(count_calls '^ssh[|]')" -eq 1 ]
+    refute grep -q 'attach-existing' "$FAKE_LOG"
+  done
+}
+
+@test "valid Unicode paths, surrogate pairs and escaped backslashes still attach" {
+  FAKE_LIST_SCRIPT=id_unicode attach_with_pty
+  [ "$status" -eq 0 ]
+  attach_calls_ok
+}
+
 @test "a valid pretty-printed discovery document with extra schema fields attaches" {
   FAKE_LIST_SCRIPT=id_pretty attach_with_pty
   [ "$status" -eq 0 ]

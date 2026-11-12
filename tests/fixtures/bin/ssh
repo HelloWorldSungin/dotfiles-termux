@@ -280,6 +280,40 @@ sys.exit(255)
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"0123456789abcdef 0123456789abcdef"}]}\n' "$session" ;;
       id_newline)
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s\\n"}]}\n' "$session" "$instance_id" ;;
+      id_raw_ff | id_raw_continuation | id_raw_overlong | id_raw_surrogate | id_raw_out_of_range | id_raw_truncated)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/' "$session"
+        case $mode in
+          id_raw_ff) printf '\377' ;;
+          id_raw_continuation) printf '\200' ;;
+          id_raw_overlong) printf '\300\257' ;;
+          id_raw_surrogate) printf '\355\240\200' ;;
+          id_raw_out_of_range) printf '\364\220\200\200' ;;
+          id_raw_truncated) printf '\342\202' ;;
+        esac
+        printf '.sock","session_dir":"/x/s","instance_id":"%s"}]}\n' "$instance_id" ;;
+      id_surrogate_high | id_surrogate_low | id_surrogate_separated | id_surrogate_reversed)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/' "$session"
+        case $mode in
+          id_surrogate_high) printf '\\ud800' ;;
+          id_surrogate_low) printf '\\udc00' ;;
+          id_surrogate_separated) printf '\\ud800x\\udc00' ;;
+          id_surrogate_reversed) printf '\\udc00\\ud800' ;;
+        esac
+        printf '.sock","session_dir":"/x/s","instance_id":"%s"}]}\n' "$instance_id" ;;
+      id_surrogate_key)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s","detail\\udc00":"value"}]}\n' "$session" "$instance_id" ;;
+      id_unicode)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/路径/😀/�.sock","session_dir":"/x/\\\\udc00/\\ud83d\\ude00","instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
+      id_neighbor_bad_name | id_neighbor_long_name | id_neighbor_newline_name | id_neighbor_bad_id | id_neighbor_newline_id)
+        printf '{"sessions":['
+        case $mode in
+          id_neighbor_bad_name) printf '{"name":"bad name"' ;;
+          id_neighbor_long_name) printf '{"name":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' ;;
+          id_neighbor_newline_name) printf '{"name":"other\\n"' ;;
+          id_neighbor_bad_id) printf '{"name":"other","instance_id":"invalid"' ;;
+          id_neighbor_newline_id) printf '{"name":"other","instance_id":"%s\\n"' "$instance_id" ;;
+        esac
+        printf ',"default":false,"running":false,"socket_path":"/x/o.sock","session_dir":"/x/o"},{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
       id_raw_nul)
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"0123456789abcdef\0000123456789abcdef"}]}\n' "$session" ;;
       id_raw_nul_name)
