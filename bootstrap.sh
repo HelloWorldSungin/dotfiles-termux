@@ -5,7 +5,7 @@
 #     sh bootstrap.sh [--dry-run]
 #
 # What it does (and nothing else):
-#   1. installs zsh, openssh, termux-api from the stock Termux repositories
+#   1. installs zsh, openssh, termux-api, jq from the stock Termux repositories
 #      (only the ones that are missing; nothing is upgraded, sources untouched)
 #   2. makes zsh the Termux login shell (chsh -s zsh) if it is not already
 #   3. adds a marked block to ~/.zshrc that puts bin/ on PATH
@@ -23,7 +23,7 @@ set -u
 BEGIN_MARK='# >>> dotfiles-termux >>>'
 END_MARK='# <<< dotfiles-termux <<<'
 BACKUP_SUFFIX='.dotfiles-termux.bak'
-PACKAGES='zsh openssh termux-api'
+PACKAGES='zsh openssh termux-api jq'
 
 EX_OK=0
 EX_FAIL=1

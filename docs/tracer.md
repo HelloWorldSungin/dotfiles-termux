@@ -87,7 +87,7 @@ Each step ends by pasting in a different Android app (Keep, Chrome address bar, 
 
 ### T6. Refusal and no-creation
 
-- **T6a** With `FM_SESSION=no-such-session`, run `fm attach`. Expect: exit 3 (session not found) after one read-only discovery SSH call; with a host whose Herdr publishes no id, expect exit 6 instead. Neither path creates or starts anything.
+- **T6a** With `FM_SESSION=no-such-session`, run `fm attach`. Expect: exit 3 (session not found) after one read-only discovery SSH call, on any host, including one whose Herdr predates `attach-existing`. Nothing is created or started. Exit 6 is reserved for a session that is running but publishes no instance id (see E2).
 - **T6b BLOCKED until a capability host exists:** with the host owner, compare `herdr session list` before and after a missing-session refusal. Expect: no new session. Do not stop or start the real session for this test. Source tests already prove the fm side never sends a creating command; this row is about the real host's inventory.
 
 ### I. Files and photos (push, pull, pick, share, shot)
@@ -128,7 +128,7 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 | F1-F6 OSC 52 and Herdr clipboard | BLOCKED | BLOCKED | BLOCKED |
 | G1-G2 paste and Ctrl+V inside Herdr | BLOCKED | BLOCKED | BLOCKED |
 | H1-H7 fm port tunnels, conflicts, reconnect, cleanup | NOT RUN | NOT RUN | NOT RUN |
-| T6a attach refusal (exit 3 missing / exit 6 unsupported host) | NOT RUN | NOT RUN | NOT RUN |
+| T6a missing-session refusal (exit 3, any host) | NOT RUN | NOT RUN | NOT RUN |
 | T6b no-creation after future attach implementation | BLOCKED | BLOCKED | BLOCKED |
 | I1-I4 push/pull, collisions, interruption | NOT RUN | NOT RUN | NOT RUN |
 | I5-I7 picker success/cancel/permission | NOT RUN | NOT RUN | NOT RUN |

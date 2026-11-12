@@ -29,7 +29,7 @@ sh bootstrap.sh
 
 `bootstrap.sh` refuses to run anywhere except Termux (it checks `uname -o` is Android and `$PREFIX` is `.../com.termux/files/usr`), and does so before any change. It is safe to re-run: a second run changes nothing. It:
 
-- installs `zsh`, `openssh`, `termux-api` from the stock Termux repositories, only if missing (no upgrades, no repository changes);
+- installs `zsh`, `openssh`, `termux-api`, `jq` from the stock Termux repositories, only if missing (no upgrades, no repository changes);
 - sets zsh as the login shell if it is not already;
 - adds a marked block to `~/.zshrc` (puts `bin/` on `PATH`) and to `~/.termux/termux.properties` (pins [Termux's stock extra-keys layout](https://github.com/termux/termux-app/blob/master/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java#L1568-L1573), including the `|` popup on `-`, with terminal controls unchanged);
 - creates `~/.config/fm/config` from [config/fm.conf.example](config/fm.conf.example) only if absent (mode 600).
@@ -106,7 +106,7 @@ To change or restart a live tunnel, explicitly `fm port delete NAME` before addi
 | Device tracer | [docs/tracer.md](docs/tracer.md), one device first | Intended to test OSC 52, paste, Ctrl+C/V, attach, reconnect, no-creation on the real host once attachment is supported | Not run; attach-dependent steps blocked |
 | Device matrix | Fold cover, Fold DeX, Xiaomi Pad 8 Pro in [docs/tracer.md](docs/tracer.md#test-matrix) | Per-device results | Not run yet |
 
-`make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, OpenSSH, and a C compiler (`cc`) for the native publication fault fixture. The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G -F none` inspects the explicit route options without connecting. They cannot reach a real host, device setting, credential or Herdr process.
+`make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, `jq`, OpenSSH, and a C compiler (`cc`) for the native publication fault fixture. The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G -F none` inspects the explicit route options without connecting. They cannot reach a real host, device setting, credential or Herdr process.
 
 ## Known limitations
 

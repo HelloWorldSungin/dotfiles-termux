@@ -107,6 +107,76 @@ attach_calls_ok() {
   done
 }
 
+# Discovery answers that are not a complete, unambiguous Herdr session list.
+# The oracle is the native schema (SessionInfo in Herdr's src/session.rs and
+# `herdr session list --json`, read-only at the approved source commit): one
+# JSON document, {"sessions":[{name,default,running,[connection_error],
+# socket_path,session_dir,[instance_id]}]}, one entry per session name, and an
+# instance_id of exactly 32 lowercase hex characters. Each of these used to be
+# accepted by whitespace-stripping and fragment matching; all must now refuse
+# before any attach command can be sent.
+@test "malformed discovery documents are refused before any attach call" {
+  for mode in id_space id_truncated id_dup_stopped id_dupkey id_trailing id_wrongtype id_malformed garbage empty; do
+    reset_fakes
+    FAKE_LIST_SCRIPT=$mode attach_with_pty
+    [ "$status" -eq 3 ] || { echo "mode $mode -> $status: $output"; return 1; }
+    [ "$(count_calls '^ssh[|]')" -eq 1 ] || { echo "mode $mode made extra ssh calls"; calls; return 1; }
+    refute grep -q 'attach-existing' "$FAKE_LOG"
+  done
+}
+
+@test "a malformed discovery document is reported as malformed, not as a stopped session" {
+  FAKE_LIST_SCRIPT=id_space attach_with_pty
+  [ "$status" -eq 3 ]
+  [[ $output == *"malformed"* ]]
+  [[ $output != *"is not running"* ]]
+}
+
+@test "a valid pretty-printed discovery document with extra schema fields attaches" {
+  FAKE_LIST_SCRIPT=id_pretty attach_with_pty
+  [ "$status" -eq 0 ]
+  attach_calls_ok
+  [[ $(grep 'attach-existing' "$FAKE_LOG") == *'--session|work|--instance-id|0123456789abcdef0123456789abcdef' ]]
+}
+
+@test "attach needs jq locally and says so before any SSH call" {
+  hide_system_tool jq
+  FAKE_LIST_SCRIPT=id attach_with_pty
+  [ "$status" -eq 5 ]
+  [[ $output == *"jq not found"* ]]
+  [ ! -s "$FAKE_LOG" ]
+}
+
+# Local route misconfiguration is a configuration error (exit 2), never a
+# remote query failure, and nothing is sent: no discovery, no attach.
+@test "a missing device key is a configuration error before any SSH call" {
+  rm "$HOME/.ssh/device-key"
+  FAKE_LIST_SCRIPT=id attach_with_pty
+  [ "$status" -eq 2 ]
+  [[ $output == *"device key file is missing or unreadable"* ]]
+  [[ $output != *"could not be queried"* ]]
+  [ ! -s "$FAKE_LOG" ]
+}
+
+@test "missing route fields are configuration errors before any SSH call" {
+  for key in FM_HOSTNAME FM_SSH_USER FM_KEY_NAME; do
+    reset_fakes
+    grep -v "^$key=" "$FM_CONFIG" >"$FM_CONFIG.new" && mv "$FM_CONFIG.new" "$FM_CONFIG"
+    FAKE_LIST_SCRIPT=id attach_with_pty
+    [ "$status" -eq 2 ] || { echo "without $key -> $status: $output"; return 1; }
+    [[ $output == *"$key is not set"* ]]
+    [ ! -s "$FAKE_LOG" ]
+    write_config
+  done
+}
+
+@test "an environment alias that differs from the config alias is a configuration error" {
+  FAKE_LIST_SCRIPT=id attach_with_pty "FM_HOST=other $FM attach"
+  [ "$status" -eq 2 ]
+  [[ $output == *"FM_HOST must match"* ]]
+  [ ! -s "$FAKE_LOG" ]
+}
+
 @test "discovery distinguishes SSH transport failure from a missing remote herdr" {
   FAKE_LIST_SCRIPT=fail255 attach_with_pty
   [ "$status" -eq 4 ]
@@ -127,6 +197,22 @@ attach_calls_ok() {
     FAKE_LIST_SCRIPT=id FAKE_ATTACH_SCRIPT=$mode attach_with_pty
     [ "$status" -eq "$want" ] || { echo "$mode -> $status, want $want"; return 1; }
   done
+}
+
+@test "an SSH drop during attach does not claim the session is still running" {
+  FAKE_LIST_SCRIPT=id FAKE_ATTACH_SCRIPT=fail255 attach_with_pty
+  [ "$status" -eq 4 ]
+  [[ $output == *"may still be running"* ]]
+  [[ $output != *"keeps running"* ]]
+  attach_calls_ok
+  [ "$(count_calls 'attach-existing')" -eq 1 ]
+}
+
+@test "a missing session on a host without instance ids is exit 3, not unsupported" {
+  FM_SESSION=no-such-session FAKE_LIST_SCRIPT=running attach_with_pty "FM_SESSION=no-such-session $FM attach"
+  [ "$status" -eq 3 ]
+  [ "$(count_calls '^ssh[|]')" -eq 1 ]
+  refute grep -q 'attach-existing' "$FAKE_LOG"
 }
 
 @test "an instance mismatch names the replacement and never retries or falls back" {

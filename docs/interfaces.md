@@ -95,7 +95,7 @@ The download write-error oracle follows OpenSSH's [output-channel handler](https
 
 `fm attach` takes no arguments and needs fm's stdin and stdout to be a terminal; it refuses with exit 2 before any SSH call otherwise. It runs two phases over the same dedicated route:
 
-1. **Read-only discovery**: `herdr session list --json` over `fm_ssh` (`-T`). The entry for `FM_SESSION` must be running and must publish `instance_id`: exactly 32 lowercase hex characters, present only when the running Herdr supports `attach-existing`. A stopped, missing, unparseable, duplicated or malformed answer refuses with exit 3; ssh exit 255 is exit 4. Discovery only reads; it is not a lock and authorizes nothing.
+1. **Read-only discovery**: `herdr session list --json` over `fm_ssh` (`-T`). The entry for `FM_SESSION` must be running and must publish `instance_id`: exactly 32 lowercase hex characters, present only when the running Herdr supports `attach-existing`. The answer must be one complete JSON document in Herdr's published shape (`{"sessions":[{name, default, running, [connection_error], socket_path, session_dir, [instance_id]}]}`), validated whole with the local `jq` before anything is selected: truncated or trailing text, a repeated key, a repeated session name, or an entry of the wrong shape refuses with exit 3, and nothing inside a string is stripped or normalized. A stopped or missing session, or an `instance_id` that is not exactly 32 lowercase hex, also refuses with exit 3; ssh exit 255 is exit 4. A missing local `jq` or `ssh` is exit 5 before any SSH call, and a bad local route (missing key, missing route field, alias mismatch) is exit 2 before any SSH call. Discovery only reads; it is not a lock and authorizes nothing.
 2. **Verified attach**: `herdr attach-existing --session <name> --instance-id <id>` over `fm_ssh_pty` (`-tt`, same route options, so the full interface renders and the same no-inheritance rules hold). The connected server itself verifies the expected instance before the client accepts input or draws anything; a replaced server behind the same name is refused by that check, not by fm's discovery snapshot.
 
 fm maps the native exit status onto its own contract rather than copying the numbers:
@@ -109,7 +109,7 @@ fm maps the native exit status onto its own contract rather than copying the num
 | 5 (`unsupported`) | 6 | the server cannot verify its identity (predates attach-existing) |
 | 6 (`handshake_failed`) | 1 | the verified handshake could not complete |
 | 1 (loss after attaching) | 1 | the attach ended without a clean detach |
-| ssh 255 | 4 | SSH transport failure or drop |
+| ssh 255 | 4 | SSH transport failure or drop; the session may still be running (a host reboot also ends it) |
 | anything else | 1 | unexpected failure |
 
 A host whose Herdr publishes no `instance_id` (the installed 0.9.5 today) is refused with exit 6 after discovery, and no attach command is sent: fm never degrades to a launch-or-attach path. fm never retries an attach, never falls back to another session, a direct-terminal stream, or a replacement instance; a fresh `fm attach` run is the only way to select a new instance, and it is always an explicit user action. The remote words are the validated session name, the validated Herdr path and the 32-hex id, so the space-joined remote command cannot be split or injected.

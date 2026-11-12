@@ -103,7 +103,7 @@ PY
   make_termux
   boot --dry-run
   [ "$status" -eq 0 ]
-  [[ $output == *"[dry-run] would: installing packages: zsh openssh termux-api"* ]]
+  [[ $output == *"[dry-run] would: installing packages: zsh openssh termux-api jq"* ]]
   [[ $output == *"[dry-run] would: setting login shell to zsh"* ]]
   [[ $output == *"[dry-run] would update $HOME/.zshrc"* ]]
   [[ $output == *"[dry-run] would update $HOME/.termux/termux.properties"* ]]
@@ -119,7 +119,7 @@ PY
   make_termux
   boot
   [ "$status" -eq 0 ]
-  [ "$(count_calls '^pkg install -y zsh openssh termux-api$')" -eq 1 ]
+  [ "$(count_calls '^pkg install -y zsh openssh termux-api jq$')" -eq 1 ]
   [ "$(count_calls '^chsh -s zsh$')" -eq 1 ]
   [ "$(readlink "$HOME/.termux/shell")" = "$PREFIX/bin/zsh" ]
   grep -qx '# >>> dotfiles-termux >>>' "$HOME/.zshrc"
@@ -151,12 +151,12 @@ PY
   export FAKE_PREINSTALLED="zsh"
   boot
   [ "$status" -eq 0 ]
-  [ "$(count_calls '^pkg install -y openssh termux-api$')" -eq 1 ]
+  [ "$(count_calls '^pkg install -y openssh termux-api jq$')" -eq 1 ]
 }
 
 @test "no pkg call at all when every package is present" {
   make_termux
-  export FAKE_PREINSTALLED="zsh openssh termux-api"
+  export FAKE_PREINSTALLED="zsh openssh termux-api jq"
   boot
   [ "$status" -eq 0 ]
   [ "$(count_calls '^pkg ')" -eq 0 ]

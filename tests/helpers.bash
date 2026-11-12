@@ -33,6 +33,9 @@ setup_sandbox() {
   ln -sf "$(command -v "${FM_TEST_SH:-sh}")" "$SANDBOX/shbin/sh"
   FIXTURES=$SANDBOX/fixtures
   cp -r "$REPO/tests/fixtures/bin" "$FIXTURES"
+  # jq is the one real local tool fm attach reads discovery JSON with; it only
+  # ever sees fixture text on stdin. Fail early if the system has none.
+  command -v jq >/dev/null 2>&1 || { echo "jq is required to run the attach tests" >&2; return 1; }
   PATH=$SANDBOX/shbin:$FIXTURES:/usr/bin:/bin
   export PATH
   export FM_PEER=$REPO/tests/fixtures/port-peer.py
@@ -70,6 +73,23 @@ write_config() {
 # Remove fixture commands so the "dependency missing" paths can be exercised.
 hide_fixture() {
   for name in "$@"; do rm -f "${FIXTURES:?}/${name:?}"; done
+}
+
+# hide_system_tool NAME: rebuild PATH so the system copy of NAME (found in
+# /usr/bin or /bin) is gone while every other system tool stays, to exercise the
+# "dependency missing" path of a tool the sandbox otherwise gets from the system.
+hide_system_tool() {
+  hidden_dir=$SANDBOX/path-without-$1
+  mkdir -p "$hidden_dir"
+  for dir in /usr/bin /bin; do
+    for tool in "$dir"/*; do
+      tool_name=${tool##*/}
+      [ "$tool_name" = "$1" ] || [ -e "$hidden_dir/$tool_name" ] || ln -s "$tool" "$hidden_dir/$tool_name"
+    done
+  done
+  PATH=$SANDBOX/shbin:$FIXTURES:$hidden_dir
+  export PATH
+  ! command -v "$1" >/dev/null 2>&1
 }
 
 # Reset the fake-call log between phases of one test.

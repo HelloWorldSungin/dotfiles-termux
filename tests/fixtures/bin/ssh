@@ -4,11 +4,13 @@
 # fails loudly. List behaviour is selected by FAKE_LIST_SCRIPT:
 #   running stopped garbage empty other fail255 fail127
 #   id id_stopped id_malformed id_wrongtype id_dup
+#   id_space id_truncated id_dup_stopped id_dupkey id_trailing id_pretty
 # Attach behaviour (only after a list mode that publishes an id) by
 # FAKE_ATTACH_SCRIPT: detach unavailable mismatch unsupported handshake loss
 #   usage fail255
 #   FAKE_SESSION       session name reported (default: work)
 #   FAKE_INSTANCE_ID   id the peer publishes and expects (32 hex; default below)
+#   FAKE_PORT_START    ok (default) | bindfail | fail255   result of a tunnel start
 #   FAKE_PORT_DOWN     when set, -O check/exit act as if the master died and
 #                      left a stale socket file behind
 #   FAKE_MASTER_PID    pid the fake master reports (default: 4242)
@@ -272,6 +274,48 @@ sys.exit(255)
       id_dup)
         # Malformed answer: the same name twice.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/a.sock","session_dir":"/x/a","instance_id":"%s"},{"name":"%s","default":false,"running":true,"socket_path":"/x/b.sock","session_dir":"/x/b","instance_id":"%s"}]}\n' "$session" "$instance_id" "$session" "$instance_id" ;;
+      id_space)
+        # Malformed answer: two 16-hex halves separated by a space inside the
+        # string. Stripping whitespace would turn this into a valid-looking id.
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"0123456789abcdef 0123456789abcdef"}]}\n' "$session" ;;
+      id_truncated)
+        # Malformed answer: the document is cut off after a complete-looking entry.
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"' "$session" "$instance_id" ;;
+      id_dup_stopped)
+        # Malformed answer: the same name twice, only one entry running.
+        printf '{"sessions":[{"name":"%s","default":false,"running":false,"socket_path":"/x/a.sock","session_dir":"/x/a"},{"name":"%s","default":false,"running":true,"socket_path":"/x/b.sock","session_dir":"/x/b","instance_id":"%s"}]}\n' "$session" "$session" "$instance_id" ;;
+      id_dupkey)
+        # Malformed answer: one entry carries instance_id twice.
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s","instance_id":"%s"}]}\n' "$session" "$instance_id" "$instance_id" ;;
+      id_trailing)
+        # Malformed answer: a complete document followed by extra bytes.
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"}]}\nextra\n' "$session" "$instance_id" ;;
+      id_pretty)
+        # Valid answer, pretty-printed, with a stopped neighbour that carries
+        # connection_error (a field the native schema allows).
+        cat <<PRETTY
+{
+  "sessions": [
+    {
+      "name": "default",
+      "default": true,
+      "running": false,
+      "connection_error": "connection refused",
+      "socket_path": "/x/default.sock",
+      "session_dir": "/x/default"
+    },
+    {
+      "name": "$session",
+      "default": false,
+      "running": true,
+      "socket_path": "/x/$session.sock",
+      "session_dir": "/x/$session",
+      "instance_id": "$instance_id"
+    }
+  ]
+}
+PRETTY
+        ;;
       *) echo "fake ssh: bad list mode $mode" >&2; exit 96 ;;
     esac
     exit 0
