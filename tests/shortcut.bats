@@ -55,7 +55,7 @@ widget() {
 @test "usage mistakes are exit 2 with no effects" {
   sc
   [ "$status" -eq 2 ]
-  for args in "frobnicate" "install" "remove" "install nosuch" "install --all status" "install -x" "run" "run nosuch" "list extra" "install ../fm-status"; do
+  for args in "frobnicate" "install" "remove" "install nosuch" "install --all status" "install --all" "remove --all" "install status attach" "remove status attach" "install status status" "remove status status" "install -x" "run" "run nosuch" "list extra" "install ../fm-status"; do
     # shellcheck disable=SC2086 # deliberate word split
     sc $args
     [ "$status" -eq 2 ] || { echo "accepted: $args"; return 1; }
@@ -66,9 +66,11 @@ widget() {
 
 # --- install and the widget script ----------------------------------------
 
-@test "install --all writes owner-only regular scripts for the commands this checkout has" {
-  sc install --all
-  [ "$status" -eq 0 ]
+@test "single-ID installs write owner-only regular scripts for available commands" {
+  for id in status attach clip-show; do
+    sc install "$id"
+    [ "$status" -eq 0 ]
+  done
   [[ $output == *"REFRESH"* ]]
   [ "$(stat -c %a "$SC")" = 700 ]
   [ "$(find "$SC" -mindepth 1 | LC_ALL=C sort | tr '\n' ' ')" = "$SC/fm-attach $SC/fm-clip-show $SC/fm-status " ]
@@ -162,10 +164,6 @@ widget() {
   [ ! -e "$SC" ]
   [ "$(count_calls 'fm-port')" -eq 0 ]
   [ "$(ssh_calls)" -eq 0 ]
-  # --all installs what exists and silently leaves the unavailable ones out.
-  sc install --all
-  [ "$status" -eq 0 ]
-  [ ! -e "$SC/fm-tunnel-list" ]
 }
 
 @test "a shortcut installed earlier refuses once its command is gone" {
@@ -185,8 +183,10 @@ widget() {
 
 @test "tunnel shortcuts compose fm port exactly, with arguments kept as single words" {
   make_root "$ROOT" port
-  sc install tunnel-list tunnel-add tunnel-delete
-  [ "$status" -eq 0 ]
+  for id in tunnel-list tunnel-add tunnel-delete; do
+    sc install "$id"
+    [ "$status" -eq 0 ]
+  done
   widget tunnel-list
   [ "$status" -eq 0 ]
   [ "$output" = 'fake fm port: list' ]
@@ -206,8 +206,10 @@ widget() {
 @test "tunnel shortcuts ask on a terminal, and refuse to guess without one" {
   command -v script >/dev/null || skip "script not installed"
   make_root "$ROOT" port
-  sc install tunnel-add tunnel-delete
-  [ "$status" -eq 0 ]
+  for id in tunnel-add tunnel-delete; do
+    sc install "$id"
+    [ "$status" -eq 0 ]
+  done
   reset_fakes
   run script -q -e -c "$SC/fm-tunnel-add" /dev/null <<<$'lavish\n8080\n9000'
   [ "$status" -eq 0 ]
@@ -247,11 +249,11 @@ widget() {
   printf 'png\n' >"$SC/icons/my-script.png"
   chmod 750 "$SC"
   before=$(tree_sum "$SC")
-  sc install --all
+  sc install status
   [ "$status" -eq 0 ]
   [ "$(stat -c %a "$SC")" = 750 ]
   [ "$(tree_sum "$SC" | grep -v 'fm-')" = "$before" ]
-  sc remove --all
+  sc remove status
   [ "$status" -eq 0 ]
   [ "$(tree_sum "$SC")" = "$before" ]
   [ -d "$SC/tasks" ] && [ -d "$SC/icons" ]
@@ -268,7 +270,7 @@ widget() {
       dir) mkdir "$SC/fm-attach" ;;
     esac
     before=$(tree_sum "$SC")
-    sc install --all
+    sc install attach
     [ "$status" -eq 7 ] || { echo "$case_no: $status $output"; return 1; }
     [[ $output == *"fm will not replace it"* ]]
     [ "$(tree_sum "$SC")" = "$before" ]
@@ -297,10 +299,10 @@ widget() {
 }
 
 @test "reinstalling is idempotent; a moved checkout is reported stale and refreshed" {
-  sc install --all
+  sc install status
   [ "$status" -eq 0 ]
   before=$(stat -c '%i %Y' "$SC/fm-status"; cksum <"$SC/fm-status")
-  sc install --all
+  sc install status
   [ "$status" -eq 0 ]
   [[ $output == *"already installed"* && $output != *"REFRESH"* ]]
   [ "$(stat -c '%i %Y' "$SC/fm-status"; cksum <"$SC/fm-status")" = "$before" ]
@@ -319,8 +321,10 @@ widget() {
 @test "a checkout path with spaces, quotes and Unicode is quoted safely in the script" {
   root="$SANDBOX/fm roo't ✓ \$HOME"
   make_root "$root" port
-  run "$root/bin/fm" shortcut install --all
-  [ "$status" -eq 0 ]
+  for id in status tunnel-add; do
+    run "$root/bin/fm" shortcut install "$id"
+    [ "$status" -eq 0 ]
+  done
   widget status
   [ "$status" -eq 0 ]
   widget tunnel-add n 1 2
@@ -332,17 +336,23 @@ widget() {
 
 @test "remove deletes only unmodified scripts of ours and is idempotent" {
   make_root "$ROOT" port
-  sc install --all
+  sc install status
+  [ "$status" -eq 0 ]
+  sc install attach
+  [ "$status" -eq 0 ]
+  sc install tunnel-list
   [ "$status" -eq 0 ]
   rm "$ROOT/libexec/fm-port"
-  sc remove tunnel-list status
-  [ "$status" -eq 0 ]
+  for id in tunnel-list status; do
+    sc remove "$id"
+    [ "$status" -eq 0 ]
+  done
   [ ! -e "$SC/fm-status" ] && [ ! -e "$SC/fm-tunnel-list" ]
   [ -e "$SC/fm-attach" ]
   sc remove status
   [ "$status" -eq 0 ]
   [[ $output == *"not installed"* ]]
-  sc remove --all
+  sc remove attach
   [ "$status" -eq 0 ]
   [ -z "$(find "$SC" -mindepth 1)" ]
 }
@@ -388,10 +398,26 @@ widget() {
   printf 'ssh-ed25519 pretend\n' >"$HOME/.ssh/device-key.pub"
   before=$(tree_sum "$HOME" | grep -v '\.shortcuts')
   config_before=$("$RFM" config)
-  sc install --all
-  widget status
-  widget attach
-  sc remove --all
+  for id in status attach; do
+    sc install "$id"
+    [ "$status" -eq 0 ]
+    widget "$id"
+    sc remove "$id"
+    [ "$status" -eq 0 ]
+  done
   [ "$(tree_sum "$HOME" | grep -v '\.shortcuts')" = "$before" ]
   [ "$("$RFM" config)" = "$config_before" ]
+}
+
+@test "bulk and duplicate shortcut arguments refuse without changing installed files" {
+  sc install status
+  [ "$status" -eq 0 ]
+  before=$(tree_sum "$HOME")
+  for args in 'install --all' 'remove --all' 'install status attach' 'remove status attach' 'install status status' 'remove status status'; do
+    # shellcheck disable=SC2086 # deliberate word split
+    sc $args
+    [ "$status" -eq 2 ]
+    [ "$(tree_sum "$HOME")" = "$before" ]
+  done
+  [ ! -s "$FAKE_LOG" ]
 }

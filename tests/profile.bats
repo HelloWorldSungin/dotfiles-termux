@@ -60,9 +60,10 @@ assert_layout() {
 @test "list names every preset; show prints the exact block without writing anything" {
   profile list
   [ "$status" -eq 0 ]
-  for name in default fold-cover fold-dex tablet; do
+  for name in fold-cover fold-dex tablet; do
     [[ $output == *"$name "* ]]
   done
+  [ "${#lines[@]}" -eq 3 ]
   [[ $output == *"Galaxy Z Fold cover"* && $output == *"DeX"* && $output == *"Xiaomi Pad 8 Pro"* ]]
   profile show fold-dex
   [ "$status" -eq 0 ]
@@ -76,7 +77,7 @@ assert_layout() {
 @test "usage mistakes and unsafe names are exit 2 with no effects" {
   profile
   [ "$status" -eq 2 ]
-  for bad in '' nosuch ../fold-dex 'a/b' Fold-dex 'fold dex' -x 'x;y' "$(printf 'a\nb')" "$(printf 'x%.0s' $(seq 40))"; do
+  for bad in '' default nosuch ../fold-dex 'a/b' Fold-dex 'fold dex' -x 'x;y' "$(printf 'a\nb')" "$(printf 'x%.0s' $(seq 40))"; do
     profile apply "$bad"
     [ "$status" -eq 2 ] || { echo "accepted apply: $bad"; return 1; }
     profile show "$bad"
@@ -118,7 +119,7 @@ assert_layout() {
 # --- what each preset configures ----------------------------------------
 
 @test "each preset renders the layout it documents, through the Termux settings model" {
-  for name in fold-cover fold-dex tablet default; do
+  for name in fold-cover fold-dex tablet; do
     rm -rf "$HOME/.termux"
     reset_fakes
     profile apply "$name"
@@ -143,7 +144,7 @@ assert_layout() {
 }
 
 @test "no preset can change what Ctrl+C or Ctrl+V sends" {
-  for name in fold-cover fold-dex tablet default; do
+  for name in fold-cover fold-dex tablet; do
     rm -rf "$HOME/.termux"
     profile apply "$name"
     [ "$status" -eq 0 ]
@@ -192,7 +193,7 @@ PROBE
   printf 'bell-character=ignore\r\n# café ✓ my comment\n\nextra-keys-text-all-caps = true\nterminal-margin-horizontal : 6\n' >"$PROPS"
   cp "$PROPS" "$SANDBOX/original"
   original_size=$(wc -c <"$SANDBOX/original")
-  for name in fold-cover fold-dex tablet default fold-cover; do
+  for name in fold-cover fold-dex tablet fold-cover; do
     profile apply "$name"
     [ "$status" -eq 0 ] || { echo "$name: $output"; return 1; }
     [ "$(block_count)" -eq 1 ]
@@ -209,7 +210,7 @@ PROBE
   cmp "$PROPS" "$SANDBOX/original"
   cmp "$PROPS.dotfiles-termux.bak" "$SANDBOX/original"
   [ "$(props_model get "$PROPS" bell-character)" = ignore ]
-  [ "$(reloads)" -eq 6 ]
+  [ "$(reloads)" -eq 5 ]
   profile status
   [ "$status" -eq 0 ]
   [[ $output == *"profile: none"* && $output == *"state: absent"* ]]
@@ -264,28 +265,27 @@ PROBE
   [ "$(reloads)" -eq 0 ]
 }
 
-@test "--dry-run reports the plan and changes nothing, including refusals" {
+@test "removed profile options refuse without side effects" {
   mkdir -p "$HOME/.termux"
   printf 'bell-character=ignore\n' >"$PROPS"
-  profile apply fold-dex --dry-run
-  [ "$status" -eq 0 ]
-  [[ $output == *"[dry-run] would apply profile fold-dex"* ]]
-  [ "$(cat "$PROPS")" = 'bell-character=ignore' ]
+  cp "$PROPS" "$SANDBOX/original"
+  for attempt in 'apply default' 'apply fold-dex --dry-run' 'apply --dry-run fold-dex' 'reset --dry-run'; do
+    pline "$attempt"
+    [ "$status" -eq 2 ]
+    cmp "$PROPS" "$SANDBOX/original"
+    [ ! -e "$PROPS.dotfiles-termux.bak" ]
+  done
   profile apply fold-dex
   [ "$status" -eq 0 ]
   cp "$PROPS" "$SANDBOX/applied"
+  before=$(tree_sum "$HOME")
   reset_fakes
-  profile reset --dry-run
-  [ "$status" -eq 0 ]
-  [[ $output == *"[dry-run] would remove"* ]]
-  cmp "$PROPS" "$SANDBOX/applied"
-  cp "$PROPS" "$SANDBOX/applied"
-  printf 'extra-keys = x\n' >>"$PROPS"
-  cp "$PROPS" "$SANDBOX/conflicted"
-  profile apply tablet --dry-run
-  [ "$status" -eq 7 ]
-  [[ $output == *extra-keys* ]]
-  cmp "$PROPS" "$SANDBOX/conflicted"
+  for attempt in 'apply default' 'apply tablet --dry-run' 'reset --dry-run'; do
+    pline "$attempt"
+    [ "$status" -eq 2 ]
+    cmp "$PROPS" "$SANDBOX/applied"
+    [ "$(tree_sum "$HOME")" = "$before" ]
+  done
   [ "$(reloads)" -eq 0 ]
 }
 
@@ -297,7 +297,7 @@ PROBE
   sed -i 's/hide-soft-keyboard-on-startup = true/hide-soft-keyboard-on-startup = false/' "$PROPS"
   edited=$(cksum <"$PROPS")
   reset_fakes
-  for attempt in 'apply tablet' 'apply fold-dex' 'apply default' 'reset' 'apply tablet --dry-run'; do
+  for attempt in 'apply tablet' 'apply fold-dex' 'reset'; do
     pline "$attempt"
     [ "$status" -eq 7 ] || { echo "$attempt: $status $output"; return 1; }
     [[ $output == *"edited"* ]]
@@ -344,7 +344,7 @@ PY
   [[ $output == *"future-profile"* || $output == *"state:"* ]]
 }
 
-@test "the default block written by bootstrap is replaced, restored and removed only while it is intact" {
+@test "the legacy bootstrap block is recognized, replaced and removed only while intact" {
   boot
   [ "$status" -eq 0 ]
   cp "$PROPS" "$SANDBOX/bootstrap-block"
@@ -354,7 +354,9 @@ PY
   profile apply fold-cover
   [ "$status" -eq 0 ]
   assert_layout fold-cover
-  profile apply default
+  profile reset
+  [ "$status" -eq 0 ]
+  boot
   [ "$status" -eq 0 ]
   cmp "$PROPS" "$SANDBOX/bootstrap-block"
   profile reset
@@ -402,6 +404,7 @@ PY
     'extra-keys'
     $'extra-keys = [["ESC"]]\r'
     'extra\-keys = x'
+    'extra\u002dkeys = x'
     'extra-keys = x'
     $'extra-keys = [ \\\n  ["ESC"] \\\n]'
   )
@@ -411,6 +414,9 @@ PY
     rm -f "$PROPS.dotfiles-termux.bak"
     cp "$PROPS" "$SANDBOX/before"
     reset_fakes
+    profile status
+    [ "$status" -eq 7 ]
+    [[ $output == *"state: conflict"* && $output == *"line 2 sets extra-keys"* ]]
     profile apply fold-cover
     [ "$status" -eq 7 ] || { echo "accepted: $form"; return 1; }
     [[ $output == *"extra-keys"* && $output == *"line 2"* ]]
@@ -629,4 +635,81 @@ PY
     [[ $output == *"Windows line endings"* ]]
     cmp "$PROPS" "$SANDBOX/crlf"
   done
+}
+
+@test "standalone CR boundaries refuse status and all mutations with exact bytes preserved" {
+  # Oracle: java.util.Properties.load(Reader) defines CR, LF and CRLF as
+  # natural-line terminators. A comment cannot hide the next CR-delimited key.
+  # https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Properties.html#load(java.io.Reader)
+  mkdir -p "$HOME/.termux"
+  for owned in no yes; do
+    for key in extra-keys hide-soft-keyboard-on-startup; do
+      for ending in '\r' '\r\n' '\n'; do
+        : >"$PROPS"
+        if [ "$owned" = yes ]; then
+          profile apply fold-dex
+          [ "$status" -eq 0 ]
+        fi
+        if [ "$key" = extra-keys ]; then value='[["ESC"]]'; else value=false; fi
+        printf '# preferences\r%s=%s%b' "$key" "$value" "$ending" >>"$PROPS"
+        # The independent consumer model must see the user's actual setting.
+        [ "$(props_model get "$PROPS" "$key")" = "$value" ]
+        rm -f "$PROPS.dotfiles-termux.bak"
+        cp "$PROPS" "$SANDBOX/before"
+        reset_fakes
+        for attempt in 'status' 'apply fold-cover' 'apply fold-dex' 'apply tablet' 'reset'; do
+          pline "$attempt"
+          [ "$status" -eq 7 ] || { echo "$owned $key $ending $attempt: $status $output"; return 1; }
+          [[ $output == *"standalone carriage returns"* ]]
+          cmp "$PROPS" "$SANDBOX/before"
+          [ ! -e "$PROPS.dotfiles-termux.bak" ]
+        done
+        [ "$(reloads)" -eq 0 ]
+      done
+    done
+  done
+}
+
+@test "status reports unmanaged conflicts without an owned block" {
+  mkdir -p "$HOME/.termux"
+  for setting in 'extra-keys=[["ESC"]]' 'hide-soft-keyboard-on-startup=false'; do
+    for ending in '\n' '\r\n'; do
+      printf '# preferences%b%s%b' "$ending" "$setting" "$ending" >"$PROPS"
+      cp "$PROPS" "$SANDBOX/before"
+      profile status
+      [ "$status" -eq 7 ]
+      [[ $output == *"state: conflict"* && $output == *"line 2 sets ${setting%%=*}"* ]]
+      if [ "${setting%%=*}" = extra-keys ]; then
+        for name in fold-cover fold-dex tablet; do
+          profile apply "$name"
+          [ "$status" -eq 7 ]
+        done
+      else
+        profile apply fold-dex
+        [ "$status" -eq 7 ]
+      fi
+      cmp "$PROPS" "$SANDBOX/before"
+      [ ! -e "$PROPS.dotfiles-termux.bak" ]
+    done
+  done
+  [ "$(reloads)" -eq 0 ]
+}
+
+@test "temporary-root selection supports TMPDIR, PREFIX and ordinary non-Termux status" {
+  unset TMPDIR
+  profile apply fold-cover
+  [ "$status" -eq 0 ]
+  profile status
+  [ "$status" -eq 0 ]
+  profile reset
+  [ "$status" -eq 0 ]
+  [ -z "$(find "$PREFIX/tmp" -mindepth 1)" ]
+  unset PREFIX FAKE_ANDROID
+  profile status
+  [ "$status" -eq 0 ]
+  [[ $output == *"state: absent"* ]]
+  export TMPDIR=$SANDBOX/tmp
+  profile status
+  [ "$status" -eq 0 ]
+  [ -z "$(find "$TMPDIR" -mindepth 1)" ]
 }

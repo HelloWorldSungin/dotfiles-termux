@@ -2,8 +2,8 @@
 # fm shortcut: Termux:Widget shortcuts for fm actions this checkout really has.
 #
 #   fm shortcut list
-#   fm shortcut install ID... | --all
-#   fm shortcut remove ID... | --all
+#   fm shortcut install ID
+#   fm shortcut remove ID
 #   fm shortcut run ID [ARGS...]
 #
 # A shortcut is a tiny regular script in ~/.shortcuts (the foreground directory
@@ -32,8 +32,8 @@ S_IDS='status attach clip-show tunnel-list tunnel-add tunnel-delete'
 s_usage() {
   cat <<'USAGE'
 usage: fm shortcut list
-       fm shortcut install ID... | --all
-       fm shortcut remove ID... | --all
+       fm shortcut install ID
+       fm shortcut remove ID
        fm shortcut run ID [ARGS...]
 
 Termux:Widget shortcuts in ~/.shortcuts that run existing fm commands. install
@@ -149,33 +149,6 @@ s_check_dir() {
   fi
 }
 
-# s_select ARGS...: sets s_sel to the ids named (validated, deduplicated), or
-# every id for --all. Mode is install or remove.
-s_select() {
-  s_mode=$1
-  shift
-  s_sel=''
-  if [ $# -eq 0 ]; then
-    fm_die "$FM_E_USAGE" "usage: fm shortcut $s_mode ID... | --all (see: fm shortcut list)"
-  fi
-  for s_a in "$@"; do
-    case $s_a in
-      --all)
-        [ $# -eq 1 ] || fm_die "$FM_E_USAGE" "--all cannot be combined with ids"
-        for s_i in $S_IDS; do
-          if [ "$s_mode" = remove ] || s_available "$s_i"; then s_sel="$s_sel $s_i"; fi
-        done
-        return 0 ;;
-      -*) fm_die "$FM_E_USAGE" "unknown option '$s_a'" ;;
-    esac
-    s_known "$s_a" || fm_die "$FM_E_USAGE" "unknown shortcut '$s_a' (see: fm shortcut list)"
-    case " $s_sel " in
-      *" $s_a "*) ;;
-      *) s_sel="$s_sel $s_a" ;;
-    esac
-  done
-}
-
 s_do_list() {
   s_d=$(s_dir)
   s_dir_note=
@@ -190,66 +163,47 @@ s_do_list() {
 }
 
 s_do_install() {
-  s_select install "$@"
-  [ -n "$s_sel" ] || fm_die "$FM_E_UNSUPPORTED" "no shortcut can be installed: this checkout has none of the fm commands they compose"
+  s_i=$1
   s_need_termux
-  for s_i in $s_sel; do
-    s_available "$s_i" || fm_die "$FM_E_UNSUPPORTED" "shortcut $s_i unavailable: this checkout has no 'fm $(s_need "$s_i")' command. Nothing was changed"
-  done
+  s_available "$s_i" || fm_die "$FM_E_UNSUPPORTED" "shortcut $s_i unavailable: this checkout has no 'fm $(s_need "$s_i")' command. Nothing was changed"
   s_check_dir
-  for s_i in $s_sel; do
-    s_state "$s_i"
-    case $s_st in
-      foreign) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i exists and is not a shortcut written by fm; fm will not replace it. Nothing was changed" ;;
-      edited) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i was edited after fm wrote it; fm will not discard your edit. Move or delete it, then retry. Nothing was changed" ;;
-    esac
-  done
-  s_d=$(s_dir)
-  s_changed=0
-  for s_i in $s_sel; do
-    s_state "$s_i"
-    if [ "$s_st" = installed ]; then
+  s_state "$s_i"
+  case $s_st in
+    foreign) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i exists and is not a shortcut written by fm; fm will not replace it. Nothing was changed" ;;
+    edited) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i was edited after fm wrote it; fm will not discard your edit. Move or delete it, then retry. Nothing was changed" ;;
+    installed)
       printf 'fm shortcut: fm-%s is already installed\n' "$s_i"
-      continue
-    fi
-    if [ ! -d "$s_d" ]; then
-      (umask 077 && mkdir "$s_d") || fm_die "$FM_E_FAIL" "cannot create $s_d"
-    fi
-    s_tmp=$(umask 077 && mktemp "$s_d/.fm-$s_i.XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temporary file in $s_d"
-    if s_render "$s_i" >"$s_tmp" && chmod 700 "$s_tmp" && mv "$s_tmp" "$s_d/fm-$s_i"; then
-      if [ "$s_st" = stale ]; then s_verb=refreshed; else s_verb=installed; fi
-      printf 'fm shortcut: %s fm-%s\n' "$s_verb" "$s_i"
-      s_changed=1
-    else
-      rm -f "$s_tmp"
-      fm_die "$FM_E_FAIL" "could not write $s_d/fm-$s_i"
-    fi
-  done
-  if [ "$s_changed" -eq 1 ]; then
+      return 0 ;;
+  esac
+  s_d=$(s_dir)
+  if [ ! -d "$s_d" ]; then
+    (umask 077 && mkdir "$s_d") || fm_die "$FM_E_FAIL" "cannot create $s_d"
+  fi
+  s_tmp=$(umask 077 && mktemp "$s_d/.fm-$s_i.XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temporary file in $s_d"
+  if s_render "$s_i" >"$s_tmp" && chmod 700 "$s_tmp" && mv "$s_tmp" "$s_d/fm-$s_i"; then
+    if [ "$s_st" = stale ]; then s_verb=refreshed; else s_verb=installed; fi
+    printf 'fm shortcut: %s fm-%s\n' "$s_verb" "$s_i"
     printf 'fm shortcut: press REFRESH on the Termux:Widget list so it shows the change (see docs/profiles.md)\n'
+  else
+    rm -f "$s_tmp"
+    fm_die "$FM_E_FAIL" "could not write $s_d/fm-$s_i"
   fi
 }
 
 s_do_remove() {
-  s_select remove "$@"
+  s_i=$1
   s_need_termux
   s_check_dir
-  for s_i in $s_sel; do
-    s_state "$s_i"
-    case $s_st in
-      foreign) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i is not a shortcut written by fm; fm will not remove it. Nothing was changed" ;;
-      edited) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i was edited after fm wrote it; fm will not remove your edit. Delete it yourself. Nothing was changed" ;;
-    esac
-  done
-  for s_i in $s_sel; do
-    s_state "$s_i"
-    if [ "$s_st" = missing ]; then
+  s_state "$s_i"
+  case $s_st in
+    foreign) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i is not a shortcut written by fm; fm will not remove it. Nothing was changed" ;;
+    edited) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i was edited after fm wrote it; fm will not remove your edit. Delete it yourself. Nothing was changed" ;;
+    missing)
       printf 'fm shortcut: fm-%s is not installed\n' "$s_i"
-      continue
-    fi
-    rm -f "$(s_dir)/fm-$s_i" || fm_die "$FM_E_FAIL" "could not remove $(s_dir)/fm-$s_i"
-    printf 'fm shortcut: removed fm-%s\n' "$s_i"
-  done
+      return 0 ;;
+  esac
+  rm -f "$(s_dir)/fm-$s_i" || fm_die "$FM_E_FAIL" "could not remove $(s_dir)/fm-$s_i"
+  printf 'fm shortcut: removed fm-%s\n' "$s_i"
 }
 
 # s_arg_ok VALUE: a value for fm port that is non-empty and cannot be an option.
@@ -314,8 +268,11 @@ case $s_cmd in
   list)
     [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "list takes no arguments"
     s_do_list ;;
-  install) s_do_install "$@" ;;
-  remove) s_do_remove "$@" ;;
+  install | remove)
+    [ $# -eq 1 ] || fm_die "$FM_E_USAGE" "usage: fm shortcut $s_cmd ID (see: fm shortcut list)"
+    s_known "$1" || fm_die "$FM_E_USAGE" "unknown shortcut '$1' (see: fm shortcut list)"
+    if [ "$s_cmd" = install ]; then s_do_install "$1"; else s_do_remove "$1"; fi
+    ;;
   run) s_do_run "$@" ;;
   help | -h | --help) s_usage ;;
   *) s_usage >&2; fm_die "$FM_E_USAGE" "unknown shortcut command '$s_cmd'" ;;

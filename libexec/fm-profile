@@ -1,10 +1,9 @@
 # shellcheck shell=sh
 # fm profile: explicit, reversible Termux presets for ~/.termux/termux.properties.
 #
-#   fm profile list | show NAME | status | apply NAME [--dry-run] | reset [--dry-run]
+#   fm profile list | show NAME | status | apply NAME | reset
 #
-# A preset is a static file under config/profiles/ (or config/termux.properties
-# for "default", the layout bootstrap.sh pins). Applying one writes it into the
+# A preset is a static file under config/profiles/. Applying one writes it into the
 # same marked block bootstrap.sh owns, preceded by a header that records the
 # preset name and a checksum of the body. Ownership rules:
 #   - only the marked block is ever replaced or removed; every other byte of the
@@ -33,8 +32,8 @@ p_usage() {
 usage: fm profile list
        fm profile show NAME
        fm profile status
-       fm profile apply NAME [--dry-run]
-       fm profile reset [--dry-run]
+       fm profile apply NAME
+       fm profile reset
 
 Explicit Termux presets for ~/.termux/termux.properties. apply and reset change
 only the marked dotfiles-termux block and refuse (exit 7, nothing changed) when
@@ -57,29 +56,20 @@ p_valid_name() {
 # p_source NAME: path of the preset file; refuses an unknown or malformed name.
 p_source() {
   p_valid_name "$1" || fm_die "$FM_E_USAGE" "invalid profile name '$1' (see: fm profile list)"
-  if [ "$1" = default ]; then
-    p_src=$FM_ROOT/config/termux.properties
-  else
-    p_src=$FM_ROOT/config/profiles/$1.properties
-  fi
+  p_src=$FM_ROOT/config/profiles/$1.properties
   [ -f "$p_src" ] || fm_die "$FM_E_USAGE" "unknown profile '$1' (see: fm profile list)"
 }
 
 p_names() {
-  printf 'default\n'
   for p_f in "$FM_ROOT"/config/profiles/*.properties; do
     [ -f "$p_f" ] || continue
     p_n=${p_f##*/}
     p_n=${p_n%.properties}
-    p_valid_name "$p_n" && [ "$p_n" != default ] && printf '%s\n' "$p_n"
+    p_valid_name "$p_n" && printf '%s\n' "$p_n"
   done
 }
 
 p_describe() {
-  if [ "$1" = default ]; then
-    printf 'bootstrap layout: stock Termux two-row extra keys with the | popup on -'
-    return
-  fi
   p_source "$1"
   sed -n "1s/^# $1: //p" "$p_src"
 }
@@ -99,9 +89,7 @@ p_sum() {
 p_render() {
   p_source "$1"
   printf '%s\n' "$BEGIN_MARK"
-  if [ "$1" != default ]; then
-    printf '%s%s %s\n' "$HDR_PREFIX" "$1" "$(p_body "$p_src" | p_sum)"
-  fi
+  printf '%s%s %s\n' "$HDR_PREFIX" "$1" "$(p_body "$p_src" | p_sum)"
   p_body "$p_src"
   printf '%s\n' "$END_MARK"
 }
@@ -180,8 +168,7 @@ p_inside() {
 # p_inspect: examine the target and set
 #   p_tgt, p_state (absent intact outdated edited modified unknown conflict
 #   damaged unsafe shadowed), p_profile, p_detail, p_have_block, p_bl, p_el, p_conflicts
-# without changing anything. conflict is only reported for a block that is
-# otherwise intact or outdated.
+# without changing anything.
 p_inspect() {
   p_tgt=${HOME:?HOME is not set}/.termux/termux.properties
   p_state=absent p_profile=none p_detail='' p_have_block=0 p_bl='' p_el='' p_conflicts=''
@@ -199,6 +186,10 @@ p_inspect() {
     p_state=unsafe p_detail="$p_tgt is not a readable regular file"
     return 0
   fi
+  if ! LC_ALL=C awk '{ sub(/\r$/, ""); if (index($0, "\r")) exit 1 }' "$p_tgt"; then
+    p_state=damaged p_detail="$p_tgt contains standalone carriage returns; fm cannot safely edit this file"
+    return 0
+  fi
   p_nb=$(grep -c -x -F -e "$BEGIN_MARK" "$p_tgt" || true)
   p_ne=$(grep -c -x -F -e "$END_MARK" "$p_tgt" || true)
   # A marker with a carriage return (an editor converted the file to CRLF) is
@@ -210,6 +201,8 @@ p_inspect() {
     return 0
   fi
   if [ "$p_nb" -eq 0 ] && [ "$p_ne" -eq 0 ]; then
+    p_conflicts=$(p_find_conflicts "$FM_ROOT"/config/profiles/*.properties)
+    [ -z "$p_conflicts" ] || p_state=conflict
     return 0
   fi
   if [ "$p_nb" -ne 1 ] || [ "$p_ne" -ne 1 ]; then
@@ -256,7 +249,7 @@ p_inspect() {
       ;;
     *)
       p_profile=default
-      if [ "$(p_render default)" = "$(sed -n "${p_bl},${p_el}p" "$p_tgt")" ]; then
+      if [ "$(printf '%s\n' "$BEGIN_MARK"; p_body "$FM_ROOT/config/termux.properties"; printf '%s\n' "$END_MARK")" = "$(sed -n "${p_bl},${p_el}p" "$p_tgt")" ]; then
         p_state=intact
       else
         p_state=modified p_detail="the managed block is not this checkout's default layout (edited by hand, or written by another checkout). Run sh bootstrap.sh to refresh it, or delete the block by hand"
@@ -265,7 +258,7 @@ p_inspect() {
   esac
   case $p_state in
     intact | outdated)
-      p_source "$p_profile"
+      if [ "$p_profile" = default ]; then p_src=$FM_ROOT/config/termux.properties; else p_source "$p_profile"; fi
       p_conflicts=$(p_find_conflicts "$p_src")
       [ -z "$p_conflicts" ] || p_state=conflict
       ;;
@@ -277,7 +270,7 @@ p_inspect() {
 # appear in the target outside the managed block.
 p_find_conflicts() {
   [ -f "$p_tgt" ] || return 0
-  p_scan "$1" 0 >"$p_work/preset.keys"
+  for p_scan_src in "$@"; do p_scan "$p_scan_src" 0; done >"$p_work/preset.keys"
   p_scan "$p_tgt" 1 | awk -F'\t' 'NR == FNR { pk[$2] = 1; next } $2 in pk' "$p_work/preset.keys" -
 }
 
@@ -327,13 +320,14 @@ p_need_termux() {
 }
 
 p_start() {
-  p_work=$(mktemp -d "${TMPDIR:-${PREFIX:-/tmp}/tmp}/fm-profile.XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temporary directory"
+  p_tmp_root=${TMPDIR:-${PREFIX:+$PREFIX/tmp}}
+  p_work=$(mktemp -d "${p_tmp_root:-/tmp}/fm-profile.XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temporary directory"
   trap p_cleanup EXIT
   trap 'exit 130' INT TERM
 }
 
 p_do_apply() {
-  p_name=$1 p_dry=$2
+  p_name=$1
   p_source "$p_name"
   p_need_termux
   p_start
@@ -374,17 +368,12 @@ EOF
     p_say "profile $p_name is already applied ($p_tgt is up to date)"
     return 0
   fi
-  if [ "$p_dry" -eq 1 ]; then
-    p_say "[dry-run] would apply profile $p_name to $p_tgt"
-    return 0
-  fi
   p_commit "$p_cand"
   p_say "applied profile $p_name to $p_tgt"
   p_reload
 }
 
 p_do_reset() {
-  p_dry=$1
   p_need_termux
   p_start
   p_inspect
@@ -399,10 +388,6 @@ p_do_reset() {
     p_skip_from=$((p_bl - 1))
   fi
   awk -v from="$p_skip_from" -v to="$p_el" 'NR < from || NR > to { print }' "$p_tgt" >"$p_work/candidate"
-  if [ "$p_dry" -eq 1 ]; then
-    p_say "[dry-run] would remove the managed block ($p_profile) from $p_tgt"
-    return 0
-  fi
   p_commit "$p_work/candidate"
   p_say "removed the managed block ($p_profile) from $p_tgt; your other settings are unchanged"
   p_reload
@@ -448,23 +433,13 @@ case $p_cmd in
     [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "status takes no arguments"
     p_do_status
     ;;
-  apply | reset)
-    p_dry=0 p_arg=''
-    for p_a in "$@"; do
-      case $p_a in
-        --dry-run) p_dry=1 ;;
-        -*) fm_die "$FM_E_USAGE" "unknown option '$p_a'" ;;
-        *)
-          [ "$p_cmd" = apply ] && [ -z "$p_arg" ] || fm_die "$FM_E_USAGE" "usage: fm profile apply NAME [--dry-run] | fm profile reset [--dry-run]"
-          p_arg=$p_a ;;
-      esac
-    done
-    if [ "$p_cmd" = apply ]; then
-      [ -n "$p_arg" ] || fm_die "$FM_E_USAGE" "usage: fm profile apply NAME [--dry-run] (see: fm profile list)"
-      p_do_apply "$p_arg" "$p_dry"
-    else
-      p_do_reset "$p_dry"
-    fi
+  apply)
+    [ $# -eq 1 ] || fm_die "$FM_E_USAGE" "usage: fm profile apply NAME (see: fm profile list)"
+    p_do_apply "$1"
+    ;;
+  reset)
+    [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "usage: fm profile reset"
+    p_do_reset
     ;;
   help | -h | --help) p_usage ;;
   *) p_usage >&2; fm_die "$FM_E_USAGE" "unknown profile command '$p_cmd'" ;;
