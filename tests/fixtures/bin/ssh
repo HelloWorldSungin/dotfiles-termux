@@ -50,6 +50,17 @@ for a in "$@"; do
   prev=$a
 done
 
+fake_port_pause() {
+  [ -n "${FAKE_PORT_PAUSE:-}" ] || return 0
+  : >"$FAKE_PORT_PAUSE/entered"
+  pause_try=0
+  while [ ! -e "$FAKE_PORT_PAUSE/release" ]; do
+    pause_try=$((pause_try + 1))
+    [ "$pause_try" -lt 500 ] || return 1
+    sleep 0.01
+  done
+}
+
 if [ -n "$ctrl" ]; then
   # A control request only ever talks to the socket; never a real connection.
   case $ctrl in
@@ -58,14 +69,39 @@ if [ -n "$ctrl" ]; then
   esac
   if [ -n "$ctlpath" ] && [ -e "$ctlpath" ] && [ -z "${FAKE_PORT_DOWN:-}" ]; then
     if [ "$ctrl" = check ]; then
-      printf 'Master running (pid=%s)\n' "${FAKE_MASTER_PID:-4242}"
+      if [ -n "${FAKE_PORT_CHECK_FAIL:-}" ]; then
+        echo 'master hello exchange failed' >&2
+        exit 255
+      fi
+      if [ -e "$FAKE_STATE/check-unknown" ]; then
+        echo 'unrecognized answer' >&2
+        exit 0
+      fi
+      peer_pid=4242
+      if [ -n "${FAKE_PORT_PEER:-}" ]; then
+        peer_pid=$(python3 "$FM_PEER" check "$FAKE_STATE/peer") || exit 255
+      fi
+      printf 'Master running (pid=%s)\r\n' "${FAKE_MASTER_PID:-$peer_pid}" >&2
       exit 0
     fi
+    fake_port_pause || exit 95
+    case ${FAKE_PORT_EXIT:-ok} in
+      fail) exit 255 ;;
+      unknown) : >"$FAKE_STATE/check-unknown"; exit 255 ;;
+      live) exit 0 ;;
+    esac
+    if [ -n "${FAKE_PORT_PEER:-}" ]; then
+      python3 "$FM_PEER" exit "$FAKE_STATE/peer" || exit 255
+    fi
     rm -f "$ctlpath"
-    printf 'Exit request sent.\n'
+    printf 'Exit request sent.\r\n' >&2
     exit 0
   fi
-  echo "Control socket connect($ctlpath): No such file or directory" >&2
+  if [ -e "$ctlpath" ]; then
+    echo "Control socket connect($ctlpath): Connection refused" >&2
+  else
+    echo "Control socket connect($ctlpath): No such file or directory" >&2
+  fi
   exit 255
 fi
 
@@ -75,7 +111,12 @@ if [ "$has_f" = 1 ] || [ "$has_N" = 1 ]; then
   case ${FAKE_PORT_START:-ok} in
     ok)
       [ -n "$ctlpath" ] || { echo "fake ssh: tunnel start without ControlPath" >&2; exit 96; }
+      fake_port_pause || exit 95
+      if [ -n "${FAKE_PORT_PEER:-}" ]; then
+        python3 "$FM_PEER" start "$FAKE_STATE/peer" >/dev/null || exit 255
+      fi
       : >"$ctlpath"
+      [ -z "${FAKE_PID_WRITE_FAIL:-}" ] || mkdir "${ctlpath%/*}/pid.tmp"
       exit 0
       ;;
     bindfail)

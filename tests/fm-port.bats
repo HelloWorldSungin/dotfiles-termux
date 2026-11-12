@@ -8,8 +8,14 @@ setup() {
   setup_sandbox
 }
 
+teardown() {
+  if [ -f "$FAKE_STATE/peer" ]; then
+    python3 "$FM_PEER" exit "$FAKE_STATE/peer" >/dev/null 2>&1 || true
+  fi
+}
+
 # The fm-owned tunnel state root for this sandbox HOME.
-state_root() { printf '%s/.local/state/fm/ports' "$HOME"; }
+state_root() { printf '%s/fm/ports' "$XDG_STATE_HOME"; }
 # Lines of the fake ssh log for a kind of call: start, check, exit.
 start_calls() { grep -E '\|-f\|' "$FAKE_LOG" || true; }
 check_calls() { grep -E '\|-O\|check\|' "$FAKE_LOG" || true; }
@@ -94,7 +100,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   # fixture alone is not enough: the real /usr/bin/ssh must never be reached.
   nopath=$SANDBOX/nopath
   mkdir -p "$nopath"
-  for tool in sh dirname cat printf sed grep rm mv mkdir readlink touch sleep; do
+  for tool in sh dirname cat printf sed grep rm mv mkdir readlink touch sleep rmdir tr wc; do
     ln -s "$(command -v "$tool")" "$nopath/$tool"
   done
   ssh_visible=$(env PATH="$nopath" sh -c 'command -v ssh') || true
@@ -129,7 +135,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   root=$(state_root)
   [ -f "$root/lavish/def" ]
   [ "$(cat "$root/lavish/pid")" = 4242 ]
-  [ -e "$root/lavish/ctl" ]
+  [ -e "$root/lavish/c" ]
   [ "$(printf '%s\n' "$(cat "$root/lavish/def")" | tr '\n' ' ')" = "local=7431 remote=7431 alias=ct " ]
   [ "$(start_calls | wc -l)" -eq 1 ]
   [ "$(check_calls | wc -l)" -eq 1 ]
@@ -149,7 +155,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [[ $line == *'|HostName=ct110.twingate.test|'* ]]
   [[ $line == *'|-o|IdentitiesOnly=yes|'* && $line == *'|-o|IdentityAgent=none|'* ]]
   [[ $line == *'|-o|ControlMaster=yes|'* && $line == *'|-o|ControlPersist=yes|'* ]]
-  [[ $line == *"|-S|$root/lavish/ctl|"* ]]
+  [[ $line == *"|-S|$root/lavish/c|"* ]]
   [[ $line == *'|-L|127.0.0.1:7431:127.0.0.1:7431|'* ]]
   [[ $line == *'|-l|device|'* && $line == *"|-i|$HOME/.ssh/device-key|"* ]]
   [[ $line == *'|--|ct' ]] && [ "${line##*|}" = ct ]
@@ -174,22 +180,23 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   "$FM" port add lavish 7431 7431
   root=$(state_root)
   check=$(check_calls)
-  [[ $check == 'ssh|-F|none|-T|-S|'"$root"'/lavish/ctl|-O|check|--|ct' ]]
+  [[ $check == 'ssh|-F|none|-T|-S|'"$root"'/lavish/c|-O|check|--|ct' ]]
   "$FM" port delete lavish
   ex=$(exit_calls)
-  [[ $ex == 'ssh|-F|none|-T|-S|'"$root"'/lavish/ctl|-O|exit|--|ct' ]]
+  [[ $ex == 'ssh|-F|none|-T|-S|'"$root"'/lavish/c|-O|exit|--|ct' ]]
   refute grep -E '[|](herdr|session|list)[|]' "$FAKE_LOG"
 }
 
 # --- add: idempotence, conflicts, failures -----------------------------------
 
-@test "add of a running tunnel with the same definition is idempotent" {
+@test "add refuses unverifiable reuse even with the same ports" {
   write_config
   "$FM" port add lavish 7431 7431
   reset_fakes
   run "$FM" port add lavish 7431 7431
-  [ "$status" -eq 0 ]
-  [[ $output == *"tunnel lavish already running"* ]]
+  [ "$status" -eq 1 ]
+  [[ $output == *"original route cannot be verified"* ]]
+  [[ $output == *"fm port delete lavish first"* ]]
   [ "$(start_calls | wc -l)" -eq 0 ]
   [ "$(check_calls | wc -l)" -eq 1 ]
 }
@@ -234,12 +241,12 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [ ! -d "$(state_root)/lavish" ]
 }
 
-@test "a start that leaves a master which does not answer is cleaned up" {
+@test "a start whose master does not answer preserves recovery state" {
   write_config
   FAKE_PORT_DOWN=1 run "$FM" port add lavish 7431 7431
   [ "$status" -eq 1 ]
   [[ $output == *"did not answer after start"* ]]
-  [ ! -d "$(state_root)/lavish" ]
+  [ -d "$(state_root)/lavish" ]
 }
 
 @test "a master answering in an unrecognized form is never adopted" {
@@ -247,12 +254,13 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   FAKE_MASTER_PID=notapid run "$FM" port add lavish 7431 7431
   [ "$status" -eq 1 ]
   [[ $output == *"unrecognized form"* ]]
-  [ ! -d "$(state_root)/lavish" ]
+  [ -d "$(state_root)/lavish" ]
 }
 
 @test "a state directory that cannot be created is exit 1, before ssh" {
   write_config
-  : >"$HOME/.local"
+  mkdir -p "$XDG_STATE_HOME/fm"
+  : >"$XDG_STATE_HOME/fm/ports"
   run "$FM" port add lavish 7431 7431
   [ "$status" -eq 1 ]
   [[ $output == *"cannot create tunnel state directory"* ]]
@@ -273,7 +281,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   write_config
   "$FM" port add lavish 7431 7431
   "$FM" port add board 9000 9000
-  rm "$(state_root)/board/ctl"
+  rm "$(state_root)/board/c"
   run "$FM" port list
   [ "$status" -eq 0 ]
   [[ $output == *"lavish  127.0.0.1:7431 -> ct loopback:7431  running (pid 4242)"* ]]
@@ -302,8 +310,8 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [ "$status" -eq 0 ]
   [[ $output == *"stopped tunnel lavish: 127.0.0.1:7431 -> ct loopback:7431"* ]]
   [ "$(exit_calls | wc -l)" -eq 1 ]
-  [ "$(check_calls | wc -l)" -eq 1 ]
-  [ ! -e "$(state_root)/lavish/ctl" ]
+  [ "$(check_calls | wc -l)" -eq 3 ]
+  [ ! -e "$(state_root)/lavish/c" ]
   [ ! -d "$(state_root)/lavish" ]
   "$FM" port list
 }
@@ -311,7 +319,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
 @test "delete of stale state (socket gone or master dead) needs no kill" {
   write_config
   "$FM" port add lavish 7431 7431
-  rm "$(state_root)/lavish/ctl"
+  rm "$(state_root)/lavish/c"
   reset_fakes
   run "$FM" port delete lavish
   [ "$status" -eq 0 ]
@@ -338,7 +346,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [[ $output == *"nothing was touched"* ]]
   [ "$(exit_calls | wc -l)" -eq 0 ]
   [ -d "$(state_root)/lavish" ]
-  [ -e "$(state_root)/lavish/ctl" ]
+  [ -e "$(state_root)/lavish/c" ]
 
   rm "$(state_root)/lavish/pid"
   run "$FM" port delete lavish
@@ -405,13 +413,13 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
 @test "reconnect: add over dead state re-establishes the same tunnel" {
   write_config
   "$FM" port add lavish 7431 7431
-  rm "$(state_root)/lavish/ctl"
+  rm "$(state_root)/lavish/c"
   reset_fakes
   run "$FM" port add lavish 7431 7431
   [ "$status" -eq 0 ]
   [[ $output == *"tunnel lavish: http://127.0.0.1:7431"* ]]
   [ "$(start_calls | wc -l)" -eq 1 ]
-  [ -e "$(state_root)/lavish/ctl" ]
+  [ -e "$(state_root)/lavish/c" ]
   [ "$(cat "$(state_root)/lavish/pid")" = 4242 ]
 }
 
@@ -445,10 +453,10 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
 
 @test "tunnel state works under a state root containing spaces" {
   write_config
-  export XDG_STATE_HOME="$SANDBOX/state with space"
+  export XDG_STATE_HOME="${SANDBOX#"$REPO"/}/state with space"
   run "$FM" port add lavish 7431 7431
   [ "$status" -eq 0 ]
-  [ -e "$XDG_STATE_HOME/fm/ports/lavish/ctl" ]
+  [ -e "$XDG_STATE_HOME/fm/ports/lavish/c" ]
   run "$FM" port list
   [[ $output == *"lavish  127.0.0.1:7431 -> ct loopback:7431  running"* ]]
   run "$FM" port delete lavish
@@ -466,4 +474,255 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [ "$status" -eq 6 ]
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
   [ ! -d "$(state_root)" ]
+}
+
+@test "saved aliases follow the FM_HOST grammar across all readers" {
+  export FAKE_PORT_PEER=1
+  for alias in CT110 ct.home ct_host a-very-long-fixture-host-alias-over-32-characters; do
+    write_config "FM_HOST=$alias"
+    "$FM" port add lavish 7431 7431
+    run "$FM" port list
+    [ "$status" -eq 0 ]
+    [[ $output == *"$alias loopback:7431  running"* ]]
+    run "$FM" port add board 7431 9000
+    [ "$status" -eq 1 ]
+    [[ $output == *"already tunneled by lavish"* ]]
+    run "$FM" port add lavish 7431 7431
+    [ "$status" -eq 1 ]
+    [[ $output == *"fm port delete lavish first"* ]]
+    "$FM" port delete lavish
+  done
+}
+
+@test "route changes cannot silently reuse the original connection" {
+  export FAKE_PORT_PEER=1
+  write_config
+  "$FM" port add lavish 7431 7431
+  original=$(cat "$(state_root)/lavish/def")
+  for change in 'FM_HOST=CT110' 'FM_HOSTNAME=other.twingate.test' \
+    'FM_SSH_USER=other-device' 'FM_KEY_NAME=other-key'; do
+    : >"$HOME/.ssh/other-key"
+    write_config "$change"
+    reset_fakes
+    run "$FM" port add lavish 7431 7431
+    [ "$status" -eq 1 ]
+    [[ $output == *"original route cannot be verified"* ]]
+    [[ $output != *"already running:"* ]]
+    [ -z "$(start_calls)" ]
+    [ -z "$(exit_calls)" ]
+    [ "$(cat "$(state_root)/lavish/def")" = "$original" ]
+  done
+  "$FM" port delete lavish
+  "$FM" port add lavish 7431 7431
+  [[ $(start_calls) == *"|-i|$HOME/.ssh/other-key|"* ]]
+}
+
+@test "unknown startup status preserves a live peer and its control state" {
+  write_config
+  export FAKE_PORT_PEER=1
+  FAKE_MASTER_PID=notapid run "$FM" port add lavish 7431 7431
+  [ "$status" -eq 1 ]
+  [[ $output == *"unrecognized form; state kept"* ]]
+  [ -e "$(state_root)/lavish/c" ]
+  python3 "$FM_PEER" check "$FAKE_STATE/peer"
+  [ -z "$(exit_calls)" ]
+  run "$FM" port delete lavish
+  [ "$status" -eq 1 ]
+  [[ $output == *"recorded <none>"* ]]
+  python3 "$FM_PEER" check "$FAKE_STATE/peer"
+}
+
+@test "protocol failure keeps state across add list and delete" {
+  write_config
+  export FAKE_PORT_PEER=1
+  "$FM" port add lavish 7431 7431
+  export FAKE_PORT_CHECK_FAIL=1
+  run "$FM" port list
+  [[ $output == *unknown* ]]
+  run "$FM" port add lavish 7431 7431
+  [ "$status" -eq 1 ]
+  run "$FM" port delete lavish
+  [ "$status" -eq 1 ]
+  [ -e "$(state_root)/lavish/c" ]
+  [ -f "$(state_root)/lavish/pid" ]
+  python3 "$FM_PEER" check "$FAKE_STATE/peer"
+  unset FAKE_PORT_CHECK_FAIL
+  "$FM" port delete lavish
+  refute python3 "$FM_PEER" check "$FAKE_STATE/peer"
+}
+
+@test "failed pid recording stops the verified peer before deleting state" {
+  write_config
+  export FAKE_PORT_PEER=1
+  FAKE_PID_WRITE_FAIL=1 run "$FM" port add lavish 7431 7431
+  [ "$status" -eq 1 ]
+  [[ $output == *"master stopped and state removed"* ]]
+  [ ! -d "$(state_root)/lavish" ]
+  refute python3 "$FM_PEER" check "$FAKE_STATE/peer"
+}
+
+@test "failed pid recording preserves state when the verified peer cannot stop" {
+  write_config
+  export FAKE_PORT_PEER=1
+  FAKE_PID_WRITE_FAIL=1 FAKE_PORT_EXIT=fail run "$FM" port add lavish 7431 7431
+  [ "$status" -eq 1 ]
+  [[ $output == *"cleanup uncertain, state kept"* ]]
+  [ -e "$(state_root)/lavish/c" ]
+  python3 "$FM_PEER" check "$FAKE_STATE/peer"
+}
+
+@test "delete keeps recovery state for failed unknown and ineffective exits" {
+  write_config
+  export FAKE_PORT_PEER=1
+  "$FM" port add lavish 7431 7431
+  for outcome in fail unknown live; do
+    FAKE_PORT_EXIT=$outcome run "$FM" port delete lavish
+    [ "$status" -eq 1 ]
+    [[ $output == *"state kept"* ]]
+    [ -e "$(state_root)/lavish/c" ]
+    [ -f "$(state_root)/lavish/pid" ]
+    python3 "$FM_PEER" check "$FAKE_STATE/peer"
+    rm -f "$FAKE_STATE/check-unknown"
+  done
+  "$FM" port delete lavish
+  refute python3 "$FM_PEER" check "$FAKE_STATE/peer"
+}
+
+@test "concurrent adds and deletes cannot touch an in-progress transaction" {
+  export FAKE_PORT_PEER=1
+  write_config
+  pause=$SANDBOX/pause
+  mkdir "$pause"
+  FAKE_PORT_PAUSE=$pause "$FM" port add lavish 7431 7431 >"$SANDBOX/first.out" 2>&1 &
+  first=$!
+  for ((attempt=0; attempt<200; attempt++)); do
+    [ ! -e "$pause/entered" ] || break
+    sleep 0.01
+  done
+  [ -e "$pause/entered" ]
+  for operation in 'add lavish 7431 7431' 'add board 7431 7431' 'delete lavish'; do
+    # shellcheck disable=SC2086
+    run "$FM" port $operation
+    [ "$status" -eq 1 ]
+    [[ $output == *"another port transaction holds"* ]]
+    [ -f "$(state_root)/lavish/def" ]
+    [ -d "$(state_root)/.lock" ]
+  done
+  : >"$pause/release"
+  wait "$first"
+  [ "$(start_calls | wc -l)" -eq 1 ]
+  [ -e "$(state_root)/lavish/c" ]
+  [ -f "$(state_root)/lavish/pid" ]
+  [ ! -e "$(state_root)/.lock" ]
+  "$FM" port delete lavish
+}
+
+@test "sandbox setup overrides an externally supplied XDG root" {
+  sentinel=$SANDBOX/external-state
+  mkdir "$sentinel"
+  printf 'untouched\n' >"$sentinel/marker"
+  (
+    export XDG_STATE_HOME=$sentinel
+    export BATS_TEST_TMPDIR=$SANDBOX/nested
+    setup_sandbox || exit
+    write_config
+    "$FM" port add lavish 7431 7431 || exit
+    "$FM" port list || exit
+    "$FM" port delete lavish
+  )
+  [ "$(cat "$sentinel/marker")" = untouched ]
+  [ "$(ls -A "$sentinel")" = marker ]
+}
+
+@test "maximum permitted name fits the normal Termux home layout" {
+  cd "$SANDBOX"
+  export HOME=./data/data/com.termux/files/home
+  unset XDG_STATE_HOME
+  write_config
+  name=abcdefghijklmnopqrstuvwxyz012345
+  run "$FM" port add "$name" 7431 7431
+  [ "$status" -eq 0 ]
+  [ -e "$HOME/.local/state/fm/ports/$name/c" ]
+  "$FM" port delete "$name"
+}
+
+@test "socket byte limit reserves the OpenSSH suffix before transport" {
+  write_config
+  for bytes in 90 91; do
+    export XDG_STATE_HOME
+    XDG_STATE_HOME=$(python3 - "$SANDBOX" "$REPO" "$bytes" <<'PY'
+import sys
+base = sys.argv[1].removeprefix(sys.argv[2] + "/") + "/"
+end = "/fm/ports/lavish/c"
+print(base + "x" * (int(sys.argv[3]) - len((base + end).encode())))
+PY
+)
+    reset_fakes
+    run "$FM" port add lavish 7431 7431
+    if [ "$bytes" -eq 90 ]; then
+      [ "$status" -eq 0 ]
+      python3 - "$(state_root)/lavish/c.0123456789abcdef" <<'PY'
+import socket
+import sys
+from pathlib import Path
+with socket.socket(socket.AF_UNIX) as listener:
+    listener.bind(sys.argv[1])
+Path(sys.argv[1]).unlink()
+PY
+      "$FM" port delete lavish
+    else
+      [ "$status" -eq 2 ]
+      [[ $output == *"control socket path is too long"* ]]
+      [ ! -s "$FAKE_LOG" ]
+      [ ! -d "$(state_root)/lavish" ]
+    fi
+  done
+}
+
+@test "socket length validation counts multibyte paths in bytes" {
+  write_config
+  export XDG_STATE_HOME="${SANDBOX#"$REPO"/}/$(printf 'é%.0s' {1..40})"
+  run "$FM" port add lavish 7431 7431
+  [ "$status" -eq 2 ]
+  [[ $output == *"control socket path is too long"* ]]
+  [ ! -s "$FAKE_LOG" ]
+}
+
+@test "a delete owns its transaction until the peer has stopped" {
+  write_config
+  export FAKE_PORT_PEER=1
+  "$FM" port add lavish 7431 7431
+  pause=$SANDBOX/pause
+  mkdir "$pause"
+  FAKE_PORT_PAUSE=$pause "$FM" port delete lavish >"$SANDBOX/delete.out" 2>&1 &
+  deleting=$!
+  for ((attempt=0; attempt<200; attempt++)); do
+    [ ! -e "$pause/entered" ] || break
+    sleep 0.01
+  done
+  [ -e "$pause/entered" ]
+  for operation in 'add lavish 7431 7431' 'delete lavish'; do
+    # shellcheck disable=SC2086
+    run "$FM" port $operation
+    [ "$status" -eq 1 ]
+    [[ $output == *"another port transaction holds"* ]]
+    [ -f "$(state_root)/lavish/pid" ]
+    python3 "$FM_PEER" check "$FAKE_STATE/peer"
+  done
+  : >"$pause/release"
+  wait "$deleting"
+  [ ! -d "$(state_root)/lavish" ]
+  refute python3 "$FM_PEER" check "$FAKE_STATE/peer"
+  "$FM" port add lavish 7431 7431
+  "$FM" port delete lavish
+}
+
+@test "OpenSSH control path expansions are refused before transport" {
+  write_config
+  for path in "${SANDBOX#"$REPO"/}/%h" '~fixture-state'; do
+    XDG_STATE_HOME=$path run "$FM" port add lavish 7431 7431
+    [ "$status" -eq 2 ]
+    [[ $output == *"cannot contain OpenSSH path expansions"* ]]
+    [ ! -s "$FAKE_LOG" ]
+  done
 }
