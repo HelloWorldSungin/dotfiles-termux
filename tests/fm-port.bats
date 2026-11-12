@@ -415,10 +415,32 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [ "$(cat "$(state_root)/lavish/pid")" = 4242 ]
 }
 
-@test "fm never kills by pid or pattern: no such call exists in the source" {
-  # The ownership model makes signaling unnecessary; prove it stays that way.
-  refute grep -nE '(^|[^a-z])(kill|pkill|pgrep|killall|fuser|lsof)([ (;]|$)' "$REPO/libexec/fm-port"
-  refute grep -nE '(^|[^a-z])(kill|pkill|pgrep|killall)([ (;]|$)' "$REPO/lib/fm-common.sh"
+@test "fm never signals or scans processes: a sentinel process and kill-family fakes stay untouched" {
+  write_config
+  # External kill-family tools are fakes that log and fail; the builtin kill is
+  # covered by a real sentinel process whose pid the fake master reports.
+  for tool in pkill pgrep killall fuser lsof; do
+    printf '#!/bin/sh\necho "%s $*" >>"$FAKE_LOG.proc"\nexit 99\n' "$tool" >"$FIXTURES/$tool"
+    chmod +x "$FIXTURES/$tool"
+  done
+  sleep 300 &
+  sentinel=$!
+  FAKE_MASTER_PID=$sentinel run "$FM" port add lavish 7431 7431
+  [ "$status" -eq 0 ]
+  FAKE_MASTER_PID=$sentinel run "$FM" port list
+  [ "$status" -eq 0 ]
+  # Mismatched pid: refused, sentinel untouched.
+  FAKE_MASTER_PID=$((sentinel + 1)) run "$FM" port delete lavish
+  [ "$status" -eq 1 ]
+  kill -0 "$sentinel"
+  # Owned delete goes through the control socket only; the process named by the
+  # reported pid is never signaled.
+  FAKE_MASTER_PID=$sentinel run "$FM" port delete lavish
+  [ "$status" -eq 0 ]
+  kill -0 "$sentinel"
+  kill "$sentinel"
+  wait "$sentinel" 2>/dev/null || true
+  [ ! -e "$FAKE_LOG.proc" ]
 }
 
 @test "tunnel state works under a state root containing spaces" {
