@@ -29,7 +29,9 @@ fm_require_cmd jq "Termux: pkg install jq"
 
 # The full interface is interactive; refuse before connecting when fm is not
 # itself on a terminal (otherwise the remote UI would render into a pipe).
-[ -t 0 ] && [ -t 1 ] || fm_die "$FM_E_USAGE" "attach needs fm's stdin and stdout to be a terminal"
+if [ ! -t 0 ] || [ ! -t 1 ]; then
+  fm_die "$FM_E_USAGE" "attach needs fm's stdin and stdout to be a terminal"
+fi
 
 # --- phase 1: read-only discovery (same fail-closed rule as fm status) ------
 fm_require_route
