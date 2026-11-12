@@ -28,9 +28,9 @@ File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `
 | Key | Required | Default | Rule |
 | --- | --- | --- | --- |
 | `FM_HOST` | attach, status, transfers, port add | none | One SSH alias: letters, digits, `. _ -`, starts with a letter or digit; an environment value must match the file's alias before SSH connects |
-| `FM_HOSTNAME` | status, transfers, port add | none | File-only literal Twingate resource address: letters, digits, `. _ : -`, starts with a letter or digit |
-| `FM_SSH_USER` | status, transfers, port add | none | File-only plain host login name: letters, digits, `. _ -`, starts with a letter, digit or underscore |
-| `FM_KEY_NAME` | status, transfers, port add | none | File-only existing readable device key filename in `~/.ssh`: letters, digits, `. _ -`, starts with a letter or digit |
+| `FM_HOSTNAME` | attach, status, transfers, port add | none | File-only literal Twingate resource address: letters, digits, `. _ : -`, starts with a letter or digit |
+| `FM_SSH_USER` | attach, status, transfers, port add | none | File-only plain host login name: letters, digits, `. _ -`, starts with a letter, digit or underscore |
+| `FM_KEY_NAME` | attach, status, transfers, port add | none | File-only existing readable device key filename in `~/.ssh`: letters, digits, `. _ -`, starts with a letter or digit |
 | `FM_SESSION` | attach, status | none | existing Herdr session name: letters, digits, `. _ -`, starts with a letter or digit, at most 64 chars; `default` is Herdr's default session |
 | `FM_HERDR_BIN` | no | `herdr` | plain command or path on the host: letters, digits, `. _ / ~ + -`, no leading `-` |
 | `FM_UPLOAD_DIR` | shot | none | remote directory `fm shot` uploads to when no `REMOTE_DIR` is given; any path characters except control characters; the directory must already exist on the host |
@@ -54,8 +54,8 @@ File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `
 | 2 | usage or configuration error |
 | 3 | remote precondition failed: session not running, herdr missing, an answer that could not be parsed, or the expected instance no longer behind the session name (replaced or disappeared) |
 | 4 | SSH transport failure (ssh exit 255) on discovery, attach, or transfer; an attempted upload's outcome may be unknown |
-| 5 | required local command or screenshot unavailable, or a Termux:API request timed out |
-| 6 | required capability unavailable: attach-only, or native atomic no-replace publication |
+| 5 | required local command (including jq) or screenshot unavailable, or a Termux:API request timed out |
+| 6 | required capability unavailable: exact-instance attach (see discovery and native-unsupported cases below), or native atomic no-replace publication |
 | 7 | a destination name already exists; the existing destination was not changed |
 
 Messages go to stderr prefixed `fm:`. `fm status` prints one line on stdout when the session is running.
@@ -100,6 +100,8 @@ The download write-error oracle follows OpenSSH's [output-channel handler](https
 
 Discovery requires lossless UTF-8 decoding and rejects unpaired surrogate escapes in every string and key. Every entry's name must contain 1-64 ASCII letters, digits, `.`, `_`, or `-`, and every present `instance_id` must contain exactly 32 lowercase hex characters, including in neighboring or stopped entries. Valid Unicode paths and paired surrogate escapes are accepted.
 
+The instance id is generated per server process from OS entropy; a name, pid, socket path or protocol version can never stand in for it.
+
 fm maps the native exit status onto its own contract rather than copying the numbers:
 
 | native `attach-existing` exit | fm exit | fm report |
@@ -114,4 +116,4 @@ fm maps the native exit status onto its own contract rather than copying the num
 | ssh 255 | 4 | SSH transport failure or drop; the session may still be running (a host reboot also ends it) |
 | anything else | 1 | unexpected failure |
 
-A host whose Herdr publishes no `instance_id` (the installed 0.9.5 today) is refused with exit 6 after discovery, and no attach command is sent: fm never degrades to a launch-or-attach path. fm never retries an attach, never falls back to another session, a direct-terminal stream, or a replacement instance; a fresh `fm attach` run is the only way to select a new instance, and it is always an explicit user action. The remote words are the validated session name, the validated Herdr path and the 32-hex id, so the space-joined remote command cannot be split or injected.
+A discovered running session whose Herdr publishes no `instance_id` is refused with exit 6 after discovery, and no attach command is sent: fm never degrades to a launch-or-attach path. See [README status](../README.md#status) for installed-host compatibility. fm never retries an attach, never falls back to another session, a direct-terminal stream, or a replacement instance; a fresh `fm attach` run is the only way to select a new instance, and it is always an explicit user action. The remote words are the validated session name, the validated Herdr path and the 32-hex id, so the space-joined remote command cannot be split or injected.

@@ -1,6 +1,6 @@
 # One-device tracer: attach and clipboard
 
-**Status: NOT RUN on any device.** `fm attach` now implements exact-instance attachment in source (read-only discovery, then `herdr attach-existing --session <name> --instance-id <id>` over a forced PTY), but the Herdr **installed on the host (0.9.5) predates the capability**, so on the current host `fm attach` refuses with exit 6 after read-only discovery. Attach-dependent checks below stay **BLOCKED** until a host Herdr with the capability exists and this tracer runs on a device. Everything below is a procedure to execute, not a result. Do not copy a result into the README or a PR description unless you actually observed it, on the device named in the row.
+**Status: NOT RUN on any device.** See [README status](../README.md#status) for source implementation and installed-host compatibility, and the [exact-instance contract](interfaces.md#attach-exact-instance) for attach behavior. Attach-dependent checks below stay **BLOCKED** until a host Herdr with the capability exists and this tracer runs on a device. Everything below is a procedure to execute, not a result. Do not copy a result into the README or a PR description unless you actually observed it, on the device named in the row.
 
 Source CI (`make check`) never counts as a pass for any step here. It runs against fakes and cannot see Android, Termux, a real SSH link or Herdr.
 
@@ -12,7 +12,7 @@ This procedure touches a real device and a real host. Before starting, you need 
 - [ ] creating a device SSH key and enrolling its public half on the host (host security change);
 - [ ] using an existing Herdr session on the host for status and future attach checks.
 
-Starting, stopping or creating Herdr sessions is **not** part of the tracer. If the session you want does not exist, stop and ask the host owner. `fm attach` never starts or creates a session; on a host whose Herdr publishes no instance id it refuses with exit 6.
+Starting, stopping or creating Herdr sessions is **not** part of the tracer. If the session you want does not exist, stop and ask the host owner. `fm attach` never starts or creates a session; see E2 for the unsupported-host refusal check.
 
 Pick **one** device for the first pass. Record its name, Android and Termux versions, the keyboard in use, and whether it is on the Fold cover screen, Fold DeX, or the Xiaomi Pad 8 Pro.
 
@@ -52,7 +52,7 @@ echo two  café ✓
 ### E. Status and attach (needs the gate above)
 
 - **E1** `fm config` shows the alias, literal resource address, host user, key filename, and session from the device-local config. With separate host access permission, `fm status` should print `running` for an existing running session.
-- **E2** On the current host (installed Herdr 0.9.5), `fm attach` exits 6 with "publishes no instance id" after one read-only discovery SSH call; no attach command is sent. Record this refusal. On a host whose Herdr supports `attach-existing`, continue to E3.
+- **E2** On a host with a running session but no published instance id (see [installed-host compatibility](../README.md#status)), run `fm attach` from a terminal. Expect: exit 6 with "publishes no instance id" after one read-only discovery SSH call; no attach command is sent. Record this refusal. On a host whose Herdr supports `attach-existing`, continue to E3.
 - **E3** On a host whose Herdr supports `attach-existing`, `fm attach` from a terminal shows the full interface of the exact running instance. Record that it lands in the expected session (check the session name and workspace contents).
 - **E4** Detach with Herdr's detach key. Expect: `fm attach` exits 0 and `fm status` still reports running. Then run `fm attach` again (a fresh explicit selection) and expect it to attach to the same instance again.
 - **E5** Network loss and remote Ctrl+C: drop the network (or lock/unlock the device with Twingate reconnecting), record `fm attach`'s exit code and whether a fresh `fm attach` still reaches the session; press Ctrl+C inside Herdr and record whether it reaches the remote program rather than killing the attach. No automatic reconnect is claimed or expected: fm exits and a fresh explicit run is required.
@@ -87,7 +87,7 @@ Each step ends by pasting in a different Android app (Keep, Chrome address bar, 
 
 ### T6. Refusal and no-creation
 
-- **T6a** With `FM_SESSION=no-such-session`, run `fm attach`. Expect: exit 3 (session not found) after one read-only discovery SSH call, on any host, including one whose Herdr predates `attach-existing`. Nothing is created or started. Exit 6 is reserved for a session that is running but publishes no instance id (see E2).
+- **T6a** With `FM_SESSION=no-such-session`, run `fm attach` from a terminal. Expect: exit 3 (session not found) after one read-only discovery SSH call, on any host, including one whose Herdr predates `attach-existing`. Nothing is created or started. During discovery, exit 6 is reserved for a session that is running but publishes no instance id (see E2); later native exit mappings are in the [attach contract](interfaces.md#attach-exact-instance).
 - **T6b BLOCKED until a capability host exists:** with the host owner, compare `herdr session list` before and after a missing-session refusal. Expect: no new session. Do not stop or start the real session for this test. Source tests already prove the fm side never sends a creating command; this row is about the real host's inventory.
 
 ### I. Files and photos (push, pull, pick, share, shot)
@@ -129,7 +129,7 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 | G1-G2 paste and Ctrl+V inside Herdr | BLOCKED | BLOCKED | BLOCKED |
 | H1-H7 fm port tunnels, conflicts, reconnect, cleanup | NOT RUN | NOT RUN | NOT RUN |
 | T6a missing-session refusal (exit 3, any host) | NOT RUN | NOT RUN | NOT RUN |
-| T6b no-creation after future attach implementation | BLOCKED | BLOCKED | BLOCKED |
+| T6b no-creation on a capability host | BLOCKED | BLOCKED | BLOCKED |
 | I1-I4 push/pull, collisions, interruption | NOT RUN | NOT RUN | NOT RUN |
 | I5-I7 picker success/cancel/permission | NOT RUN | NOT RUN | NOT RUN |
 | I8 share sheet | NOT RUN | NOT RUN | NOT RUN |

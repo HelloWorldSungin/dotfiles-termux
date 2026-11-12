@@ -38,7 +38,7 @@ Existing files are preserved: only the marked block is replaced or removed, the 
 
 If Termux `chsh` is missing, fails, or does not persist an executable zsh target, bootstrap finishes the other safe setup steps but exits 1 with a zsh setup warning. Install or repair `termux-tools`, then rerun bootstrap; a successful rerun leaves the completed steps unchanged.
 
-Then edit `${XDG_CONFIG_HOME:-~/.config}/fm/config` (it stays on the device, untracked). Set one `FM_HOST` alias, the literal Twingate resource address in `FM_HOSTNAME`, the host login in `FM_SSH_USER`, the device key filename under `~/.ssh` in `FM_KEY_NAME`, and `FM_SESSION`. `fm status` refuses missing, unreadable, syntactically invalid, or mismatched route values before connecting; the configured key file must exist and be readable. It gives these values to OpenSSH with `-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, and `IdentityAgent=none`. General user and system SSH settings and agent identities are not inherited. Source checks cannot establish that a real connection traverses Twingate or authenticates CT110.
+Then edit `${XDG_CONFIG_HOME:-~/.config}/fm/config` (it stays on the device, untracked). Set one `FM_HOST` alias, the literal Twingate resource address in `FM_HOSTNAME`, the host login in `FM_SSH_USER`, the device key filename under `~/.ssh` in `FM_KEY_NAME`, and `FM_SESSION`. `fm status` and `fm attach` refuse missing, unreadable, syntactically invalid, or mismatched route values before connecting; the configured key file must exist and be readable. They give these values to OpenSSH with `-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, and `IdentityAgent=none`. General user and system SSH settings and agent identities are not inherited. Source checks cannot establish that a real connection traverses Twingate or authenticates CT110.
 
 ### Files and photos (source only; real device behavior NOT RUN)
 
@@ -77,9 +77,9 @@ Configuration is `KEY=VALUE` lines, parsed (never sourced). See the [configurati
 
 ### Attach safety boundary
 
-`fm attach` implements exact-instance attachment against Herdr's `attach-existing` capability, in two phases over the one dedicated device route: a read-only `herdr session list --json` lookup that must find `FM_SESSION` running **and** publishing a 32-hex `instance_id`, then a single interactive `herdr attach-existing --session <name> --instance-id <id>` call on a forced remote PTY. The instance id is generated per server process from OS entropy; a name, pid, socket path or protocol version can never stand in for it.
+`fm attach` discovers the configured running session over the dedicated device route, then requests attachment to that exact instance through Herdr's `attach-existing` capability. See the [exact-instance contract](docs/interfaces.md#attach-exact-instance) for discovery validation, native commands, and exit mappings.
 
-The safety boundary is structural, not a precheck race: the connected server verifies the expected instance on that same connection before the client accepts input or draws anything, so a session replaced between discovery and attach is refused (`instance_mismatch`), and fm never retries, falls back, or reconnects to a replacement by itself. `herdr session attach` and a bare `herdr` launch (both launch-or-attach) are never sent. A host whose Herdr predates the capability publishes no instance id; `fm attach` refuses it with exit 6 and sends no attach command - this is today's installed 0.9.5 host. Native exit statuses are mapped onto fm's contract (see [docs/interfaces.md](docs/interfaces.md)): mismatch and unavailable are exit 3, an unverifiable server is exit 6, loss without detach is exit 1, an SSH drop is exit 4.
+The connected server verifies the expected instance on that same connection before the client accepts input or draws anything, so a session replaced between discovery and attach is refused. fm never retries, falls back, or reconnects to a replacement by itself. `herdr session attach` and a bare `herdr` launch (both launch-or-attach) are never sent. See [Status](#status) for the installed host's capability limit.
 
 `fm attach` needs fm's stdin and stdout to be a terminal and refuses with exit 2 before any SSH call otherwise. `fm status` uses the same `ssh -T <alias> herdr session list --json` read-only status check as before, and is never treated as authorization for a launch-or-attach command. `ClearAllForwardings=yes` prevents an SSH config forwarding rule from creating a tunnel on either call.
 
@@ -93,8 +93,8 @@ To change or restart a live tunnel, explicitly `fm port delete NAME` before addi
 
 ## Clipboard model (what is designed, not what is proven)
 
-- **Herdr to Android, pending attachment:** a future attach path with a TTY would allow Herdr to emit OSC 52 (`ESC ] 52 ; c ; <base64> BEL`) to Termux. Whether Termux transfers that to Android is unverified. Mouse-drag select and copy mode are planned tracer checks.
-- **Android to Herdr, pending attachment:** ordinary terminal paste into a focused pane. Which gesture or shortcut works on each device (long-press menu, Ctrl+Alt+V, Ctrl+Shift+V, mouse right-click in DeX) is unverified. Image paste is not part of this path.
+- **Herdr to Android, pending device verification:** the implemented attach path requests a remote PTY for Herdr to emit OSC 52 (`ESC ] 52 ; c ; <base64> BEL`) to Termux. Whether Termux transfers that to Android is unverified. Mouse-drag select and copy mode are planned tracer checks.
+- **Android to Herdr, pending device verification:** ordinary terminal paste into a focused pane. Which gesture or shortcut works on each device (long-press menu, Ctrl+Alt+V, Ctrl+Shift+V, mouse right-click in DeX) is unverified. Image paste is not part of this path.
 - **Fallbacks:** Termux's own text selection on the visible screen, and `fm clip set|get` for the local Android clipboard. `fm clip` needs the Termux:API app (manual) and is a local helper only, not something deployed on the host.
 - **Terminal controls:** the managed zsh configuration is expected to preserve Ctrl+C and Ctrl+V. Source tests check its effect on terminal settings and zsh key bindings; actual hardware and on-screen behavior still needs device testing.
 
@@ -111,8 +111,7 @@ To change or restart a live tunnel, explicitly `fm port delete NAME` before addi
 ## Known limitations
 
 - Not run on any device. Every device-dependent claim above is an expectation until the tracer records a result.
-- The `session list --json` format is taken from Herdr 0.9.5 source (plus the `instance_id` field of the exact-instance capability). If a future Herdr changes it, `fm` fails closed (exit 3) rather than guessing; re-run the tracer after Herdr upgrades.
-- Exact-instance attach is implemented in source only. The Herdr installed on the host today (0.9.5) predates the capability, so on the current host `fm attach` refuses with exit 6 after read-only discovery; attaching for real needs a host Herdr that supports `attach-existing`, plus device testing that has not happened.
+- The `session list --json` format is taken from Herdr 0.9.5 source (plus the `instance_id` field of the exact-instance capability). `fm attach` rejects discovery answers outside the [supported shape](docs/interfaces.md#attach-exact-instance) with exit 3; re-run the tracer after Herdr upgrades. See [Status](#status) for current host compatibility.
 - `fm port` tunnels are verified only against fake transports in CI. Real bind conflicts, reconnect latency, Termux restarts and Android Chrome reachability are unverified (tracer section H, NOT RUN); a working desktop Kay tunnel proves nothing about this device.
 - `fm` is POSIX `sh`; zsh is the interactive shell, not the script language.
 - Remote `herdr` must be findable by a non-interactive SSH command. If it is not on that `PATH`, set `FM_HERDR_BIN` (for example `~/.local/bin/herdr`).
