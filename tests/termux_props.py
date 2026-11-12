@@ -1,6 +1,6 @@
 """A small model of how Termux reads termux.properties, for the profile tests.
 
-It is a consumer model, not Termux: it reads the file the way java.util.Properties
+It is a consumer model, not Termux: it reads the file the way Android java.util.Properties
 does (Termux calls Properties.load with a UTF-8 reader and the last duplicate
 wins), then checks the keys, values and extra-keys layout against the lists in
 termux-app's TermuxPropertyConstants.java and the Termux wiki's extra-keys
@@ -16,6 +16,7 @@ writes) rejects them.
 """
 
 import sys
+import unicodedata
 
 BOOLEAN_KEYS = {
     "disable-file-share-receiver",
@@ -71,16 +72,30 @@ class ModelError(Exception):
     pass
 
 
+def android_whitespace(char):
+    return char in "\t\n\v\f\r\x1c\x1d\x1e\x1f" or (
+        unicodedata.category(char) in {"Zs", "Zl", "Zp"}
+        and char not in "\u00a0\u2007\u202f"
+    )
+
+
+def strip_whitespace(text):
+    index = 0
+    while index < len(text) and android_whitespace(text[index]):
+        index += 1
+    return text[index:]
+
+
 def logical_lines(text):
     """Yield (line_number, logical line) the way Properties.load joins them."""
     pending = None
     start = 0
-    for number, raw in enumerate(text.splitlines(), 1):
+    for number, raw in enumerate(text.split("\n"), 1):
         if pending is not None:
-            raw = raw.lstrip(" \t\f")
+            raw = strip_whitespace(raw)
             current = pending + raw
         else:
-            stripped = raw.lstrip(" \t\f")
+            stripped = strip_whitespace(raw)
             if not stripped or stripped[0] in "#!":
                 continue
             current = raw
@@ -90,11 +105,11 @@ def logical_lines(text):
             pending = current[:-1]
             continue
         pending = None
-        current = current.lstrip(" \t\f")
+        current = strip_whitespace(current)
         if current:
             yield start, current
-    if pending is not None and pending.lstrip(" \t\f"):
-        yield start, pending.lstrip(" \t\f")
+    if pending is not None and strip_whitespace(pending):
+        yield start, strip_whitespace(pending)
 
 
 def unescape(text):
@@ -129,13 +144,13 @@ def split_key_value(line):
         if char == "\\":
             i += 2
             continue
-        if char in "=: \t\f":
+        if char in "=:" or android_whitespace(char):
             break
         i += 1
     key = line[:i]
-    rest = line[i:].lstrip(" \t\f")
+    rest = strip_whitespace(line[i:])
     if rest[:1] in ("=", ":"):
-        rest = rest[1:].lstrip(" \t\f")
+        rest = strip_whitespace(rest[1:])
     return unescape(key), unescape(rest)
 
 

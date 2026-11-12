@@ -873,7 +873,7 @@ FAULT
       preview) set -- show fold-dex ;;
       *) set -- apply fold-dex ;;
     esac
-    for tool in awk sed cksum cat cp tail; do
+    for tool in awk sed cksum cat cp head tail; do
       profile_tool_failures "$tool" "$@"
     done
   done
@@ -1050,4 +1050,128 @@ FAULT
   cmp "$PROPS" "$SANDBOX/edited"
   cmp "$PROPS.dotfiles-termux.bak" "$SANDBOX/backup"
   [ "$(reloads)" -eq 0 ]
+}
+
+
+@test "Android Character.isWhitespace code points are refused with exact settings preservation" {
+  spaces=($'\v' $'\x1c' $'\x1d' $'\x1e' $'\x1f' $'\u1680' $'\u2000' $'\u2001' $'\u2002' $'\u2003' $'\u2004' $'\u2005' $'\u2006' $'\u2008' $'\u2009' $'\u200a' $'\u2028' $'\u2029' $'\u205f' $'\u3000')
+  mkdir -p "$HOME/.termux"
+  for space in "${spaces[@]}"; do
+    for key in extra-keys hide-soft-keyboard-on-startup; do
+      if [ "$key" = extra-keys ]; then value='[["ESC"]]'; else value=false; fi
+      printf '%s%s=%s\n' "$space" "$key" "$value" >"$PROPS"
+      [ "$(props_model get "$PROPS" "$key")" = "$value" ]
+      cp "$PROPS" "$SANDBOX/before"
+      reset_fakes
+      for attempt in 'status' 'apply fold-dex' 'reset'; do
+        pline "$attempt"
+        [ "$status" -eq 7 ]
+        [[ $output == *"Android whitespace unsupported by fm"* ]]
+        cmp "$PROPS" "$SANDBOX/before"
+        [ ! -e "$PROPS.dotfiles-termux.bak" ]
+      done
+      [ "$(reloads)" -eq 0 ]
+    done
+  done
+}
+
+@test "Android whitespace in delimiters and continuations is refused with and without owned blocks" {
+  mkdir -p "$HOME/.termux"
+  for owned in no yes; do
+    for key in extra-keys hide-soft-keyboard-on-startup; do
+      for position in delimiter value key-continuation value-continuation; do
+        : >"$PROPS"
+        if [ "$owned" = yes ]; then
+          profile apply fold-dex
+          [ "$status" -eq 0 ]
+        fi
+        if [ "$key" = extra-keys ]; then value='[["ESC"]]'; else value=false; fi
+        python3 - "$PROPS" "$key" "$value" "$position" <<'FIXTURE'
+from pathlib import Path
+import sys
+path, key, value, position = sys.argv[1:]
+if position == "delimiter":
+    line = key + "\u2003=" + value
+elif position == "value":
+    line = key + "=\u2003" + value
+elif position == "key-continuation":
+    line = key[:3] + "\\\n\u2003" + key[3:] + "=" + value
+else:
+    line = key + "=\\\n\u2003" + value
+with Path(path).open("ab") as handle:
+    handle.write((line + "\n").encode())
+FIXTURE
+        [ "$(props_model get "$PROPS" "$key")" = "$value" ]
+        rm -f "$PROPS.dotfiles-termux.bak"
+        cp "$PROPS" "$SANDBOX/before"
+        reset_fakes
+        for attempt in 'status' 'apply fold-cover' 'apply fold-dex' 'apply tablet' 'reset'; do
+          pline "$attempt"
+          [ "$status" -eq 7 ] || { echo "$owned $key $position $attempt: $status $output"; return 1; }
+          [[ $output == *"Android whitespace unsupported by fm"* ]]
+          cmp "$PROPS" "$SANDBOX/before"
+          [ ! -e "$PROPS.dotfiles-termux.bak" ]
+        done
+        [ "$(reloads)" -eq 0 ]
+      done
+    done
+  done
+}
+
+@test "the Android consumer distinguishes whitespace, non-breaking spaces and natural lines" {
+  mkdir -p "$HOME/.termux"
+  printf '\342\200\203# extra-keys=[["F1"]]\n\342\200\203! hide-soft-keyboard-on-startup=true\nextra-keys\342\200\203:\342\200\203[["ESC"]]\n' >"$PROPS"
+  run props_model keys "$PROPS"
+  [ "$status" -eq 0 ]
+  [ "$output" = extra-keys ]
+  [ "$(props_model get "$PROPS" extra-keys)" = '[["ESC"]]' ]
+  for space in $'\u00a0' $'\u2007' $'\u202f' $'\u0085'; do
+    printf '%sextra-keys=[["ESC"]]\n' "$space" >"$PROPS"
+    run props_model get "$PROPS" extra-keys
+    [ "$status" -eq 1 ]
+    [ "$(props_model get "$PROPS" "${space}extra-keys")" = '[["ESC"]]' ]
+  done
+  for separator in $'\v' $'\f' $'\x1c' $'\x1d' $'\x1e' $'\u0085' $'\u2028' $'\u2029'; do
+    printf 'note=prefix%sextra-keys=[["ESC"]]\n' "$separator" >"$PROPS"
+    run props_model keys "$PROPS"
+    [ "$status" -eq 0 ]
+    [ "$output" = note ]
+    [ "$(props_model get "$PROPS" note)" = "prefix${separator}extra-keys=[[\"ESC\"]]" ]
+  done
+}
+
+@test "reselection and reset preserve retained suffix bytes including an unterminated EOF" {
+  suffixes=('bell-character=ignore' $'# café ✓\nbell-character=ignore' $'\r\nbell-character=ignore\r\n' $'bell-character=ignore\n\n')
+  printf 'terminal-margin-horizontal=6\r\n# café ✓\n' >"$SANDBOX/prefix"
+  prefix_size=$(wc -c <"$SANDBOX/prefix")
+  for source in fold-cover fold-dex tablet legacy; do
+    for suffix in "${suffixes[@]}"; do
+      rm -rf "${HOME:?}/.termux"
+      mkdir -p "$HOME/.termux"
+      cp "$SANDBOX/prefix" "$PROPS"
+      chmod 640 "$PROPS"
+      if [ "$source" = legacy ]; then boot; else profile apply "$source"; fi
+      [ "$status" -eq 0 ]
+      printf '%s' "$suffix" >"$SANDBOX/suffix"
+      cat "$SANDBOX/suffix" >>"$PROPS"
+      suffix_size=$(wc -c <"$SANDBOX/suffix")
+      for name in fold-cover fold-dex tablet; do
+        profile apply "$name"
+        [ "$status" -eq 0 ]
+        assert_layout "$name"
+        head -c "$prefix_size" "$PROPS" >"$SANDBOX/retained-prefix"
+        tail -c "$suffix_size" "$PROPS" >"$SANDBOX/retained-suffix"
+        cmp "$SANDBOX/retained-prefix" "$SANDBOX/prefix"
+        cmp "$SANDBOX/retained-suffix" "$SANDBOX/suffix"
+        [ "$(props_model get "$PROPS" bell-character)" = ignore ]
+        [ "$(stat -c %a "$PROPS")" = 640 ]
+      done
+      profile reset
+      [ "$status" -eq 0 ]
+      cat "$SANDBOX/prefix" "$SANDBOX/suffix" >"$SANDBOX/expected"
+      cmp "$PROPS" "$SANDBOX/expected"
+      cmp "$PROPS.dotfiles-termux.bak" "$SANDBOX/prefix"
+      [ "$(stat -c %a "$PROPS")" = 640 ]
+    done
+  done
 }

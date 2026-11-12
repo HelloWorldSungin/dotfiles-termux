@@ -97,7 +97,7 @@ p_render() {
 # ':' or whitespace, and \uXXXX / backslash escapes inside keys. With USEMARKS=1
 # the managed block is skipped.
 p_scan() {
-  awk -F'\t' -v b="$BEGIN_MARK" -v e="$END_MARK" -v usemarks="$2" '
+  LC_ALL=C awk -F'\t' -v b="$BEGIN_MARK" -v e="$END_MARK" -v usemarks="$2" '
     function hexval(h,   i, c, v, d) {
       v = 0
       for (i = 1; i <= length(h); i++) {
@@ -130,8 +130,12 @@ p_scan() {
       if (t == "") return
       print ln "\t" keyof(t)
     }
-    BEGIN { cr = sprintf("%c", 13) }
+    BEGIN {
+      cr = sprintf("%c", 13)
+      unsupported = "[\013\034-\037]|\341\232\200|\342\200[\200-\206\210-\212\250\251]|\342\201\237|\343\200\200"
+    }
     {
+      if ($0 ~ unsupported) { pend_on = 0; exit 8 }
       raw = $0
       if (substr(raw, length(raw)) == cr) raw = substr(raw, 1, length(raw) - 1)
       if (usemarks && (raw == b || raw == e)) {
@@ -197,6 +201,10 @@ p_inspect() {
     p_scan_rc=$?
     if [ "$p_scan_rc" -eq 7 ]; then
       p_state=damaged p_detail="$p_tgt has a property continuation dependent on a managed-block boundary or end of file"
+      return 0
+    fi
+    if [ "$p_scan_rc" -eq 8 ]; then
+      p_state=damaged p_detail="$p_tgt contains Android whitespace unsupported by fm; nothing was changed"
       return 0
     fi
     fm_die "$FM_E_FAIL" "cannot scan $p_tgt; nothing was changed"
@@ -366,11 +374,11 @@ EOF
   p_render "$p_name" >"$p_work/block" || fm_die "$FM_E_FAIL" "cannot stage profile; nothing was changed"
   p_cand=$p_work/candidate
   if [ "$p_have_block" -eq 1 ]; then
-    awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v blk="$p_work/block" '
-      $0 == b && !done { while ((r = getline l < blk) > 0) print l; if (r < 0) exit 1; skipping = 1; next }
-      skipping { if ($0 == e) { skipping = 0; done = 1 } ; next }
-      { print }
-    ' "$p_tgt" >"$p_cand" || fm_die "$FM_E_FAIL" "cannot stage settings; nothing was changed"
+    {
+      head -n "$((p_bl - 1))" "$p_tgt" &&
+        cat "$p_work/block" &&
+        tail -n "+$((p_el + 1))" "$p_tgt"
+    } >"$p_cand" || fm_die "$FM_E_FAIL" "cannot stage settings; nothing was changed"
   elif [ -f "$p_tgt" ]; then
     {
       cat "$p_tgt" || fm_die "$FM_E_FAIL" "cannot stage existing settings; nothing was changed"
@@ -410,7 +418,10 @@ p_do_reset() {
     p_previous=$(sed -n "$((p_bl - 1))p" "$p_tgt") || fm_die "$FM_E_FAIL" "cannot read settings boundary; nothing was changed"
     [ -n "$p_previous" ] || p_skip_from=$((p_bl - 1))
   fi
-  awk -v from="$p_skip_from" -v to="$p_el" 'NR < from || NR > to { print }' "$p_tgt" >"$p_work/candidate" || fm_die "$FM_E_FAIL" "cannot stage settings; nothing was changed"
+  {
+    head -n "$((p_skip_from - 1))" "$p_tgt" &&
+      tail -n "+$((p_el + 1))" "$p_tgt"
+  } >"$p_work/candidate" || fm_die "$FM_E_FAIL" "cannot stage settings; nothing was changed"
   p_commit "$p_work/candidate"
   p_say "removed the managed block ($p_profile) from $p_tgt; your other settings are unchanged"
   p_reload
