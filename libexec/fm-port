@@ -56,7 +56,11 @@ fm_port_valid_port() {
 }
 
 fm_port_root() {
-  printf '%s/fm/ports\n' "${XDG_STATE_HOME:-${HOME:?HOME is not set}/.local/state}"
+  fm_state_root=${XDG_STATE_HOME:-${HOME:?HOME is not set}/.local/state}
+  case $fm_state_root in
+    '~'* | *%* | *'$'*) fm_die "$FM_E_USAGE" "control socket path cannot contain OpenSSH path expansions; use a literal state directory" ;;
+  esac
+  printf '%s/fm/ports\n' "$fm_state_root"
 }
 
 # fm_port_def_read DIR: read the definition file into fm_def_local,
@@ -177,6 +181,7 @@ fm_port_live_elsewhere() {
     [ -d "$fm_pe_dir" ] || continue
     fm_pe_name=${fm_pe_dir%"${fm_pe_dir##*[!/]}"}
     fm_pe_name=${fm_pe_name##*/}
+    fm_port_valid_name "$fm_pe_name" || continue
     [ "$fm_pe_name" != "$2" ] || continue
     fm_port_def_read "$fm_pe_dir" || continue
     [ "$fm_def_local" = "$1" ] || continue
@@ -199,9 +204,6 @@ fm_port_add() {
   fm_root_dir=$(fm_port_root) || exit "$?"
   fm_dir=$fm_root_dir/$1
   fm_ctl=$fm_dir/c
-  case $fm_ctl in
-    '~'* | *%*) fm_die "$FM_E_USAGE" "control socket path cannot contain OpenSSH path expansions; use a literal XDG_STATE_HOME" ;;
-  esac
   fm_ctl_bytes=$(LC_ALL=C printf '%s' "$fm_ctl" | wc -c)
   [ "$fm_ctl_bytes" -le 90 ] || fm_die "$FM_E_USAGE" "control socket path is too long (maximum 90 bytes before OpenSSH's 17-byte suffix); use a shorter XDG_STATE_HOME"
   fm_port_lock
@@ -299,6 +301,7 @@ fm_port_list() {
     [ -d "$fm_dir" ] || continue
     fm_dir_name=${fm_dir%"${fm_dir##*[!/]}"}
     fm_dir_name=${fm_dir_name##*/}
+    fm_port_valid_name "$fm_dir_name" || continue
     fm_found=1
     if fm_port_husk "$fm_dir"; then
       printf '%s  (interrupted add; fm port add %s LOCAL REMOTE re-creates it)\n' "$fm_dir_name" "$fm_dir_name"

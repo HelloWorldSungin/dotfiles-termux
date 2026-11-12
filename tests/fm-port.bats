@@ -720,9 +720,114 @@ PY
 @test "OpenSSH control path expansions are refused before transport" {
   write_config
   for path in "${SANDBOX#"$REPO"/}/%h" '~fixture-state'; do
-    XDG_STATE_HOME=$path run "$FM" port add lavish 7431 7431
-    [ "$status" -eq 2 ]
-    [[ $output == *"cannot contain OpenSSH path expansions"* ]]
-    [ ! -s "$FAKE_LOG" ]
+    for operation in 'add lavish 7431 7431' list 'delete lavish'; do
+      # shellcheck disable=SC2086
+      XDG_STATE_HOME=$path run "$FM" port $operation
+      [ "$status" -eq 2 ]
+      [[ $output == *"cannot contain OpenSSH path expansions"* ]]
+      [ ! -s "$FAKE_LOG" ]
+    done
   done
+}
+
+@test "environment expansion paths cannot inspect adopt or stop another tunnel" {
+  write_config
+  export FAKE_PORT_PEER=1 FM_STATE=owned
+  route_base=${SANDBOX#"$REPO"/}/r
+  export XDG_STATE_HOME=$route_base/owned/.local/state
+  "$FM" port add lavish 7431 7431
+  original_pid=$(cat "$(state_root)/lavish/pid")
+  bad_home=$route_base/'${FM_STATE}'
+  bad_root=$bad_home/.local/state
+  bad_dir=$bad_root/fm/ports/lavish
+  mkdir -p "$bad_dir" "$bad_home/.ssh"
+  : >"$bad_home/.ssh/device-key"
+  run ssh -F none -T -S "$bad_dir/c" -O check -- ct
+  [ "$status" -eq 0 ]
+  [[ $output == *"Master running (pid=$original_pid)"* ]]
+  cp "$(state_root)/lavish/def" "$(state_root)/lavish/pid" "$(state_root)/lavish/c" "$bad_dir/"
+  before=$(cksum "$bad_dir/def" "$bad_dir/pid" "$bad_dir/c")
+  reset_fakes
+  for representation in xdg home; do
+    for operation in 'add lavish 7431 7431' list 'delete lavish'; do
+      if [ "$representation" = xdg ]; then
+        # shellcheck disable=SC2086
+        run env XDG_STATE_HOME="$bad_root" "$FM" port $operation
+      else
+        # shellcheck disable=SC2086
+        run env -u XDG_STATE_HOME HOME="$bad_home" "$FM" port $operation
+      fi
+      [ "$status" -eq 2 ]
+      [[ $output == *"cannot contain OpenSSH path expansions"* ]]
+      [ ! -s "$FAKE_LOG" ]
+      [ "$(python3 "$FM_PEER" check "$FAKE_STATE/peer")" = "$original_pid" ]
+      [ "$(cksum "$bad_dir/def" "$bad_dir/pid" "$bad_dir/c")" = "$before" ]
+      [ ! -e "$bad_root/fm/ports/.lock" ]
+    done
+  done
+  "$FM" port delete lavish
+}
+
+@test "directory scans ignore names outside the tunnel-name grammar" {
+  write_config
+  export FAKE_PORT_PEER=1 FM_STATE=lavish
+  "$FM" port add lavish 7431 7431
+  root=$(state_root)
+  for name in '${FM_STATE}' '%h' '~fixture'; do
+    cp -r "$root/lavish" "$root/$name"
+  done
+  reset_fakes
+  run "$FM" port list
+  [ "$status" -eq 0 ]
+  [ "$(check_calls | wc -l)" -eq 1 ]
+  [[ $output == lavish* ]]
+  run "$FM" port add board 7431 9000
+  [ "$status" -eq 1 ]
+  [[ $output == *"already tunneled by lavish"* ]]
+  [ "$(check_calls | wc -l)" -eq 2 ]
+  "$FM" port delete lavish
+}
+
+@test "peer readiness record is absent until its complete port is published" {
+  write_config
+  export FAKE_PORT_PEER=1
+  barrier=$SANDBOX/barrier
+  mkdir "$barrier"
+  cat >"$barrier/sitecustomize.py" <<'PY'
+import os
+from pathlib import Path
+import time
+
+original_write = Path.write_text
+barrier = Path(os.environ["PORT_PEER_WRITE_BARRIER"])
+
+
+def delayed_write(path, data, *args, **kwargs):
+    path.touch()
+    (barrier / "paused").touch()
+    for _ in range(150):
+        if (barrier / "release").exists():
+            return original_write(path, data, *args, **kwargs)
+        time.sleep(0.01)
+    raise TimeoutError("test did not release the record writer")
+
+
+Path.write_text = delayed_write
+PY
+  PYTHONPATH=$barrier PORT_PEER_WRITE_BARRIER=$barrier \
+    "$FM" port add lavish 7431 7431 >"$SANDBOX/start.out" 2>&1 &
+  starting=$!
+  for ((attempt=0; attempt<100; attempt++)); do
+    [ ! -e "$barrier/paused" ] || break
+    sleep 0.01
+  done
+  published_early=0
+  [ ! -e "$FAKE_STATE/peer" ] || published_early=1
+  : >"$barrier/release"
+  wait "$starting"
+  [ -e "$barrier/paused" ]
+  [ "$published_early" -eq 0 ]
+  [ "$(python3 "$FM_PEER" check "$FAKE_STATE/peer")" = "$(cat "$(state_root)/lavish/pid")" ]
+  "$FM" port delete lavish
+  refute python3 "$FM_PEER" check "$FAKE_STATE/peer"
 }

@@ -50,6 +50,18 @@ for a in "$@"; do
   prev=$a
 done
 
+case $ctlpath in
+  *'${'*)
+    ctlpath=$(python3 - "$ctlpath" <<'PYEXPAND'
+import os
+import re
+import sys
+print(re.sub(r"\$\{([^}]+)\}", lambda match: os.environ[match[1]], sys.argv[1]))
+PYEXPAND
+) || exit 97
+    ;;
+esac
+
 fake_port_pause() {
   [ -n "${FAKE_PORT_PAUSE:-}" ] || return 0
   : >"$FAKE_PORT_PAUSE/entered"

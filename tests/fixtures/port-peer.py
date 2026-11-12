@@ -22,7 +22,9 @@ if mode == "serve":
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         listener.settimeout(30)
-        Path(record).write_text(str(listener.getsockname()[1]))
+        pending = Path(record + ".tmp")
+        pending.write_text(str(listener.getsockname()[1]))
+        pending.replace(record)
         while True:
             with listener.accept()[0] as client:
                 command = client.recv(64).decode()
