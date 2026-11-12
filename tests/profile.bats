@@ -35,7 +35,7 @@ pline() {
   # shellcheck disable=SC2086 # deliberate word split
   run "$FM" profile $1
 }
-boot() { run sh "$BOOT"; }
+boot() { run sh "$BOOT" "$@"; }
 reloads() { count_calls '^termux-reload-settings$'; }
 block_count() { grep -c -x -F '# >>> dotfiles-termux >>>' "$PROPS" || true; }
 sum_of() { cksum <"$1"; }
@@ -880,10 +880,16 @@ FAULT
 }
 
 @test "bootstrap next steps recommend the executable single-ID shortcut interface" {
+  [ -z "$(home_listing)" ]
   boot --dry-run
   [ "$status" -eq 0 ]
+  [[ $output == *"[dry-run] no changes will be made"* ]]
   [[ $output == *"'fm shortcut list'"* && $output == *"'fm shortcut install ID'"* ]]
   [[ $output != *"fm shortcut install --all"* ]]
+  [ -z "$(home_listing)" ]
+  [ -z "$(tree_sum "$FAKE_STATE")" ]
+  [ ! -s "$FAKE_LOG" ]
+  [ -z "$(ls -A "$TMPDIR")" ]
   run "$FM" shortcut list
   [ "$status" -eq 0 ]
   [[ $output == *"status"*"available"* ]]
@@ -932,11 +938,22 @@ FIXTURE
       cp "$PROPS" "$SANDBOX/edited"
       cp "$PROPS.dotfiles-termux.bak" "$SANDBOX/backup"
       identity=$(stat -c '%i %a %u %g' "$PROPS")
+      before_home=$(tree_sum "$HOME")
+      before_paths=$(home_listing)
+      before_state=$(tree_sum "$FAKE_STATE")
       reset_fakes
       boot --dry-run
       [ "$status" -eq 0 ]
+      [[ $output == *"[dry-run] no changes will be made"* ]]
       [[ $output == *"leaving it untouched"* ]]
+      [ "$(tree_sum "$HOME")" = "$before_home" ]
+      [ "$(home_listing)" = "$before_paths" ]
+      [ "$(tree_sum "$FAKE_STATE")" = "$before_state" ]
+      [ ! -s "$FAKE_LOG" ]
+      [ -z "$(ls -A "$TMPDIR")" ]
       cmp "$PROPS" "$SANDBOX/edited"
+      cmp "$PROPS.dotfiles-termux.bak" "$SANDBOX/backup"
+      [ "$(stat -c '%i %a %u %g' "$PROPS")" = "$identity" ]
       for _ in 1 2; do
         boot
         [ "$status" -eq 0 ] || { echo "$name $edit: $status $output"; return 1; }
