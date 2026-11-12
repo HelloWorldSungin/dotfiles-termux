@@ -245,24 +245,8 @@ step_zshrc() {
   apply_block "$HOME/.zshrc" "$blk" || die "$EX_FAIL" "could not update ~/.zshrc"
 }
 
-# profile_selected FILE: true when the managed block in FILE starts with the
-# "# fm-profile:" header that `fm profile apply` writes.
-profile_selected() {
-  [ -f "$1" ] && [ ! -L "$1" ] || return 1
-  awk -v b="$BEGIN_MARK" '
-    f { r = (index($0, "# fm-profile: ") == 1); exit }
-    $0 == b { f = 1 }
-    END { exit !r }
-  ' "$1"
-}
-
 step_properties() {
   props=$HOME/.termux/termux.properties
-  # The user chose that profile (and may have edited it): never replace it.
-  if profile_selected "$props"; then
-    note "$props has a profile selected with 'fm profile'; leaving it untouched"
-    return 0
-  fi
   # Termux reads only the first of these two files, so creating the first
   # would hide the second.
   if [ ! -e "$props" ] && [ ! -L "$props" ] &&
@@ -273,10 +257,22 @@ step_properties() {
   fi
   blk=$work/termux.properties.block
   {
-    printf '%s\n' "$BEGIN_MARK"
-    cat "$root/config/termux.properties"
+    printf '%s\n' "$BEGIN_MARK" &&
+    cat "$root/config/termux.properties" &&
     printf '%s\n' "$END_MARK"
-  } >"$blk"
+  } >"$blk" || die "$EX_FAIL" "could not read bootstrap properties layout"
+  if [ -f "$props" ] && [ ! -L "$props" ]; then
+    props_current=$work/termux.properties.current
+    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
+      index($0, b) { inside = 1 }
+      inside || index($0, e) { print }
+      index($0, e) { inside = 0 }
+    ' "$props" >"$props_current" || die "$EX_FAIL" "could not inspect $props; leaving it untouched"
+    if [ -s "$props_current" ] && ! cmp -s "$props_current" "$blk"; then
+      note "$props has a managed block that is not the intact bootstrap layout; leaving it untouched"
+      return 0
+    fi
+  fi
   before=$(fingerprint "$HOME/.termux/termux.properties")
   apply_block "$HOME/.termux/termux.properties" "$blk" '^[[:space:]]*extra-keys([[:space:]:=]|$)' ||
     die "$EX_FAIL" "could not update ~/.termux/termux.properties"

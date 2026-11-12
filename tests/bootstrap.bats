@@ -500,26 +500,12 @@ PROBE
   make_termux
   boot
   [ "$status" -eq 0 ]
-  for phase in fresh replacement; do
-    if [ "$phase" = replacement ]; then
-      python3 - "$HOME/.termux/termux.properties" <<'PY'
-import sys
-from pathlib import Path
-
-path = Path(sys.argv[1])
-lines = path.read_text().splitlines()
-for index, line in enumerate(lines):
-    if line.startswith("extra-keys = "):
-        lines[index] = "extra-keys = [['ESC','/','-','HOME','UP','END','PGUP'],['TAB','CTRL','ALT','LEFT','DOWN','RIGHT','PGDN']]"
-        break
-else:
-    raise AssertionError("generated extra-keys setting missing")
-path.write_text("\n".join(lines) + "\n")
-PY
+  for phase in fresh rerun; do
+    if [ "$phase" = rerun ]; then
       reset_fakes
       boot
       [ "$status" -eq 0 ]
-      [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+      [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
     fi
   python3 - "$HOME/.termux/termux.properties" <<'PY'
 import ast

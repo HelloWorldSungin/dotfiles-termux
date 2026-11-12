@@ -310,7 +310,7 @@ PROBE
   # bootstrap leaves a chosen profile alone even when it was edited.
   boot
   [ "$status" -eq 0 ]
-  [[ $output == *"profile selected"* ]]
+  [[ $output == *"not the intact bootstrap layout"* ]]
   [ "$(cksum <"$PROPS")" = "$edited" ]
   # Deleting the block by hand is the way out.
   python3 - "$PROPS" <<'PY'
@@ -370,6 +370,7 @@ PY
     pline "$attempt"
     [ "$status" -eq 7 ]
     [[ $output == *"not this checkout's default layout"* ]]
+    [[ $output != *"Run sh bootstrap.sh"* ]]
     cmp "$PROPS" "$SANDBOX/modified"
   done
 }
@@ -611,7 +612,7 @@ PY
   for _ in 1 2; do
     boot
     [ "$status" -eq 0 ]
-    [[ $output == *"profile selected"* ]]
+    [[ $output == *"not the intact bootstrap layout"* ]]
     cmp "$PROPS" "$SANDBOX/chosen"
   done
   [ "$(reloads)" -eq 0 ]
@@ -892,4 +893,144 @@ FAULT
   run "$FM" shortcut remove status
   [ "$status" -eq 0 ]
   [ ! -e "$HOME/.shortcuts/fm-status" ]
+}
+
+
+@test "bootstrap preserves edited profiles regardless of header placement or spelling" {
+  boot
+  [ "$status" -eq 0 ]
+  for name in fold-cover fold-dex tablet; do
+    : >"$PROPS"
+    profile apply "$name"
+    [ "$status" -eq 0 ]
+    cp "$PROPS" "$SANDBOX/installed"
+    for edit in comment blank moved missing malformed body crlf cr; do
+      python3 - "$SANDBOX/installed" "$PROPS" "$edit" <<'FIXTURE'
+from pathlib import Path
+import sys
+lines = Path(sys.argv[1]).read_bytes().splitlines(keepends=True)
+lines = [b'extra-keys=[["F1"]]\n' if line.startswith(b'extra-keys') else line for line in lines]
+edit = sys.argv[3]
+if edit == "comment":
+    lines.insert(1, b"# my layout\n")
+elif edit == "blank":
+    lines.insert(1, b"\n")
+elif edit == "moved":
+    lines.insert(-1, lines.pop(1))
+elif edit == "missing":
+    lines.pop(1)
+elif edit == "malformed":
+    lines[1] = b"# fm-profile header edited by me\n"
+text = b"bell-character=ignore\n" + b"".join(lines) + b"terminal-margin-horizontal=6\n"
+if edit == "crlf":
+    text = text.replace(b"\n", b"\r\n")
+elif edit == "cr":
+    text = text.replace(b"\n", b"\r")
+Path(sys.argv[2]).write_bytes(text)
+FIXTURE
+      chmod 640 "$PROPS"
+      cp "$PROPS" "$SANDBOX/edited"
+      cp "$PROPS.dotfiles-termux.bak" "$SANDBOX/backup"
+      identity=$(stat -c '%i %a %u %g' "$PROPS")
+      reset_fakes
+      boot --dry-run
+      [ "$status" -eq 0 ]
+      [[ $output == *"leaving it untouched"* ]]
+      cmp "$PROPS" "$SANDBOX/edited"
+      for _ in 1 2; do
+        boot
+        [ "$status" -eq 0 ] || { echo "$name $edit: $status $output"; return 1; }
+        [[ $output == *"not the intact bootstrap layout"* ]]
+        cmp "$PROPS" "$SANDBOX/edited"
+        cmp "$PROPS.dotfiles-termux.bak" "$SANDBOX/backup"
+        [ "$(stat -c '%i %a %u %g' "$PROPS")" = "$identity" ]
+        [ "$(props_model get "$PROPS" extra-keys)" = '[["F1"]]' ]
+        [ "$(props_model get "$PROPS" bell-character)" = ignore ]
+        [ "$(props_model get "$PROPS" terminal-margin-horizontal)" = 6 ]
+      done
+      [ "$(reloads)" -eq 0 ]
+      [ "$(count_calls '^ssh')" -eq 0 ]
+    done
+  done
+}
+
+@test "bootstrap preserves unknown and edited legacy blocks even with unmanaged conflicts" {
+  boot
+  [ "$status" -eq 0 ]
+  cp "$PROPS" "$SANDBOX/legacy"
+  rm -f "$PROPS.dotfiles-termux.bak"
+  for edit in body comment missing-begin missing-end duplicated crlf cr; do
+    for conflict in none before after; do
+      python3 - "$SANDBOX/legacy" "$PROPS" "$edit" "$conflict" <<'FIXTURE'
+from pathlib import Path
+import sys
+lines = Path(sys.argv[1]).read_bytes().splitlines(keepends=True)
+lines = [b'extra-keys=[["F1"]]\n' if line.startswith(b'extra-keys') else line for line in lines]
+edit, conflict = sys.argv[3:]
+if edit == "comment":
+    lines.insert(1, b"# custom legacy layout\n")
+elif edit == "missing-begin":
+    lines.pop(0)
+elif edit == "missing-end":
+    lines.pop()
+elif edit == "duplicated":
+    lines += lines
+text = b"".join(lines)
+setting = b'extra-keys=[["F2"]]\n'
+if conflict == "before":
+    text = setting + text
+elif conflict == "after":
+    text += setting
+text = b"bell-character=ignore\n" + text
+if edit == "crlf":
+    text = text.replace(b"\n", b"\r\n")
+elif edit == "cr":
+    text = text.replace(b"\n", b"\r")
+Path(sys.argv[2]).write_bytes(text)
+FIXTURE
+      cp "$PROPS" "$SANDBOX/edited"
+      reset_fakes
+      boot
+      [ "$status" -eq 0 ]
+      [[ $output == *"not the intact bootstrap layout"* ]]
+      cmp "$PROPS" "$SANDBOX/edited"
+      [ ! -e "$PROPS.dotfiles-termux.bak" ]
+      if [ "$conflict" = after ]; then expected='[["F2"]]'; else expected='[["F1"]]'; fi
+      [ "$(props_model get "$PROPS" extra-keys)" = "$expected" ]
+      [ "$(props_model get "$PROPS" bell-character)" = ignore ]
+      [ "$(reloads)" -eq 0 ]
+    done
+  done
+}
+
+@test "an ownership inspection failure cannot fall through to bootstrap replacement" {
+  boot
+  [ "$status" -eq 0 ]
+  profile apply fold-dex
+  [ "$status" -eq 0 ]
+  sed -i '/^# fm-profile:/i # my layout' "$PROPS"
+  sed -i "s/'ESC'/'F1'/" "$PROPS"
+  cp "$PROPS" "$SANDBOX/edited"
+  cp "$PROPS.dotfiles-termux.bak" "$SANDBOX/backup"
+  export OWNERSHIP_PROPS=$PROPS
+  export OWNERSHIP_AWK
+  OWNERSHIP_AWK=$(command -v awk)
+  cat >"$FIXTURES/awk" <<'FAULT'
+#!/bin/sh
+for argument in "$@"; do
+  if [ "$argument" = "$OWNERSHIP_PROPS" ]; then
+    printf 'partial\n'
+    exit 1
+  fi
+done
+exec "$OWNERSHIP_AWK" "$@"
+FAULT
+  chmod +x "$FIXTURES/awk"
+  reset_fakes
+  boot
+  [ "$status" -eq 1 ]
+  [[ $output == *"could not inspect"* ]]
+  cmp "$PROPS" "$SANDBOX/edited"
+  cmp "$PROPS.dotfiles-termux.bak" "$SANDBOX/backup"
+  [ "$(reloads)" -eq 0 ]
 }

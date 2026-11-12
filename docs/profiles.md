@@ -40,7 +40,7 @@ The preset lives in the same marked block `bootstrap.sh` uses in `~/.termux/term
 - **Nothing else is touched.** Every other byte of the file is kept. `reset` restores the file to what it was before the first `apply` (byte for byte when it ended with a newline).
 - **Unsafe targets are refused:** a symlinked or non-regular `termux.properties`, unbalanced, misordered or Windows-line-ending markers, standalone carriage returns, property continuations at EOF or across a block boundary or its removable separator, and a missing `~/.termux/termux.properties` while `~/.config/termux/termux.properties` exists (Termux reads only the first of the two, so creating the first would hide the second). `bootstrap.sh` skips that last case the same way.
 - **First change keeps a copy**, `termux.properties.dotfiles-termux.bak`, exactly as `bootstrap.sh` does, and never overwrites it later. It is a courtesy copy of what you had, not a restore feature: fm has no command that reads it.
-- **Reversal:** `fm profile reset` removes the block (Termux's built-in layout is the same stock one). A later `sh bootstrap.sh` leaves a chosen profile alone and writes its default only when there is no profile block.
+- **Reversal:** `fm profile reset` removes the block (Termux's built-in layout is the same stock one). A later `sh bootstrap.sh` preserves every existing properties block except the intact legacy bootstrap layout, including profiles whose headers were edited or displaced. It writes its default when there is no block.
 - **Device routing is separate.** A preset never reads or writes `~/.config/fm/config`, `~/.ssh` or any key. Each device keeps its own route and key in its own fm config.
 
 ## Shortcuts

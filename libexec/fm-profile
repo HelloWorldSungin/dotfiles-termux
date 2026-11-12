@@ -268,7 +268,7 @@ p_inspect() {
       if [ "$p_expected" = "$p_current" ]; then
         p_state=intact
       else
-        p_state=modified p_detail="the managed block is not this checkout's default layout (edited by hand, or written by another checkout). Run sh bootstrap.sh to refresh it, or delete the block by hand"
+        p_state=modified p_detail="the managed block is not this checkout's default layout (edited by hand, or written by another checkout). Move your changes outside the block, or delete the block by hand"
       fi
       ;;
   esac
