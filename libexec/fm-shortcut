@@ -1,0 +1,279 @@
+# shellcheck shell=sh
+# fm shortcut: Termux:Widget shortcuts for fm actions this checkout really has.
+#
+#   fm shortcut list
+#   fm shortcut install ID
+#   fm shortcut remove ID
+#   fm shortcut run ID [ARGS...]
+#
+# A shortcut is a tiny regular script in ~/.shortcuts (the foreground directory
+# Termux:Widget lists) that runs `fm shortcut run ID` from this checkout. All
+# behaviour lives in `run`, which only composes existing fm commands:
+#   status        fm status
+#   attach        fm attach             (exact running instance only)
+#   clip-show     fm clip get
+#   tunnel-list   fm port list          (only when this checkout has fm port)
+#   tunnel-add    fm port add NAME LOCAL_PORT REMOTE_PORT
+#   tunnel-delete fm port delete NAME
+# A shortcut whose fm command is not in this checkout is refused (exit 6) before
+# anything runs. Shortcuts never call ssh themselves, never start a session,
+# never fall back to another route: host access is only what fm already does.
+#
+# Ownership: a script is ours only when its second line names the shortcut and
+# carries a checksum of the rest of the file. install/remove touch only such
+# unmodified scripts; any other file in the way is refused (exit 7), untouched.
+
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+MARK_PREFIX='# dotfiles-termux shortcut: '
+S_IDS='status attach clip-show tunnel-list tunnel-add tunnel-delete'
+
+s_usage() {
+  cat <<'USAGE'
+usage: fm shortcut list
+       fm shortcut install ID
+       fm shortcut remove ID
+       fm shortcut run ID [ARGS...]
+
+Termux:Widget shortcuts in ~/.shortcuts that run existing fm commands. install
+and remove only touch scripts this command wrote and you did not edit; anything
+else in the way is refused (exit 7). A shortcut whose fm command is not in this
+checkout is refused (exit 6). Run `fm shortcut list` for the ids.
+USAGE
+}
+
+s_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+s_tmp=
+trap 'rm -f "${s_tmp:-}"' EXIT
+trap 'exit 130' INT TERM
+
+s_known() {
+  for s_k in $S_IDS; do
+    [ "$s_k" = "$1" ] && return 0
+  done
+  return 1
+}
+
+# s_need ID: the fm command (libexec/fm-<name>) the shortcut composes.
+s_need() {
+  case $1 in
+    status) printf 'status' ;;
+    attach) printf 'attach' ;;
+    clip-show) printf 'clip' ;;
+    tunnel-*) printf 'port' ;;
+  esac
+}
+
+s_desc() {
+  case $1 in
+    status) printf 'fm status: is the configured Herdr session running (read-only)' ;;
+    attach) printf 'fm attach: attach to the exact running Herdr session instance' ;;
+    clip-show) printf 'fm clip get: print the Android clipboard' ;;
+    tunnel-list) printf 'fm port list: list the loopback tunnels' ;;
+    tunnel-add) printf 'fm port add: add a loopback tunnel (asks for name and ports)' ;;
+    tunnel-delete) printf 'fm port delete: delete a tunnel (asks for its name)' ;;
+  esac
+}
+
+# Availability is "this checkout has the libexec file", never a PATH lookup.
+s_available() { [ -f "$FM_ROOT/libexec/fm-$(s_need "$1")" ]; }
+
+s_dir() { printf '%s/.shortcuts' "${HOME:?HOME is not set}"; }
+
+s_sum() {
+  cksum | {
+    read -r s_crc s_size _
+    printf '%s %s' "$s_crc" "$s_size"
+  }
+}
+
+# s_body ID: every line of the script except the marker line.
+s_body() {
+  printf '#!%s/bin/sh\n' "$PREFIX"
+  printf '# Managed by fm shortcut; remove it with: fm shortcut remove %s\n' "$1"
+  # shellcheck disable=SC2016 # "$@" is literal text for the generated script
+  printf 'exec %s %s shortcut run %s "$@"\n' "$(s_quote "$PREFIX/bin/sh")" "$(s_quote "$FM_ROOT/bin/fm")" "$(s_quote "$1")"
+}
+
+# s_render ID: the complete script text.
+s_render() {
+  s_b=$(s_body "$1")
+  s_crc=$(printf '%s\n' "$s_b" | s_sum)
+  printf '%s\n' "$s_b" | sed -n 1p
+  printf '%s%s %s\n' "$MARK_PREFIX" "$1" "$s_crc"
+  printf '%s\n' "$s_b" | sed 1d
+}
+
+# s_state ID: sets s_st to
+#   missing   nothing at the path
+#   installed owned, unmodified, identical to what install would write now
+#   stale     owned, unmodified, but written for another checkout or PREFIX
+#   edited    carries our marker but its content was changed
+#   foreign   anything else (another file, a directory, a symlink): not ours
+s_state() {
+  s_path=$(s_dir)/fm-$1
+  if [ -L "$s_path" ]; then s_st=foreign; return 0; fi
+  if [ ! -e "$s_path" ]; then s_st=missing; return 0; fi
+  if [ ! -f "$s_path" ] || [ ! -r "$s_path" ]; then s_st=foreign; return 0; fi
+  s_mark=$(sed -n 2p "$s_path")
+  case $s_mark in
+    "$MARK_PREFIX$1 "*)
+      s_rec=${s_mark#"$MARK_PREFIX$1 "}
+      s_have=$(sed 2d "$s_path" | s_sum)
+      if [ "$s_rec" != "$s_have" ]; then s_st=edited; return 0; fi
+      if [ "$(cat "$s_path")" = "$(s_render "$1")" ]; then s_st=installed; else s_st=stale; fi ;;
+    "$MARK_PREFIX"*) s_st=edited ;;
+    *) s_st=foreign ;;
+  esac
+}
+
+s_need_termux() {
+  fm_is_termux || fm_die "$FM_E_UNSUPPORTED" "fm shortcut install/remove only runs inside Termux on Android (nothing was changed)"
+  case $PREFIX in
+    *[[:space:]]*) fm_die "$FM_E_UNSUPPORTED" "PREFIX contains whitespace and cannot be used in a script interpreter line (nothing was changed)" ;;
+  esac
+}
+
+# s_check_dir: refuse a ~/.shortcuts that is not a plain directory.
+s_check_dir() {
+  s_d=$(s_dir)
+  if [ -L "$s_d" ]; then
+    fm_die "$FM_E_REFUSED" "$s_d is a symlink; Termux:Widget only lists scripts whose real path is inside it. Nothing was changed"
+  fi
+  if [ -e "$s_d" ] && [ ! -d "$s_d" ]; then
+    fm_die "$FM_E_REFUSED" "$s_d exists and is not a directory. Nothing was changed"
+  fi
+}
+
+s_do_list() {
+  s_d=$(s_dir)
+  s_dir_note=
+  if [ -L "$s_d" ] || { [ -e "$s_d" ] && [ ! -d "$s_d" ]; }; then s_dir_note=' (unusable ~/.shortcuts)'; fi
+  printf '%-14s %-12s %-12s %s\n' id state capability description
+  for s_i in $S_IDS; do
+    if [ -n "$s_dir_note" ]; then s_st=blocked; else s_state "$s_i"; fi
+    if s_available "$s_i"; then s_cap=available; else s_cap="needs fm $(s_need "$s_i")"; fi
+    printf '%-14s %-12s %-12s %s\n' "$s_i" "$s_st" "$s_cap" "$(s_desc "$s_i")"
+  done
+  [ -z "$s_dir_note" ] || printf 'fm: %s is a symlink or not a directory; install and remove will refuse\n' "$s_d" >&2
+}
+
+s_do_install() {
+  s_i=$1
+  s_need_termux
+  s_available "$s_i" || fm_die "$FM_E_UNSUPPORTED" "shortcut $s_i unavailable: this checkout has no 'fm $(s_need "$s_i")' command. Nothing was changed"
+  s_check_dir
+  s_state "$s_i"
+  case $s_st in
+    foreign) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i exists and is not a shortcut written by fm; fm will not replace it. Nothing was changed" ;;
+    edited) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i was edited after fm wrote it; fm will not discard your edit. Move or delete it, then retry. Nothing was changed" ;;
+    installed)
+      printf 'fm shortcut: fm-%s is already installed\n' "$s_i"
+      return 0 ;;
+  esac
+  s_d=$(s_dir)
+  if [ ! -d "$s_d" ]; then
+    (umask 077 && mkdir "$s_d") || fm_die "$FM_E_FAIL" "cannot create $s_d"
+  fi
+  s_tmp=$(umask 077 && mktemp "$s_d/.fm-$s_i.XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temporary file in $s_d"
+  if s_render "$s_i" >"$s_tmp" && chmod 700 "$s_tmp" && mv "$s_tmp" "$s_d/fm-$s_i"; then
+    if [ "$s_st" = stale ]; then s_verb=refreshed; else s_verb=installed; fi
+    printf 'fm shortcut: %s fm-%s\n' "$s_verb" "$s_i"
+    printf 'fm shortcut: press REFRESH on the Termux:Widget list so it shows the change (see docs/profiles.md)\n'
+  else
+    rm -f "$s_tmp"
+    fm_die "$FM_E_FAIL" "could not write $s_d/fm-$s_i"
+  fi
+}
+
+s_do_remove() {
+  s_i=$1
+  s_need_termux
+  s_check_dir
+  s_state "$s_i"
+  case $s_st in
+    foreign) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i is not a shortcut written by fm; fm will not remove it. Nothing was changed" ;;
+    edited) fm_die "$FM_E_REFUSED" "$(s_dir)/fm-$s_i was edited after fm wrote it; fm will not remove your edit. Delete it yourself. Nothing was changed" ;;
+    missing)
+      printf 'fm shortcut: fm-%s is not installed\n' "$s_i"
+      return 0 ;;
+  esac
+  rm -f "$(s_dir)/fm-$s_i" || fm_die "$FM_E_FAIL" "could not remove $(s_dir)/fm-$s_i"
+  printf 'fm shortcut: removed fm-%s\n' "$s_i"
+}
+
+# s_arg_ok VALUE: a value for fm port that is non-empty and cannot be an option.
+s_arg_ok() {
+  case $1 in
+    '' | -*) return 1 ;;
+  esac
+  return 0
+}
+
+# s_ask PROMPT: read one answer from the terminal into s_ans.
+s_ask() {
+  printf '%s' "$1" >&2
+  IFS= read -r s_ans || s_ans=''
+}
+
+s_do_run() {
+  [ $# -ge 1 ] || fm_die "$FM_E_USAGE" "usage: fm shortcut run ID [ARGS...]"
+  s_id=$1
+  shift
+  s_known "$s_id" || fm_die "$FM_E_USAGE" "unknown shortcut '$s_id' (see: fm shortcut list)"
+  s_available "$s_id" || fm_die "$FM_E_UNSUPPORTED" "shortcut $s_id unavailable: this checkout has no 'fm $(s_need "$s_id")' command; nothing was run"
+  case $s_id in
+    status | attach | clip-show | tunnel-list)
+      [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "shortcut $s_id takes no arguments"
+      case $s_id in
+        status) set -- status ;;
+        attach) set -- attach ;;
+        clip-show) set -- clip get ;;
+        tunnel-list) set -- port list ;;
+      esac ;;
+    tunnel-add)
+      if [ $# -eq 0 ]; then
+        [ -t 0 ] || fm_die "$FM_E_USAGE" "tunnel-add needs NAME LOCAL_PORT REMOTE_PORT: pass them, or run it from a terminal to be asked"
+        s_ask 'Tunnel name: '; s_n=$s_ans
+        s_ask 'Local port on this device: '; s_l=$s_ans
+        s_ask 'Port on the host: '; s_r=$s_ans
+        set -- "$s_n" "$s_l" "$s_r"
+      fi
+      [ $# -eq 3 ] || fm_die "$FM_E_USAGE" "usage: fm shortcut run tunnel-add NAME LOCAL_PORT REMOTE_PORT"
+      for s_v in "$@"; do
+        s_arg_ok "$s_v" || fm_die "$FM_E_USAGE" "tunnel-add: empty or option-like value refused"
+      done
+      set -- port add "$@" ;;
+    tunnel-delete)
+      if [ $# -eq 0 ]; then
+        [ -t 0 ] || fm_die "$FM_E_USAGE" "tunnel-delete needs NAME: pass it, or run it from a terminal to be asked"
+        s_ask 'Tunnel name to delete: '
+        set -- "$s_ans"
+      fi
+      [ $# -eq 1 ] || fm_die "$FM_E_USAGE" "usage: fm shortcut run tunnel-delete NAME"
+      s_arg_ok "$1" || fm_die "$FM_E_USAGE" "tunnel-delete: empty or option-like value refused"
+      set -- port delete "$1" ;;
+  esac
+  exec sh "$FM_ROOT/bin/fm" "$@"
+}
+
+[ $# -ge 1 ] || { s_usage >&2; exit "$FM_E_USAGE"; }
+s_cmd=$1
+shift
+case $s_cmd in
+  list)
+    [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "list takes no arguments"
+    s_do_list ;;
+  install | remove)
+    [ $# -eq 1 ] || fm_die "$FM_E_USAGE" "usage: fm shortcut $s_cmd ID (see: fm shortcut list)"
+    s_known "$1" || fm_die "$FM_E_USAGE" "unknown shortcut '$1' (see: fm shortcut list)"
+    if [ "$s_cmd" = install ]; then s_do_install "$1"; else s_do_remove "$1"; fi
+    ;;
+  run) s_do_run "$@" ;;
+  help | -h | --help) s_usage ;;
+  *) s_usage >&2; fm_die "$FM_E_USAGE" "unknown shortcut command '$s_cmd'" ;;
+esac

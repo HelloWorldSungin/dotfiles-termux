@@ -9,7 +9,9 @@
 #      (only the ones that are missing; nothing is upgraded, sources untouched)
 #   2. makes zsh the Termux login shell (chsh -s zsh) if it is not already
 #   3. adds a marked block to ~/.zshrc that puts bin/ on PATH
-#   4. adds a marked block to ~/.termux/termux.properties (pinned extra keys)
+#   4. adds a marked block to ~/.termux/termux.properties (pinned extra keys);
+#      a profile chosen with `fm profile apply` lives in that same block and is
+#      left alone here
 #   5. creates ~/.config/fm/config from config/fm.conf.example if it is absent
 #
 # What it never does: install Android apps, create or copy SSH keys, edit
@@ -128,14 +130,13 @@ step_login_shell() {
   fi
 }
 
-# apply_block FILE BLOCKFILE [CONFLICT_ERE]
+# apply_block FILE BLOCKFILE
 # Insert or replace the marked block in FILE with the contents of BLOCKFILE
 # (which includes the markers). Prints one status line. Returns 0 on success
 # or deliberate skip, 1 on a real failure.
 apply_block() {
   target=$1
   block=$2
-  conflict=${3:-}
   name=$(basename "$target")
   cand=$work/$name.candidate
 
@@ -168,24 +169,7 @@ apply_block() {
       skipped=$((skipped + 1))
       return 0
     fi
-    if [ -n "$conflict" ] && awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v re="$conflict" '
-      $0 == b { inside = 1; next }
-      $0 == e { inside = 0; next }
-      !inside && $0 ~ re { found = 1 }
-      END { exit !found }
-    ' "$target"; then
-      if [ "$nb" -eq 0 ]; then
-        warn "$target already sets a conflicting option outside the managed block; keeping yours, not adding ours"
-        skipped=$((skipped + 1))
-        return 0
-      fi
-      warn "$target already sets a conflicting option outside the managed block; removing ours and keeping yours"
-      awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
-        $0 == b { inside = 1; next }
-        $0 == e { inside = 0; next }
-        !inside { print }
-      ' "$target" >"$cand" || return 1
-    elif [ "$nb" -eq 0 ]; then
+    if [ "$nb" -eq 0 ]; then
       {
         cat "$target"
         if [ -s "$target" ]; then
@@ -244,16 +228,53 @@ step_zshrc() {
 }
 
 step_properties() {
+  FM_ROOT=$root
+  . "$root/lib/fm-profile.sh"
+  p_work=$work
+  p_inspect
+  props=$p_tgt
+  case $p_state in
+    absent | intact | conflict) ;;
+    edited | modified | unknown | outdated)
+      note "$props has a managed block that is not the intact bootstrap layout; leaving it untouched"
+      return 0 ;;
+    *)
+      warn "$p_detail; leaving it untouched"
+      skipped=$((skipped + 1))
+      return 0 ;;
+  esac
+  if [ "$p_have_block" -eq 1 ] && [ "$p_profile" != default ]; then
+    note "$props has a managed block that is not the intact bootstrap layout; leaving it untouched"
+    return 0
+  fi
+  props_conflicts=$(p_find_conflicts "$root/config/termux.properties") || die "$EX_FAIL" "could not check unmanaged settings; nothing was changed"
+  if [ -n "$props_conflicts" ]; then
+    if [ "$p_have_block" -eq 0 ]; then
+      warn "$props already sets a conflicting option outside the managed block; keeping yours, not adding ours"
+      skipped=$((skipped + 1))
+    else
+      warn "$props already sets a conflicting option outside the managed block; removing ours and keeping yours"
+      if [ "$dry_run" -eq 1 ]; then
+        say "[dry-run] would update $props"
+      else
+        (p_do_reset) || die "$EX_FAIL" "could not remove the legacy properties block"
+      fi
+    fi
+    return 0
+  fi
+  if [ "$p_have_block" -eq 1 ]; then
+    note "$props is up to date"
+    return 0
+  fi
   blk=$work/termux.properties.block
   {
-    printf '%s\n' "$BEGIN_MARK"
-    cat "$root/config/termux.properties"
+    printf '%s\n' "$BEGIN_MARK" &&
+    cat "$root/config/termux.properties" &&
     printf '%s\n' "$END_MARK"
-  } >"$blk"
-  before=$(fingerprint "$HOME/.termux/termux.properties")
-  apply_block "$HOME/.termux/termux.properties" "$blk" '^[[:space:]]*extra-keys([[:space:]:=]|$)' ||
-    die "$EX_FAIL" "could not update ~/.termux/termux.properties"
-  after=$(fingerprint "$HOME/.termux/termux.properties")
+  } >"$blk" || die "$EX_FAIL" "could not read bootstrap properties layout"
+  before=$(fingerprint "$props")
+  apply_block "$props" "$blk" || die "$EX_FAIL" "could not update ~/.termux/termux.properties"
+  after=$(fingerprint "$props")
   if [ "$dry_run" -eq 0 ] && [ "$before" != "$after" ] && command -v termux-reload-settings >/dev/null 2>&1; then
     termux-reload-settings || warn "termux-reload-settings failed; restart Termux to apply"
   fi
@@ -287,6 +308,10 @@ Manual steps this script cannot do (see README.md and docs/tracer.md):
     FM_KEY_NAME and FM_SESSION. No general SSH config is inherited.
   - Create a device key and have it enrolled on the host. This script does not
     generate keys and the host-side enrollment needs separate authorization.
+  - Optional: pick a device preset with 'fm profile list' and 'fm profile apply
+    NAME'. List widget shortcuts with 'fm shortcut list' and install each
+    chosen shortcut with 'fm shortcut install ID'
+    (docs/profiles.md; the add-ons they need are installed by hand).
   - Run the on-device tracer in docs/tracer.md and record the results.
 NEXT
 }
@@ -306,7 +331,7 @@ if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
 fi
 
 root=$(cd -P "$(dirname "$0")" >/dev/null 2>&1 && pwd -P) || die "$EX_FAIL" "cannot resolve repository directory"
-for required in config/zshrc config/termux.properties config/fm.conf.example; do
+for required in config/zshrc config/termux.properties config/fm.conf.example lib/fm-common.sh lib/fm-profile.sh; do
   [ -f "$root/$required" ] || die "$EX_FAIL" "incomplete checkout: $required is missing"
 done
 

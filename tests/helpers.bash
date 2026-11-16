@@ -25,7 +25,7 @@ setup_sandbox() {
     FM_CONFIG FM_HOST FM_HOSTNAME FM_SSH_USER FM_KEY_NAME FM_SESSION FM_HERDR_BIN FM_UPLOAD_DIR \
     FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_SESSION FAKE_ATTACH_SCRIPT FAKE_INSTANCE_ID \
     FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT \
-    FAKE_CHSH_FAIL FAKE_CHSH_NOOP FAKE_FILE_MODE FAKE_PICK FAKE_SHARE \
+    FAKE_CHSH_FAIL FAKE_CHSH_NOOP FAKE_RELOAD_FAIL FAKE_PORT_RC FAKE_FILE_MODE FAKE_PICK FAKE_SHARE \
     FAKE_PORT_START FAKE_PORT_DOWN FAKE_MASTER_PID FAKE_PORT_CHECK_FAIL \
     FAKE_PORT_EXIT FAKE_PORT_PAUSE FAKE_PID_WRITE_FAIL FAKE_PORT_PEER
   # Resolve the shell under test (dash by default, bash via FM_TEST_SH=bash) and
@@ -58,6 +58,8 @@ make_termux() {
   mkdir -p "$PREFIX/bin" "$PREFIX/tmp"
   ln -s /bin/true "$PREFIX/bin/zsh"
   ln -s "$FIXTURES/chsh" "$PREFIX/bin/chsh"
+  # Widget scripts start with #!$PREFIX/bin/sh; point it at the shell under test.
+  ln -s "$SANDBOX/shbin/sh" "$PREFIX/bin/sh"
   export TMPDIR=$PREFIX/tmp
 }
 
@@ -111,3 +113,23 @@ refute() {
     return 1
   fi
 }
+
+# The Termux settings model (tests/termux_props.py): what a rendered
+# termux.properties would configure, read the way java.util.Properties reads it.
+props_model() { python3 -I "$REPO/tests/termux_props.py" "$@"; }
+
+# make_root DIR [port]: a private copy of the installed fm tree (never the tests)
+# so a test can move the checkout, put it under a hostile path, or decide whether
+# an fm command exists. "port" adds the fm port contract fixture; without it the
+# copy has no fm port, whatever the real tree gains later.
+make_root() {
+  mkdir -p "$1"
+  cp -r "$REPO/bin" "$REPO/lib" "$REPO/libexec" "$REPO/config" "$1/"
+  rm -f "$1/libexec/fm-port"
+  if [ "${2:-}" = port ]; then
+    cp "$REPO/tests/fixtures/libexec/fm-port" "$1/libexec/fm-port"
+  fi
+}
+
+# cksum of every regular file under a directory, for "nothing changed" checks.
+tree_sum() { (cd "$1" 2>/dev/null && find . -type f -o -type l | LC_ALL=C sort | while read -r f; do printf '%s %s\n' "$f" "$(cksum <"$f")"; done); }

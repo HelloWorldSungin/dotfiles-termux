@@ -138,6 +138,8 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 
 Source and CI status is separate and lives in the pull request checks. It never fills a cell above.
 
+Record profile, widget shortcut and per-device route results only in the [profile acceptance checklist](profiles.md#per-device-manual-acceptance-not-run).
+
 ## Honest unknowns this tracer exists to settle
 
 - Whether Termux applies OSC 52 writes from the host to the Android clipboard, and how large a write it accepts.

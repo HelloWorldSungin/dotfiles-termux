@@ -1,13 +1,13 @@
 # Source checks only. Nothing here touches a device, a host, or Herdr; passing
 # proves the scripts behave against fakes, not that Android works (see README).
-SHELL_SOURCES := bootstrap.sh bin/fm lib/fm-common.sh libexec/fm-attach libexec/fm-status libexec/fm-config libexec/fm-clip libexec/fm-port libexec/fm-push libexec/fm-pull libexec/fm-pick libexec/fm-share libexec/fm-shot
+SHELL_SOURCES := bootstrap.sh bin/fm lib/fm-common.sh lib/fm-profile.sh libexec/fm-attach libexec/fm-status libexec/fm-config libexec/fm-clip libexec/fm-port libexec/fm-push libexec/fm-pull libexec/fm-pick libexec/fm-share libexec/fm-shot libexec/fm-profile libexec/fm-shortcut
 
 .PHONY: check lint test test-bash
 
 check: lint test test-bash
 
 lint:
-	shellcheck -s sh $(SHELL_SOURCES) tests/fixtures/bin/*
+	shellcheck -s sh $(SHELL_SOURCES) tests/fixtures/bin/* tests/fixtures/libexec/*
 	shellcheck -s bash tests/helpers.bash
 	shellcheck -s bats tests/*.bats
 	sh -n bootstrap.sh

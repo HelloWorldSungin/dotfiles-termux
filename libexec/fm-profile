@@ -1,0 +1,34 @@
+# shellcheck shell=sh
+. "${FM_ROOT:?run through bin/fm}/lib/fm-profile.sh"
+
+[ $# -ge 1 ] || { p_usage >&2; exit "$FM_E_USAGE"; }
+p_cmd=$1
+shift
+case $p_cmd in
+  list)
+    [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "list takes no arguments"
+    for p_n in $(p_names); do
+      printf '%-12s %s\n' "$p_n" "$(p_describe "$p_n")"
+    done
+    ;;
+  show)
+    [ $# -eq 1 ] || fm_die "$FM_E_USAGE" "usage: fm profile show NAME"
+    p_source "$1"
+    p_start
+    p_render "$1" || fm_die "$FM_E_FAIL" "cannot render profile"
+    ;;
+  status)
+    [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "status takes no arguments"
+    p_do_status
+    ;;
+  apply)
+    [ $# -eq 1 ] || fm_die "$FM_E_USAGE" "usage: fm profile apply NAME (see: fm profile list)"
+    p_do_apply "$1"
+    ;;
+  reset)
+    [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "usage: fm profile reset"
+    p_do_reset
+    ;;
+  help | -h | --help) p_usage ;;
+  *) p_usage >&2; fm_die "$FM_E_USAGE" "unknown profile command '$p_cmd'" ;;
+esac
