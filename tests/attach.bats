@@ -178,6 +178,50 @@ attach_calls_ok() {
   attach_calls_ok
 }
 
+@test "the native string and boolean schema refuses numeric and null metadata at every depth" {
+  for location in selected nested neighbor top; do
+    for scalar in number decimal null nan infinity negative_infinity; do
+      mode=id_metadata_${location}_${scalar}
+      reset_fakes
+      FAKE_LIST_SCRIPT=$mode attach_with_pty
+      [ "$status" -eq 3 ] || { echo "mode $mode -> $status: $output"; return 1; }
+      [[ $output == *"malformed session list"* ]]
+      [ "$(count_calls '^ssh[|]')" -eq 1 ]
+      refute grep -q 'attach-existing' "$FAKE_LOG"
+    done
+  done
+}
+
+@test "numeric NUL fixtures retain the wire byte and refuse before attachment" {
+  for location in selected nested neighbor top; do
+    mode=id_metadata_${location}_nul
+    FAKE_LIST_SCRIPT=$mode "$FIXTURES/ssh" -F none -- ct herdr session list --json >"$SANDBOX/discovery.bin"
+    python3 - "$SANDBOX/discovery.bin" <<'PY'
+import pathlib
+import sys
+
+response = pathlib.Path(sys.argv[1]).read_bytes()
+assert response.count(b"\x00") == 1
+assert b"0\x00garbage" in response
+PY
+    reset_fakes
+    FAKE_LIST_SCRIPT=$mode attach_with_pty
+    [ "$status" -eq 3 ] || { echo "mode $mode -> $status: $output"; return 1; }
+    [[ $output == *"malformed session list"* ]]
+    [ "$(count_calls '^ssh[|]')" -eq 1 ]
+    refute grep -q 'attach-existing' "$FAKE_LOG"
+  done
+}
+
+@test "unknown string and boolean metadata remains supported at every depth" {
+  for location in selected nested neighbor top; do
+    reset_fakes
+    FAKE_LIST_SCRIPT=id_metadata_${location}_control attach_with_pty
+    [ "$status" -eq 0 ] || { echo "location $location -> $status: $output"; return 1; }
+    attach_calls_ok
+  done
+}
+
 @test "a valid pretty-printed discovery document with extra schema fields attaches" {
   FAKE_LIST_SCRIPT=id_pretty attach_with_pty
   [ "$status" -eq 0 ]

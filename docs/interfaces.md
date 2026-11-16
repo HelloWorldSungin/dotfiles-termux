@@ -100,6 +100,8 @@ The download write-error oracle follows OpenSSH's [output-channel handler](https
 
 Discovery requires lossless UTF-8 decoding and rejects unpaired surrogate escapes in every string and key. Every entry's name must contain 1-64 ASCII letters, digits, `.`, `_`, or `-`, and every present `instance_id` must contain exactly 32 lowercase hex characters, including in neighboring or stopped entries. Valid Unicode paths and paired surrogate escapes are accepted.
 
+The supported native schema contains only string and boolean scalars, with optional fields omitted when unavailable. Any number or null anywhere in the discovery document, including unknown fields and nested metadata in neighboring records, is refused with exit 3. Unknown valid string and boolean metadata remains accepted. Future numeric or null additions are unsupported until the supported schema is explicitly updated.
+
 The instance id is generated per server process from OS entropy; a name, pid, socket path or protocol version can never stand in for it.
 
 fm maps the native exit status onto its own contract rather than copying the numbers:
