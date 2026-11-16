@@ -12,7 +12,7 @@ FM_E_FAIL=1       # unexpected failure
 FM_E_USAGE=2      # bad arguments or bad/missing configuration
 FM_E_REMOTE=3     # remote precondition failed (session not running, herdr missing)
 FM_E_CONNECT=4    # SSH transport failure (ssh exit 255)
-FM_E_DEP=5        # missing local dependency (ssh, Termux:API)
+FM_E_DEP=5        # missing local dependency
 FM_E_UNSUPPORTED=6 # a required capability is unavailable
 FM_E_COLLISION=7   # a destination name already exists; nothing was overwritten
 
