@@ -470,9 +470,14 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [ "$status" -eq 0 ]
   [[ $output == *"session work on ct: running"* ]]
   [[ $(calls) == *'ClearAllForwardings=yes'* ]]
-  run "$FM" attach
+  reset_fakes
+  # Use the attach suite's PTY runner; -e propagates fm's exit status.
+  FAKE_LIST_SCRIPT=running run script -q -e -c '"$FM" attach' /dev/null
   [ "$status" -eq 6 ]
+  [[ $output == *"publishes no instance id"* ]]
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
+  [[ $(calls) == *'|-T|'* ]]
+  [[ $(calls) == *'|--|ct|herdr|session|list|--json' ]]
   [ ! -d "$(state_root)" ]
 }
 
