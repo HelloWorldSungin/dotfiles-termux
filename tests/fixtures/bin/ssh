@@ -1,15 +1,32 @@
 #!/bin/sh
 # Fake ssh. Never connects anywhere. Records argv in $FAKE_LOG and answers only
-# the read-only remote command fm is allowed to send; anything else exits 98 so a
-# test fails loudly. Behaviour is selected by FAKE_LIST_SCRIPT:
-#   running stopped garbage empty other fail255 fail127
+# the calls fm is allowed to make; anything else exits 98 so a test fails
+# loudly. Behaviour is selected by environment:
+#   FAKE_LIST_SCRIPT   running stopped garbage empty other fail255 fail127
 #   FAKE_SESSION       session name reported as running (default: work)
+#   FAKE_PORT_START    ok (default) | bindfail | fail255   result of a tunnel start
+#   FAKE_PORT_DOWN     when set, -O check/exit act as if the master died and
+#                      left a stale socket file behind
+#   FAKE_MASTER_PID    pid the fake master reports (default: 4242)
+#
+# Tunnel calls are recognized by their options, never by a remote command: a
+# start is `-f -N ... -S SOCKET -L ...`, and control requests are
+# `-S SOCKET -O check|exit`. The fake "master" is the socket file
+# at SOCKET: created on a successful start, removed by -O exit. check
+# answers live only while that file exists and FAKE_PORT_DOWN is unset.
 {
   printf 'ssh'
   for a in "$@"; do printf '|%s' "$a"; done
   printf '\n'
 } >>"${FAKE_LOG:?}"
-"${REAL_SSH_BIN:?}" -G "$@" >"${FAKE_STATE:?}/ssh-effective" || exit 97
+ssh_effective=$("${REAL_SSH_BIN:?}" -G "$@") || exit 97
+printf '%s\n' "$ssh_effective" >"${FAKE_STATE:?}/ssh-effective"
+fake_proxy=''
+while read -r option value; do
+  [ "$option" != proxycommand ] || fake_proxy=$value
+done <<EOF
+$ssh_effective
+EOF
 
 # Everything after "--" is: host, then remote words.
 seen_dashes=0
@@ -24,6 +41,126 @@ for a in "$@"; do
   remote="$remote${remote:+ }$a"
 done
 [ "$seen_dashes" -eq 1 ] || { echo "fake ssh: no -- before host" >&2; exit 97; }
+
+# Tunnel options: control operations and the -f -N start call. The control
+# socket is passed either as `-S PATH` or `-o ControlPath=PATH`.
+ctrl= ; ctlpath= ; has_f=0 ; has_N=0
+prev=
+for a in "$@"; do
+  case $prev in
+    -O) ctrl=$a ;;
+    -S) ctlpath=$a ;;
+    -o) case $a in ControlPath=*) ctlpath=${a#ControlPath=} ;; esac ;;
+  esac
+  [ "$a" = "-f" ] && has_f=1
+  [ "$a" = "-N" ] && has_N=1
+  prev=$a
+done
+
+# shellcheck disable=SC2016 # match OpenSSH's literal environment-expansion syntax
+case $ctlpath in
+  *'${'*)
+    ctlpath=$(python3 - "$ctlpath" <<'PYEXPAND'
+import os
+import re
+import sys
+print(re.sub(r"\$\{([^}]+)\}", lambda match: os.environ[match[1]], sys.argv[1]))
+PYEXPAND
+) || exit 97
+    ;;
+esac
+
+fake_port_pause() {
+  [ -n "${FAKE_PORT_PAUSE:-}" ] || return 0
+  : >"$FAKE_PORT_PAUSE/entered"
+  pause_try=0
+  while [ ! -e "$FAKE_PORT_PAUSE/release" ]; do
+    pause_try=$((pause_try + 1))
+    [ "$pause_try" -lt 500 ] || return 1
+    sleep 0.01
+  done
+}
+
+fake_mux_failure() {
+  echo 'master hello exchange failed' >&2
+  if [ "$fake_proxy" = false ]; then
+    printf 'blocked|%s|%s\n' "$ctrl" "$host" >>"$FAKE_LOG.mux"
+    exit 255
+  fi
+  printf 'attempted|%s|%s\n' "$ctrl" "$host" >>"$FAKE_LOG.mux"
+  echo 'UNEXPECTED network fallback after mux failure' >&2
+  exit 98
+}
+
+if [ -n "$ctrl" ]; then
+  # Model mux failure and whether the caller blocks network fallback.
+  case $ctrl in
+    check | exit) ;;
+    *) echo "fake ssh: bad control request -$ctrl" >&2; exit 96 ;;
+  esac
+  if [ -n "$ctlpath" ] && [ -e "$ctlpath" ] && [ -z "${FAKE_PORT_DOWN:-}" ]; then
+    if [ "$ctrl" = check ]; then
+      if [ -n "${FAKE_PORT_CHECK_FAIL:-}" ]; then
+        fake_mux_failure
+      fi
+      if [ -e "$FAKE_STATE/check-unknown" ]; then
+        echo 'unrecognized answer' >&2
+        exit 0
+      fi
+      peer_pid=4242
+      if [ -n "${FAKE_PORT_PEER:-}" ]; then
+        peer_pid=$(python3 "$FM_PEER" check "$FAKE_STATE/peer") || exit 255
+      fi
+      printf 'Master running (pid=%s)\r\n' "${FAKE_MASTER_PID:-$peer_pid}" >&2
+      exit 0
+    fi
+    fake_port_pause || exit 95
+    case ${FAKE_PORT_EXIT:-ok} in
+      fail) exit 255 ;;
+      handshake) fake_mux_failure ;;
+      unknown) : >"$FAKE_STATE/check-unknown"; exit 255 ;;
+      live) exit 0 ;;
+    esac
+    if [ -n "${FAKE_PORT_PEER:-}" ]; then
+      python3 "$FM_PEER" exit "$FAKE_STATE/peer" || exit 255
+    fi
+    rm -f "$ctlpath"
+    printf 'Exit request sent.\r\n' >&2
+    exit 0
+  fi
+  if [ -e "$ctlpath" ]; then
+    echo "Control socket connect($ctlpath): Connection refused" >&2
+  else
+    echo "Control socket connect($ctlpath): No such file or directory" >&2
+  fi
+  exit 255
+fi
+
+if [ "$has_f" = 1 ] || [ "$has_N" = 1 ]; then
+  # A tunnel start: there is never a remote command after the host.
+  [ -z "$remote" ] || { echo "UNEXPECTED remote command: $remote" >>"$FAKE_LOG"; echo "fake ssh: tunnel start with remote command: $remote" >&2; exit 98; }
+  case ${FAKE_PORT_START:-ok} in
+    ok)
+      [ -n "$ctlpath" ] || { echo "fake ssh: tunnel start without ControlPath" >&2; exit 96; }
+      fake_port_pause || exit 95
+      if [ -n "${FAKE_PORT_PEER:-}" ]; then
+        python3 "$FM_PEER" start "$FAKE_STATE/peer" >/dev/null || exit 255
+      fi
+      : >"$ctlpath"
+      [ -z "${FAKE_PID_WRITE_FAIL:-}" ] || mkdir "${ctlpath%/*}/pid.tmp"
+      exit 0
+      ;;
+    bindfail)
+      echo "channel_setup_fwd_listener_tcpip: cannot listen to port: 127.0.0.1: Address already in use" >&2
+      exit 255
+      ;;
+    fail255)
+      echo "ssh: connect to host ct110.twingate.test port 22: Connection timed out" >&2
+      exit 255
+      ;;
+    *) echo "fake ssh: bad FAKE_PORT_START $FAKE_PORT_START" >&2; exit 96 ;;
+  esac
+fi
 
 session=${FAKE_SESSION:-work}
 # shellcheck disable=SC2088 # the tilde is a literal part of the remote command

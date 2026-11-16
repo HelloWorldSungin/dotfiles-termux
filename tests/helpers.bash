@@ -10,6 +10,7 @@ setup_sandbox() {
   SANDBOX=$BATS_TEST_TMPDIR/sandbox
   mkdir -p "$SANDBOX/home" "$SANDBOX/state" "$SANDBOX/tmp" "$SANDBOX/shbin"
   export HOME=$SANDBOX/home
+  export XDG_STATE_HOME=${SANDBOX#"$REPO"/}/xdg
   export TMPDIR=$SANDBOX/tmp
   export FAKE_STATE=$SANDBOX/state
   export FAKE_LOG=$SANDBOX/calls.log
@@ -18,7 +19,9 @@ setup_sandbox() {
     FM_CONFIG FM_HOST FM_HOSTNAME FM_SSH_USER FM_KEY_NAME FM_SESSION FM_HERDR_BIN \
     FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_SESSION \
     FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT \
-    FAKE_CHSH_FAIL FAKE_CHSH_NOOP
+    FAKE_CHSH_FAIL FAKE_CHSH_NOOP \
+    FAKE_PORT_START FAKE_PORT_DOWN FAKE_MASTER_PID FAKE_PORT_CHECK_FAIL \
+    FAKE_PORT_EXIT FAKE_PORT_PAUSE FAKE_PID_WRITE_FAIL FAKE_PORT_PEER
   # Resolve the shell under test (dash by default, bash via FM_TEST_SH=bash) and
   # expose it as plain "sh" so shebangs and `exec sh` use it.
   ln -sf "$(command -v "${FM_TEST_SH:-sh}")" "$SANDBOX/shbin/sh"
@@ -26,6 +29,7 @@ setup_sandbox() {
   cp -r "$REPO/tests/fixtures/bin" "$FIXTURES"
   PATH=$SANDBOX/shbin:$FIXTURES:/usr/bin:/bin
   export PATH
+  export FM_PEER=$REPO/tests/fixtures/port-peer.py
   FM=$REPO/bin/fm
   export FM
   # Hermeticity guard: the only ssh/pkg reachable is the fake, and no real herdr is on PATH.
