@@ -2,7 +2,7 @@
 # Fake ssh. Never connects anywhere. Records argv in $FAKE_LOG and answers only
 # the remote commands fm is allowed to send; anything else exits 98 so a test
 # fails loudly. List behaviour is selected by FAKE_LIST_SCRIPT:
-#   running stopped garbage empty other fail255 fail127
+#   running stopped garbage empty other fail255 fail127 status_fixture
 #   id id_stopped id_malformed id_wrongtype id_dup
 #   id_space id_truncated id_dup_stopped id_dupkey id_trailing id_pretty
 # Attach behaviour (only after a list mode that publishes an id) by
@@ -242,6 +242,7 @@ sys.exit(255)
   "herdr session list --json" | "~/.local/bin/herdr session list --json")
     mode=${FAKE_LIST_SCRIPT:-running}
     case $mode in
+      status_fixture) cat "${FAKE_STATE:?}/status-response.json" ;;
       running)
         # Old-capability peer: a running session publishes no instance id.
         if [ "$session" = default ]; then

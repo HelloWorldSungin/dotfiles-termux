@@ -33,9 +33,9 @@ setup_sandbox() {
   ln -sf "$(command -v "${FM_TEST_SH:-sh}")" "$SANDBOX/shbin/sh"
   FIXTURES=$SANDBOX/fixtures
   cp -r "$REPO/tests/fixtures/bin" "$FIXTURES"
-  # jq is the one real local tool fm attach reads discovery JSON with; it only
+  # jq is the one real local tool fm reads discovery JSON with; it only
   # ever sees fixture text on stdin. Fail early if the system has none.
-  command -v jq >/dev/null 2>&1 || { echo "jq is required to run the attach tests" >&2; return 1; }
+  command -v jq >/dev/null 2>&1 || { echo "jq is required to run discovery tests" >&2; return 1; }
   PATH=$SANDBOX/shbin:$FIXTURES:/usr/bin:/bin
   export PATH
   export FM_PEER=$REPO/tests/fixtures/port-peer.py
