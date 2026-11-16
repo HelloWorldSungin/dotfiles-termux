@@ -1,0 +1,30 @@
+# shellcheck shell=sh
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+if [ $# -ne 2 ] || [ "$1" != save ]; then
+  fm_die "$FM_E_USAGE" "usage: fm pick save LOCAL_NAME  (retained staging copy; upload separately after verifying completion)"
+fi
+fm_check_path "$2" "LOCAL_NAME"
+fm_local=$(fm_no_dash "$2")
+fm_base=${fm_local##*/}
+case $fm_base in
+  '' | . | ..) fm_die "$FM_E_USAGE" "LOCAL_NAME must name a file" ;;
+esac
+fm_dir=$(dirname "$fm_local")
+[ -d "$fm_dir" ] || fm_die "$FM_E_USAGE" "staging parent directory does not exist: $fm_dir"
+fm_hint="Install the Termux:API Android app manually; termux-api must already be available"
+fm_require_cmd termux-storage-get "$fm_hint"
+fm_require_cmd mktemp "mktemp is required to create a private staging directory"
+fm_dir=$(cd "$fm_dir" && pwd -P) || fm_die "$FM_E_FAIL" "cannot resolve staging parent directory"
+fm_stage=$(mktemp -d "$fm_dir/fm-pick-XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a private staging directory"
+fm_pending=$fm_stage/$fm_base
+printf 'pending picker path: %s\n' "$fm_pending"
+printf 'fm: staging is retained; selection, cancellation and copy completion cannot be confirmed. Verify the local file before an explicit fm push FILE REMOTE_DIR. Remove staging manually only after the picker is finished.\n' >&2
+fm_run_api termux-storage-get "$fm_pending"
+fm_rc=$?
+case $fm_rc in
+  0) printf 'picker request returned; copy completion unconfirmed; nothing uploaded\n' ;;
+  124) fm_die "$FM_E_DEP" "picker request timed out after 300s; pending staging retained at $fm_stage" ;;
+  *) fm_die "$FM_E_FAIL" "picker request failed (status $fm_rc); pending staging retained at $fm_stage" ;;
+esac

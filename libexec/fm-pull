@@ -1,0 +1,55 @@
+# shellcheck shell=sh
+# fm pull REMOTE [LOCAL]: download one remote file.
+#
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+fm_die_usage() {
+  fm_die "$FM_E_USAGE" "usage: fm pull REMOTE [LOCAL]  (LOCAL file path or existing directory; default ./<name of REMOTE>)"
+}
+
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then fm_die_usage; fi
+fm_load_config
+fm_require_route
+
+fm_remote=$1
+fm_check_path "$fm_remote" "REMOTE"
+[ $# -ne 2 ] || [ -n "$2" ] || fm_die "$FM_E_USAGE" "LOCAL is empty"
+fm_base=${fm_remote##*/}
+case $fm_base in
+  '' | . | ..) fm_die "$FM_E_USAGE" "REMOTE must be a file path, not a directory: $fm_remote" ;;
+esac
+
+fm_local=${2:-./$fm_base}
+[ -d "$fm_local" ] && fm_local=$fm_local/$fm_base
+fm_check_path "$fm_local" "LOCAL"
+fm_local=$(fm_no_dash "$fm_local")
+
+fm_dir=${fm_local%/*}
+[ "$fm_dir" = "$fm_local" ] && fm_dir=.
+[ -d "$fm_dir" ] || fm_die "$FM_E_USAGE" "destination directory does not exist: $fm_dir"
+
+fm_require_cmd mktemp "Termux: pkg install coreutils"
+fm_tmp=$(mktemp "$fm_dir/.fm-XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temp file in $fm_dir"
+fm_cleanup_on_signal "$fm_tmp"
+
+fm_rc=$(
+  exec 3>&1
+  { fm_ssh "$(fm_remote_read_cmd "$fm_remote")"; printf '%s' "$?" >&3; } |
+    cat >"$fm_tmp"
+)
+fm_write_rc=$?
+[ "$fm_write_rc" -eq 0 ] || fm_die "$FM_E_FAIL" "could not write download to local staging; destination was not changed"
+[ "$fm_rc" -ne 255 ] || fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; nothing was written"
+[ "$fm_rc" -eq 0 ] || fm_die "$FM_E_FAIL" "could not read $fm_remote on $FM_HOST (status $fm_rc); nothing was written"
+
+chmod 644 "$fm_tmp" || fm_die "$FM_E_FAIL" "cannot set download permissions"
+fm_publish_one "$fm_tmp" "$fm_local"
+fm_rc=$?
+case $fm_rc in
+  0) ;;
+  10) fm_die "$FM_E_COLLISION" "$fm_local already exists and was not overwritten" ;;
+  12) fm_die "$FM_E_UNSUPPORTED" "strict atomic no-replace publication is unavailable; destination was not changed" ;;
+  *) fm_die "$FM_E_FAIL" "publishing $fm_local failed (status $fm_rc); destination was not changed" ;;
+esac
+printf 'pulled %s -> %s\n' "$fm_remote" "$fm_local"

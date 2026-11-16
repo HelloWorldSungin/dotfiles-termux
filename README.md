@@ -4,9 +4,9 @@ Android/Termux console foundation for reaching the Firstmate host (CT110) from a
 
 ## Status
 
-This includes foundation slice A (bootstrap, outbound status, local clipboard fallback, and a tracer plan) plus source-only web tunnel management. **Attachment is incomplete:** Herdr has no established supported atomic attach-only command, so `fm attach` refuses without contacting the host. The no-start guarantee takes priority. CI checks scripts against fakes; no device, OSC 52, keyboard, paste, Twingate, or real Herdr behavior has been verified. The on-device checks in [docs/tracer.md](docs/tracer.md) are **NOT RUN**; attach-dependent checks are blocked until an attach-only capability exists.
+This includes foundation slice A, source-only web tunnel management, and the files and photos slice: bootstrap, outbound status, local clipboard fallback, a tracer plan, and file push/pull with the Android picker/share hooks and screenshot upload. **Attachment is incomplete:** Herdr has no established supported atomic attach-only command, so `fm attach` refuses without contacting the host. The no-start guarantee takes priority. CI checks scripts against fakes; no device, OSC 52, keyboard, paste, Twingate, file transfer, or real Herdr behavior has been verified. The on-device checks in [docs/tracer.md](docs/tracer.md) are **NOT RUN**; attach-dependent checks are blocked until an attach-only capability exists.
 
-Out of scope for this slice (tracked in the parent plan, not retired): file push/pull/picker/share-out, a boot-time tunnel (pending attended biometric/key semantics), device profiles and shortcuts, biometric key storage, notifications, screenshot upload, dictation notes, backup/restore.
+Out of scope for these slices (tracked in the parent plan, not retired): a boot-time tunnel (pending attended biometric/key semantics), device profiles and shortcuts, biometric key storage, notifications, dictation notes, backup/restore, background synchronization.
 
 ## What you must do by hand
 
@@ -40,17 +40,40 @@ If Termux `chsh` is missing, fails, or does not persist an executable zsh target
 
 Then edit `${XDG_CONFIG_HOME:-~/.config}/fm/config` (it stays on the device, untracked). Set one `FM_HOST` alias, the literal Twingate resource address in `FM_HOSTNAME`, the host login in `FM_SSH_USER`, the device key filename under `~/.ssh` in `FM_KEY_NAME`, and `FM_SESSION`. `fm status` refuses missing, unreadable, syntactically invalid, or mismatched route values before connecting; the configured key file must exist and be readable. It gives these values to OpenSSH with `-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, and `IdentityAgent=none`. General user and system SSH settings and agent identities are not inherited. Source checks cannot establish that a real connection traverses Twingate or authenticates CT110.
 
+### Files and photos (source only; real device behavior NOT RUN)
+
+The file commands reuse the same single validated SSH route as `fm status`, one file per SSH stream, and never require a running Herdr session. There is no background synchronization, no separate SFTP app, no remote helper or service: the remote side runs the standard `cat`, `cksum`, `mktemp`, `rm` and `test` through a POSIX-compatible login shell, plus an inline native publication operation through an already available Python 3 runtime. No program is copied or installed on the host. Names with spaces, Unicode, quotes or shell metacharacters travel as literal single-quoted paths and cannot split, glob or execute anything remotely; names with control characters (newline, tab) are refused before connecting.
+
+Uploads compare the staged payload's POSIX `cksum` checksum and byte count with the source before attempting publication. A disconnected input pipe reaching EOF cannot publish a truncated upload. Downloads require both a successful SSH result and a successful local staging write before publication, so a full disk or quota error cannot publish or share a partial copy. Sources are only read; downloads use mode 644; modes and timestamps are not preserved and resume is not implemented.
+
+Transfers never replace existing files, directories or symlinks. A collision returns exit 7; screenshots alone retry with a numbered suffix. Unsupported environments refuse with exit 6, and bootstrap does not install the required Python runtime. See [the native publication contract](docs/interfaces.md#native-publication-contract) for runtime requirements, staging and filesystem support, and [the transfer reference](docs/interfaces.md#files-and-photos-slice-b) for collision handling and failure codes.
+
+If an upload loses its SSH status, the attempted destination may already contain the complete file. Push identifies that destination, confirms only earlier `pushed` results, and leaves later files unattempted. Screenshots identify the exact attempted name, including its suffix. Check the destination before retrying; a screenshot retry can create a duplicate under a new suffix.
+
+`fm pick save LOCAL_NAME` requests the Android document picker and prints an absolute pending path inside a new private `fm-pick-*` directory beside `LOCAL_NAME`. It uses the basename you provide, such as `photo.jpg`, because the API does not expose the original document name. The directory stays after CLI exit, cancellation, launch error, timeout, interruption or a failed partial copy. A launch return does not establish selection, copy completion, or cancellation, and fm never uploads automatically. After the picker finishes, inspect the local copy and explicitly choose a completed file for `fm push FILE REMOTE_DIR`. Do not upload a still-pending or failed partial copy. Remove the disclosed staging directory manually only after the picker is finished. No SSH configuration is needed for the local picker request.
+
+`fm share REMOTE LOCAL_DIR` downloads through `fm pull` into an existing directory you explicitly choose, retaining the remote basename and extension for Android's display name and MIME detection. It requests `termux-share -a send` with the chooser enabled. The local copy is retained on success, API failure, timeout, interruption, and CLI exit; fm prints its location and never automatically deletes it. Remove it manually only after recipients finish using it. A successful CLI return confirms only that the request returned, not recipient delivery or share-sheet selection. Download collisions and failures never open the sheet; unsupported publication refuses before the share request.
+
+`fm shot` picks the newest image directly under `~/storage/pictures/Screenshots` or `~/storage/dcim/Screenshots` (run `termux-setup-storage` once) and needs `FM_UPLOAD_DIR` in the config or an explicit `REMOTE_DIR`; the remote directory must already exist, fm never creates directories on the host.
+
+Source tests exercise native publication on an isolated Linux filesystem, controlled failure injection, asynchronous picker events and retained share recipients. Real gallery, share-sheet, storage-picker, SSH-over-Twingate and screenshot-directory behavior on the actual devices is **NOT RUN**; the checklist lives in [docs/tracer.md](docs/tracer.md).
+
 ## Using fm
 
 ```
 fm attach   report that atomic attach-only is unsupported (no SSH call)
 fm status   read-only: is the configured session running?
 fm clip     get|set the Android clipboard via Termux:API (local fallback)
+fm push     upload files to an existing remote directory (never overwrites)
+fm pull     download one remote file (never overwrites)
+fm pick     save to retained picker staging; upload separately after verification
+fm share    retain a download in LOCAL_DIR and request the Android share sheet
+fm shot     upload the newest device screenshot (renames on collision)
 fm config   print the resolved configuration (no network)
 fm port     add|list|delete loopback-only SSH tunnels to host dev ports
 ```
 
-Configuration is `KEY=VALUE` lines, parsed (never sourced). Required keys depend on the command; see the [configuration reference](docs/interfaces.md#configuration-keys) for requirements, environment overrides and validation rules, and the rest of [docs/interfaces.md](docs/interfaces.md) for exit codes and the rules later slices follow.
+Configuration is `KEY=VALUE` lines, parsed (never sourced). See the [configuration reference](docs/interfaces.md#configuration-keys) for per-command requirements, environment overrides and validation, and the [exit-code reference](docs/interfaces.md#exit-codes) for command outcomes.
 
 ### Attach safety boundary
 
@@ -77,11 +100,11 @@ To change or restart a live tunnel, explicitly `fm port delete NAME` before addi
 
 | Layer | Command or doc | Proves | Does not prove |
 | --- | --- | --- | --- |
-| Source/CI | `make check` (lint, `bats tests` under dash and bash; runs in GitHub Actions) | Bootstrap idempotence and non-Termux refusal, argument/path/config handling, read-only status SSH, attach refusal without SSH, local clipboard behavior, loopback tunnel add/list/delete against a fake transport including conflicts, stale state, ownership refusal and exact-owned cleanup | Anything about Android, Termux, Herdr, Twingate or the real host |
+| Source/CI | `make check` (lint, `bats tests` under dash and bash; runs in GitHub Actions) | Bootstrap idempotence and non-Termux refusal, argument/path/config handling, read-only status SSH, attach refusal without SSH, local clipboard behavior, file push/pull/pick/share/shot against fake transport, picker and share peers, loopback tunnel add/list/delete against a fake transport including conflicts, stale state, ownership refusal and exact-owned cleanup | Anything about Android, Termux, Herdr, Twingate or the real host |
 | Device tracer | [docs/tracer.md](docs/tracer.md), one device first | Intended to test OSC 52, paste, Ctrl+C/V, attach, reconnect, no-creation on the real host once attachment is supported | Not run; attach-dependent steps blocked |
 | Device matrix | Fold cover, Fold DeX, Xiaomi Pad 8 Pro in [docs/tracer.md](docs/tracer.md#test-matrix) | Per-device results | Not run yet |
 
-`make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, and OpenSSH. The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G -F none` inspects the explicit route options without connecting. They cannot reach a real host, device setting, credential or Herdr process.
+`make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, OpenSSH, and a C compiler (`cc`) for the native publication fault fixture. The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G -F none` inspects the explicit route options without connecting. They cannot reach a real host, device setting, credential or Herdr process.
 
 ## Known limitations
 
@@ -91,6 +114,8 @@ To change or restart a live tunnel, explicitly `fm port delete NAME` before addi
 - `fm port` tunnels are verified only against fake transports in CI. Real bind conflicts, reconnect latency, Termux restarts and Android Chrome reachability are unverified (tracer section H, NOT RUN); a working desktop Kay tunnel proves nothing about this device.
 - `fm` is POSIX `sh`; zsh is the interactive shell, not the script language.
 - Remote `herdr` must be findable by a non-interactive SSH command. If it is not on that `PATH`, set `FM_HERDR_BIN` (for example `~/.local/bin/herdr`).
+- Transfers require native Linux no-replace rename support and an existing Python 3 runtime with ctypes on the publishing side. Unsupported systems refuse without falling back. Android shared storage is not assumed to support the operation until the device checklist records it. A disconnected upload can leave a hidden `.fm-*` temp; no partial final name is published. Cleanup errors can report failure after publication.
+- The stock picker has no authoritative completion channel; `fm pick save` only stages a request, and the user must verify a completed local copy before a separate upload. `fm share` cannot observe selection, cancellation or recipient delivery after activity launch. The screenshot directory layout (`Pictures/Screenshots` vs `DCIM/Screenshots`) is assumed from stock Android, Samsung and Xiaomi conventions and is not device-verified.
 
 ## Future execution prerequisites
 

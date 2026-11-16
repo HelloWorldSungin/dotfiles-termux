@@ -23,3 +23,9 @@
 # Path or name of herdr on the host when it is not on a non-interactive PATH
 # (for example ~/.local/bin/herdr). Optional.
 #FM_HERDR_BIN=herdr
+
+# Remote directory that "fm shot" uploads screenshots to when no REMOTE_DIR
+# argument is given. Optional; a path on the host ("photos/shots" is relative
+# to the remote home, "/srv/shots" is absolute). The directory must already
+# exist; fm never creates directories on the host.
+#FM_UPLOAD_DIR=photos/shots

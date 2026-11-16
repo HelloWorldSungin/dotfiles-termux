@@ -13,7 +13,8 @@ FM_E_USAGE=2      # bad arguments or bad/missing configuration
 FM_E_REMOTE=3     # remote precondition failed (session not running, herdr missing)
 FM_E_CONNECT=4    # SSH transport failure (ssh exit 255)
 FM_E_DEP=5        # missing local dependency (ssh, Termux:API)
-FM_E_UNSUPPORTED=6 # attach-only capability is unavailable
+FM_E_UNSUPPORTED=6 # a required capability is unavailable
+FM_E_COLLISION=7   # a destination name already exists; nothing was overwritten
 
 fm_die() {
   fm_code=$1
@@ -50,12 +51,12 @@ fm_unquote() {
 }
 
 # fm_load_config: read the device-local config file (KEY=VALUE lines, parsed
-# never sourced) and apply defaults. Environment variables win over the file.
+# never sourced) and apply defaults. Key precedence is in docs/interfaces.md.
 # Only the keys listed in the case statement below are accepted so typos fail
-# loudly. Missing required keys are left empty; fm_require_target checks them.
+# loudly. Required-key checks depend on the command's route/session needs.
 fm_load_config() {
   fm_cfg=$(fm_config_path) || exit "$?"
-  fm_f_host='' fm_f_session='' fm_f_herdr=''
+  fm_f_host='' fm_f_session='' fm_f_herdr='' fm_f_upload=''
   fm_route_hostname='' fm_route_user='' fm_route_key=''
   if [ -e "$fm_cfg" ]; then
     if [ ! -f "$fm_cfg" ] || [ ! -r "$fm_cfg" ]; then
@@ -79,6 +80,7 @@ fm_load_config() {
         FM_KEY_NAME) fm_route_key=$fm_val ;;
         FM_SESSION) fm_f_session=$fm_val ;;
         FM_HERDR_BIN) fm_f_herdr=$fm_val ;;
+        FM_UPLOAD_DIR) fm_f_upload=$fm_val ;;
         *) fm_die "$FM_E_USAGE" "$fm_cfg:$fm_n: unknown key '$fm_key'" ;;
       esac
     done <"$fm_cfg"
@@ -89,6 +91,7 @@ fm_load_config() {
   FM_HOST=${FM_HOST-$fm_f_host}
   FM_SESSION=${FM_SESSION-$fm_f_session}
   FM_HERDR_BIN=${FM_HERDR_BIN-${fm_f_herdr:-herdr}}
+  FM_UPLOAD_DIR=${FM_UPLOAD_DIR-$fm_f_upload}
   fm_validate_config
 }
 
@@ -126,6 +129,10 @@ fm_validate_config() {
     esac
     [ "${#FM_SESSION}" -le 64 ] || fm_die "$FM_E_USAGE" "FM_SESSION is longer than 64 characters"
   fi
+  if [ -n "${FM_UPLOAD_DIR:-}" ]; then
+    fm_ud=$(printf '%s' "$FM_UPLOAD_DIR" | LC_ALL=C tr -d '[:cntrl:]')
+    [ "$fm_ud" = "$FM_UPLOAD_DIR" ] || fm_die "$FM_E_USAGE" "FM_UPLOAD_DIR must not contain control characters"
+  fi
   case $FM_HERDR_BIN in
     -* | '' | *[!A-Za-z0-9._/~+-]*)
       fm_die "$FM_E_USAGE" "FM_HERDR_BIN must be a plain command name or path (letters, digits, . _ / ~ + -)" ;;
@@ -156,12 +163,12 @@ fm_require_route() {
 }
 
 # fm_ssh REMOTE_WORD...
-# Session-command SSH invocation; tunnels follow docs/interfaces.md's fm port
+# Status and transfer SSH invocation; tunnels follow docs/interfaces.md's fm port
 # contract instead. Flags that matter:
 #   --                       the host can never be parsed as an ssh option
 #   ClearAllForwardings=yes  no SSH forwarding is enabled
-# Remote words are limited to the validated charsets above, so ssh's
-# space-joined remote command string cannot be split or injected into.
+# Callers must validate session words or shell-quote transfer paths before
+# passing them here: ssh joins remote arguments into a shell command string.
 fm_ssh() {
   fm_require_route
   command ssh -F none -T \
@@ -210,4 +217,108 @@ fm_explain_check() {
     "$FM_E_DEP") printf 'ssh not found (Termux: pkg install openssh)' ;;
     *) printf 'unexpected error (%s)' "$1" ;;
   esac
+}
+
+# --- file transfer helpers (files and photos slice) -----------------------
+#
+# fm_check_path PATH LABEL: a transfer path must be non-empty and free of
+# control characters (newline, tab, ...). Spaces, Unicode and a leading '-'
+# are fine. The check compares the string before and after deleting all
+# control bytes, because line-oriented tools cannot see an embedded newline.
+# Fails closed with exit 2.
+fm_check_path() {
+  [ -n "$2" ] || fm_die "$FM_E_USAGE" "internal: fm_check_path needs PATH and LABEL"
+  [ -n "$1" ] || fm_die "$FM_E_USAGE" "$2 is empty"
+  fm_cp=$(printf '%s' "$1" | LC_ALL=C tr -d '[:cntrl:]')
+  [ "$fm_cp" = "$1" ] || fm_die "$FM_E_USAGE" "$2 contains control characters and cannot be transferred safely"
+}
+
+# fm_no_dash PATH: print PATH prefixed "./" when it starts with '-', so it can
+# never be parsed as an option by a file utility on either side.
+fm_no_dash() {
+  case $1 in
+    -*) printf './%s' "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# fm_shq WORD: escape WORD for insertion inside POSIX shell single quotes.
+# Every ' becomes '\''; callers must supply the surrounding quotes so
+# metacharacters cannot take effect remotely.
+fm_shq() {
+  printf '%s' "$1" | sed "s/'/'\\\\''/g"
+}
+
+fm_publish_code() {
+  cat <<'PYCODE'
+import errno, os, sys
+try:
+    import ctypes
+    if sys.platform not in ("linux", "android"):
+        raise AttributeError("Linux renameat2 is required")
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+except (ImportError, AttributeError, OSError) as error:
+    print("fm: strict atomic no-replace publication unavailable: " + str(error), file=sys.stderr)
+    sys.exit(12)
+rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+rename.restype = ctypes.c_int
+result = rename(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 1)
+if result:
+    error = ctypes.get_errno()
+    if error == errno.EEXIST:
+        sys.exit(10)
+    print("fm: strict atomic no-replace publication failed: " + os.strerror(error), file=sys.stderr)
+    sys.exit(12 if error in (errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL) else 11)
+PYCODE
+}
+
+fm_publish_one() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf 'fm: strict atomic no-replace publication requires an existing python3 runtime\n' >&2
+    return 12
+  fi
+  python3 -c "$(fm_publish_code)" "$1" "$2"
+}
+
+fm_remote_upload_cmd() {
+  fm_u_dst=$(fm_shq "$(fm_no_dash "$1")")
+  fm_u_tmp=$(fm_shq "$(fm_no_dash "$2")")
+  printf "command -v python3 >/dev/null 2>&1 || { printf 'fm: strict atomic no-replace publication requires an existing python3 runtime\\n' >&2; exit 12; }; fm_tmp=\$(mktemp '%s') || exit 11; if cat > \"\$fm_tmp\" && fm_sum=\"\$(cksum < \"\$fm_tmp\")\" && test \"\$fm_sum\" = '%s'; then python3 -c '%s' \"\$fm_tmp\" '%s'; fm_rc=\$?; else fm_rc=11; fi; rm -f \"\$fm_tmp\" || exit 11; exit \"\$fm_rc\"" \
+    "$fm_u_tmp" "$(fm_shq "$3")" "$(fm_shq "$(fm_publish_code)")" "$fm_u_dst"
+}
+
+# fm_remote_read_cmd SRC: build the single remote word that streams one file
+# back. A missing or unreadable file makes cat fail non-zero with its message
+# on stderr (which ssh forwards); pull discards staging without publication.
+fm_remote_read_cmd() {
+  printf "cat '%s'" "$(fm_shq "$(fm_no_dash "$1")")"
+}
+
+fm_upload_one() {
+  fm_require_cmd cksum "Termux: pkg install coreutils"
+  fm_up_sum=$(cksum <"$1") || return 11
+  fm_up_dir=${2%/*}
+  [ "$fm_up_dir" = "$2" ] && fm_up_dir=.
+  fm_up_cmd=$(fm_remote_upload_cmd "$2" "$fm_up_dir/.fm-XXXXXX" "$fm_up_sum")
+  fm_ssh "$fm_up_cmd" <"$1"
+  return $?
+}
+
+# fm_cleanup_on_signal TMP: arm traps so an interrupted transfer removes
+# its own local temp file. EXIT covers normal failure paths too. The path is
+# kept in a fixed global and referenced from single-quoted traps, so nothing
+# from the path is ever interpolated into a command string.
+fm_cleanup_on_signal() {
+  FM_CLEANUP_FILE=$1
+  trap 'rm -f "$FM_CLEANUP_FILE"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+}
+
+fm_run_api() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 300 "$@"
+  else
+    "$@"
+  fi
 }

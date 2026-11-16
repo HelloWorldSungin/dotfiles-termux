@@ -1,0 +1,42 @@
+#!/bin/sh
+{
+  printf 'termux-share'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+} >>"${FAKE_LOG:?}"
+action=view
+default_receiver=false
+mime=
+while getopts ':a:c:dt:' option; do
+  case $option in
+    a) action=$OPTARG ;;
+    c) mime=$OPTARG ;;
+    d) default_receiver=true ;;
+    t) : ;;
+    *) exit 1 ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ "$#" -eq 1 ] && [ -f "$1" ] && [ -r "$1" ] || exit 1
+case $action in edit | send | view) ;; *) exit 1 ;; esac
+file=$(realpath "$1") || exit 1
+if [ -z "$mime" ]; then
+  extension=$(printf '%s' "${file##*.}" | tr '[:upper:]' '[:lower:]')
+  case $extension in
+    jpg | jpeg) mime=image/jpeg ;;
+    png) mime=image/png ;;
+    txt) mime=text/plain ;;
+    *) mime=application/octet-stream ;;
+  esac
+fi
+printf '%s' "$file" >"${FAKE_STATE:?}/share-file"
+printf '%s' "$mime" >"$FAKE_STATE/share-mime"
+printf '%s' "$default_receiver" >"$FAKE_STATE/share-default-receiver"
+case ${FAKE_SHARE:-ok} in
+  ok) ;;
+  fail) exit 1 ;;
+  timeout) exit 124 ;;
+  interrupt) kill -TERM "$PPID" ;;
+  *) echo "fake termux-share: bad FAKE_SHARE $FAKE_SHARE" >&2; exit 96 ;;
+esac
+exit 0

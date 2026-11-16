@@ -1,0 +1,15 @@
+#!/bin/sh
+{
+  printf 'termux-storage-get'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+} >>"${FAKE_LOG:?}"
+[ "$#" -eq 1 ] || exit 1
+printf '%s' "$1" >"${FAKE_STATE:?}/picker-path"
+case ${FAKE_PICK:-launch} in
+  launch) exit 0 ;;
+  permission) printf 'ERROR: file parent directory permission denied\n'; exit 0 ;;
+  fail) exit 1 ;;
+  interrupt) kill -TERM "$PPID"; exit 0 ;;
+  *) echo "fake termux-storage-get: bad FAKE_PICK $FAKE_PICK" >&2; exit 96 ;;
+esac

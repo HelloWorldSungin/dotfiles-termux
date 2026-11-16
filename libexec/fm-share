@@ -1,0 +1,37 @@
+# shellcheck shell=sh
+# fm share REMOTE LOCAL_DIR: download one remote file and offer it to Android apps
+# through the system share sheet (Termux:API).
+
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+fm_hint="Install the Termux:API Android app (manual) and run: pkg install termux-api"
+
+[ $# -eq 2 ] || fm_die "$FM_E_USAGE" "usage: fm share REMOTE LOCAL_DIR  (existing local directory; retained copy, remove manually after use)"
+fm_remote=$1
+fm_check_path "$fm_remote" "REMOTE"
+fm_load_config
+fm_require_route
+fm_require_cmd termux-share "$fm_hint"
+fm_local_dir=$(fm_no_dash "$2")
+fm_check_path "$fm_local_dir" "LOCAL_DIR"
+[ -d "$fm_local_dir" ] || fm_die "$FM_E_USAGE" "LOCAL_DIR must be an existing local directory: $fm_local_dir"
+fm_base=${fm_remote##*/}
+case $fm_base in
+  '' | . | ..) fm_die "$FM_E_USAGE" "REMOTE must be a file path, not a directory: $fm_remote" ;;
+esac
+fm_local=$fm_local_dir/$fm_base
+
+sh "$FM_ROOT/libexec/fm-pull" "$fm_remote" "$fm_local_dir"
+fm_rc=$?
+[ "$fm_rc" -eq 0 ] || exit "$fm_rc"
+printf 'fm: retained %s; remove it manually only after recipients finish using it\n' "$fm_local" >&2
+
+fm_run_api termux-share -a send "$fm_local"
+fm_rc=$?
+case $fm_rc in
+  0) ;;
+  124) fm_die "$FM_E_DEP" "the share request timed out after 300s. $fm_hint" ;;
+  *) fm_die "$FM_E_FAIL" "the share request failed (status $fm_rc)" ;;
+esac
+printf 'share sheet requested for %s; recipient delivery is unconfirmed\n' "$fm_local"
