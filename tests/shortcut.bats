@@ -119,15 +119,36 @@ widget() {
   [[ $output == *"FM_HOST is not set"* ]]
 }
 
-@test "the attach widget script refuses without any ssh, even for a running session" {
+@test "the attach widget script refuses without a terminal before any ssh" {
   sc install attach
   [ "$status" -eq 0 ]
   widget attach
-  [ "$status" -eq 6 ]
-  [[ $output == *"attach unavailable"* ]]
+  [ "$status" -eq 2 ]
+  [[ $output == *"needs fm's stdin and stdout to be a terminal"* ]]
   [ "$(ssh_calls)" -eq 0 ]
   sc run attach extra
   [ "$status" -eq 2 ]
+}
+
+@test "the attach widget delegates exact-instance attach and its refusals" {
+  sc install attach
+  [ "$status" -eq 0 ]
+  # Oracle: docs/interfaces.md's exact-instance contract. The installed public
+  # script must preserve discovery refusal and mismatch, never retry or launch.
+  FAKE_LIST_SCRIPT=running run script -q -e -c "'$SC/fm-attach'" /dev/null
+  [ "$status" -eq 6 ]
+  [[ $output == *"publishes no instance id"* ]]
+  [ "$(ssh_calls)" -eq 1 ]
+  refute grep -q 'attach-existing' "$FAKE_LOG"
+  for spec in detach:0 mismatch:3; do
+    reset_fakes
+    FAKE_LIST_SCRIPT=id FAKE_ATTACH_SCRIPT=${spec%:*} run script -q -e -c "'$SC/fm-attach'" /dev/null
+    [ "$status" -eq "${spec#*:}" ]
+    [ "$(ssh_calls)" -eq 2 ]
+    [[ $(calls) == *'|herdr|session|list|--json'* ]]
+    [[ $(calls) == *'|-tt|'*'|herdr|attach-existing|--session|work|--instance-id|0123456789abcdef0123456789abcdef'* ]]
+    refute grep -q 'UNEXPECTED' "$FAKE_LOG"
+  done
 }
 
 @test "the clipboard widget script prints the Android clipboard through fm clip" {

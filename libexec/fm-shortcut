@@ -10,7 +10,7 @@
 # Termux:Widget lists) that runs `fm shortcut run ID` from this checkout. All
 # behaviour lives in `run`, which only composes existing fm commands:
 #   status        fm status
-#   attach        fm attach             (refuses until atomic attach-only exists)
+#   attach        fm attach             (exact running instance only)
 #   clip-show     fm clip get
 #   tunnel-list   fm port list          (only when this checkout has fm port)
 #   tunnel-add    fm port add NAME LOCAL_PORT REMOTE_PORT
@@ -71,7 +71,7 @@ s_need() {
 s_desc() {
   case $1 in
     status) printf 'fm status: is the configured Herdr session running (read-only)' ;;
-    attach) printf 'fm attach: refuses until Herdr has an atomic attach-only command' ;;
+    attach) printf 'fm attach: attach to the exact running Herdr session instance' ;;
     clip-show) printf 'fm clip get: print the Android clipboard' ;;
     tunnel-list) printf 'fm port list: list the loopback tunnels' ;;
     tunnel-add) printf 'fm port add: add a loopback tunnel (asks for name and ports)' ;;
