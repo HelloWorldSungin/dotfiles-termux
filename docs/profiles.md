@@ -26,7 +26,7 @@ fm profile list                      names and one-line descriptions
 fm profile show NAME                 print the block apply would write (writes nothing)
 fm profile status                    inspect the current block and its conflicts
 fm profile apply NAME                select a preset
-fm profile reset                     remove the block fm wrote; Termux uses its own defaults again
+fm profile reset                     remove the block fm wrote (see ownership rules below)
 ```
 
 `apply` and `reset` only run inside Termux (Android, `PREFIX` under `com.termux`), call `termux-reload-settings` after a change, and print what they did. `status` checks unmanaged conflicts against the current block's options, or against all presets when no block exists; selecting another preset can introduce an additional conflict that `apply` checks before writing. Exit codes are defined in [interfaces.md](interfaces.md#exit-codes).
