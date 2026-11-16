@@ -529,7 +529,7 @@ PY
   [[ $output == *"state: shadowed"* ]]
   boot
   [ "$status" -eq 0 ]
-  [[ $output == *"would hide it from Termux"* ]]
+  [[ $output == *"would hide"* && $output == *".config/termux/termux.properties"* ]]
   [ ! -e "$HOME/.termux/termux.properties" ]
   [ "$(cat "$HOME/.config/termux/termux.properties")" = 'bell-character=ignore' ]
   # Once a primary file exists Termux reads it, so a profile can be applied to it.
@@ -959,7 +959,7 @@ FIXTURE
       for _ in 1 2; do
         boot
         [ "$status" -eq 0 ] || { echo "$name $edit: $status $output"; return 1; }
-        [[ $output == *"not the intact bootstrap layout"* ]]
+        [[ $output == *"leaving it untouched"* ]]
         cmp "$PROPS" "$SANDBOX/edited"
         cmp "$PROPS.dotfiles-termux.bak" "$SANDBOX/backup"
         [ "$(stat -c '%i %a %u %g' "$PROPS")" = "$identity" ]
@@ -1011,7 +1011,7 @@ FIXTURE
       reset_fakes
       boot
       [ "$status" -eq 0 ]
-      [[ $output == *"not the intact bootstrap layout"* ]]
+      [[ $output == *"leaving it untouched"* ]]
       cmp "$PROPS" "$SANDBOX/edited"
       [ ! -e "$PROPS.dotfiles-termux.bak" ]
       if [ "$conflict" = after ]; then expected='[["F2"]]'; else expected='[["F1"]]'; fi
@@ -1038,8 +1038,14 @@ FIXTURE
 #!/bin/sh
 for argument in "$@"; do
   if [ "$argument" = "$OWNERSHIP_PROPS" ]; then
-    printf 'partial\n'
-    exit 1
+    n=0
+    [ ! -f "$FAKE_STATE/ownership-scans" ] || read -r n <"$FAKE_STATE/ownership-scans"
+    n=$((n + 1))
+    printf '%s\n' "$n" >"$FAKE_STATE/ownership-scans"
+    if [ "$n" -eq 2 ]; then
+      printf 'partial\n'
+      exit 1
+    fi
   fi
 done
 exec "$OWNERSHIP_AWK" "$@"
@@ -1048,7 +1054,7 @@ FAULT
   reset_fakes
   boot
   [ "$status" -eq 1 ]
-  [[ $output == *"could not inspect"* ]]
+  [[ $output == *"cannot scan"* ]]
   cmp "$PROPS" "$SANDBOX/edited"
   cmp "$PROPS.dotfiles-termux.bak" "$SANDBOX/backup"
   [ "$(reloads)" -eq 0 ]

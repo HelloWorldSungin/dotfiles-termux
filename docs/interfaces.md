@@ -7,6 +7,7 @@ Small on purpose: the files, tunnels and profiles slices extend the foundation b
 ```
 bin/fm                 dispatcher: validates the command name, exec's libexec/fm-<name> with sh
 libexec/fm-<name>      one file per subcommand (run with `sh`, so no shebang or exec bit)
+lib/fm-profile.sh      shared profile ownership, Properties inspection and mutation helpers
 lib/fm-common.sh       sourced helpers: exit codes, config, validation, fm_ssh, session check
 config/profiles/       static Termux presets (NAME.properties) that fm profile writes verbatim
 ```

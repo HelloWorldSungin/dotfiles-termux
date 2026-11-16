@@ -130,14 +130,13 @@ step_login_shell() {
   fi
 }
 
-# apply_block FILE BLOCKFILE [CONFLICT_ERE]
+# apply_block FILE BLOCKFILE
 # Insert or replace the marked block in FILE with the contents of BLOCKFILE
 # (which includes the markers). Prints one status line. Returns 0 on success
 # or deliberate skip, 1 on a real failure.
 apply_block() {
   target=$1
   block=$2
-  conflict=${3:-}
   name=$(basename "$target")
   cand=$work/$name.candidate
 
@@ -170,24 +169,7 @@ apply_block() {
       skipped=$((skipped + 1))
       return 0
     fi
-    if [ -n "$conflict" ] && awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v re="$conflict" '
-      $0 == b { inside = 1; next }
-      $0 == e { inside = 0; next }
-      !inside && $0 ~ re { found = 1 }
-      END { exit !found }
-    ' "$target"; then
-      if [ "$nb" -eq 0 ]; then
-        warn "$target already sets a conflicting option outside the managed block; keeping yours, not adding ours"
-        skipped=$((skipped + 1))
-        return 0
-      fi
-      warn "$target already sets a conflicting option outside the managed block; removing ours and keeping yours"
-      awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
-        $0 == b { inside = 1; next }
-        $0 == e { inside = 0; next }
-        !inside { print }
-      ' "$target" >"$cand" || return 1
-    elif [ "$nb" -eq 0 ]; then
+    if [ "$nb" -eq 0 ]; then
       {
         cat "$target"
         if [ -s "$target" ]; then
@@ -246,13 +228,42 @@ step_zshrc() {
 }
 
 step_properties() {
-  props=$HOME/.termux/termux.properties
-  # Termux reads only the first of these two files, so creating the first
-  # would hide the second.
-  if [ ! -e "$props" ] && [ ! -L "$props" ] &&
-    { [ -e "$HOME/.config/termux/termux.properties" ] || [ -L "$HOME/.config/termux/termux.properties" ]; }; then
-    warn "$HOME/.config/termux/termux.properties exists; creating $props would hide it from Termux. Merge them by hand, then rerun"
-    skipped=$((skipped + 1))
+  FM_ROOT=$root
+  . "$root/lib/fm-profile.sh"
+  p_work=$work
+  p_inspect
+  props=$p_tgt
+  case $p_state in
+    absent | intact | conflict) ;;
+    edited | modified | unknown | outdated)
+      note "$props has a managed block that is not the intact bootstrap layout; leaving it untouched"
+      return 0 ;;
+    *)
+      warn "$p_detail; leaving it untouched"
+      skipped=$((skipped + 1))
+      return 0 ;;
+  esac
+  if [ "$p_have_block" -eq 1 ] && [ "$p_profile" != default ]; then
+    note "$props has a managed block that is not the intact bootstrap layout; leaving it untouched"
+    return 0
+  fi
+  props_conflicts=$(p_find_conflicts "$root/config/termux.properties") || die "$EX_FAIL" "could not check unmanaged settings; nothing was changed"
+  if [ -n "$props_conflicts" ]; then
+    if [ "$p_have_block" -eq 0 ]; then
+      warn "$props already sets a conflicting option outside the managed block; keeping yours, not adding ours"
+      skipped=$((skipped + 1))
+    else
+      warn "$props already sets a conflicting option outside the managed block; removing ours and keeping yours"
+      if [ "$dry_run" -eq 1 ]; then
+        say "[dry-run] would update $props"
+      else
+        (p_do_reset) || die "$EX_FAIL" "could not remove the legacy properties block"
+      fi
+    fi
+    return 0
+  fi
+  if [ "$p_have_block" -eq 1 ]; then
+    note "$props is up to date"
     return 0
   fi
   blk=$work/termux.properties.block
@@ -261,22 +272,9 @@ step_properties() {
     cat "$root/config/termux.properties" &&
     printf '%s\n' "$END_MARK"
   } >"$blk" || die "$EX_FAIL" "could not read bootstrap properties layout"
-  if [ -f "$props" ] && [ ! -L "$props" ]; then
-    props_current=$work/termux.properties.current
-    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
-      index($0, b) { inside = 1 }
-      inside || index($0, e) { print }
-      index($0, e) { inside = 0 }
-    ' "$props" >"$props_current" || die "$EX_FAIL" "could not inspect $props; leaving it untouched"
-    if [ -s "$props_current" ] && ! cmp -s "$props_current" "$blk"; then
-      note "$props has a managed block that is not the intact bootstrap layout; leaving it untouched"
-      return 0
-    fi
-  fi
-  before=$(fingerprint "$HOME/.termux/termux.properties")
-  apply_block "$HOME/.termux/termux.properties" "$blk" '^[[:space:]]*extra-keys([[:space:]:=]|$)' ||
-    die "$EX_FAIL" "could not update ~/.termux/termux.properties"
-  after=$(fingerprint "$HOME/.termux/termux.properties")
+  before=$(fingerprint "$props")
+  apply_block "$props" "$blk" || die "$EX_FAIL" "could not update ~/.termux/termux.properties"
+  after=$(fingerprint "$props")
   if [ "$dry_run" -eq 0 ] && [ "$before" != "$after" ] && command -v termux-reload-settings >/dev/null 2>&1; then
     termux-reload-settings || warn "termux-reload-settings failed; restart Termux to apply"
   fi
@@ -333,7 +331,7 @@ if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
 fi
 
 root=$(cd -P "$(dirname "$0")" >/dev/null 2>&1 && pwd -P) || die "$EX_FAIL" "cannot resolve repository directory"
-for required in config/zshrc config/termux.properties config/fm.conf.example; do
+for required in config/zshrc config/termux.properties config/fm.conf.example lib/fm-common.sh lib/fm-profile.sh; do
   [ -f "$root/$required" ] || die "$EX_FAIL" "incomplete checkout: $required is missing"
 done
 

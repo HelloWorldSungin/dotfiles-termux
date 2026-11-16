@@ -428,7 +428,7 @@ RC
   make_termux
   odd="$SANDBOX/it's a \"repo\" \$HOME"
   mkdir -p "$odd"
-  cp -r "$REPO/bootstrap.sh" "$REPO/config" "$odd/"
+  cp -r "$REPO/bootstrap.sh" "$REPO/config" "$REPO/lib" "$odd/"
   run sh "$odd/bootstrap.sh"
   [ "$status" -eq 0 ]
   # The export line must round-trip the exact path through a POSIX shell.
@@ -533,4 +533,152 @@ PY
   boot
   [ "$status" -eq 0 ]
   [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
+}
+
+
+@test "reset then bootstrap preserves escaped and continued unmanaged layouts" {
+  make_termux
+  export XDG_CONFIG_HOME=$SANDBOX/xdg
+  props=$HOME/.termux/termux.properties
+  forms=('extra\u002dkeys=[["F1"]]' '\u0065xtra-keys: [["F1"]]' 'extra\-keys [["F1"]]' $'extra-\\\n \tkeys=[["F1"]]')
+  for form in "${forms[@]}"; do
+    rm -rf "${HOME:?}/.termux"
+    run "$FM" profile apply fold-cover
+    [ "$status" -eq 0 ]
+    cp "$props" "$SANDBOX/owned"
+    printf 'bell-character=ignore\n%s\n' "$form" >"$props"
+    cat "$SANDBOX/owned" >>"$props"
+    chmod 640 "$props"
+    run "$FM" profile reset
+    [ "$status" -eq 0 ]
+    [ "$(props_model get "$props" extra-keys)" = '[["F1"]]' ]
+    cp "$props" "$SANDBOX/before"
+    cp "$props.dotfiles-termux.bak" "$SANDBOX/backup"
+    identity=$(stat -c '%i %a %u %g' "$props")
+    reset_fakes
+    boot --dry-run
+    [ "$status" -eq 0 ]
+    [[ $output == *"conflicting option"* ]]
+    cmp "$props" "$SANDBOX/before"
+    cmp "$props.dotfiles-termux.bak" "$SANDBOX/backup"
+    [ ! -s "$FAKE_LOG" ]
+    boot
+    [ "$status" -eq 0 ]
+    cmp "$props" "$SANDBOX/before"
+    cmp "$props.dotfiles-termux.bak" "$SANDBOX/backup"
+    [ "$(stat -c '%i %a %u %g' "$props")" = "$identity" ]
+    [ "$(props_model get "$props" extra-keys)" = '[["F1"]]' ]
+    [ "$(props_model get "$props" bell-character)" = ignore ]
+    [ -f "$XDG_CONFIG_HOME/fm/config" ]
+    [ ! -e "$HOME/.config/fm/config" ]
+    [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
+    [ "$(count_calls '^ssh')" -eq 0 ]
+  done
+}
+
+@test "bootstrap removes only intact legacy blocks for semantic conflicts on either side" {
+  make_termux
+  boot
+  [ "$status" -eq 0 ]
+  props=$HOME/.termux/termux.properties
+  cp "$props" "$SANDBOX/legacy"
+  printf 'precious backup\n' >"$props.dotfiles-termux.bak"
+  forms=('extra\u002dkeys=[["F1"]]' $'extra-\\\n keys=[["F1"]]')
+  for form in "${forms[@]}"; do
+    for position in before after; do
+      printf 'bell-character=ignore\n' >"$props"
+      printf 'bell-character=ignore\n' >"$SANDBOX/expected"
+      if [ "$position" = before ]; then
+        printf '%s\n' "$form" >>"$props"
+        cat "$SANDBOX/legacy" >>"$props"
+        printf '%s\n' "$form" >>"$SANDBOX/expected"
+      else
+        cat "$SANDBOX/legacy" >>"$props"
+        printf '%s' "$form" >>"$props"
+        printf '%s' "$form" >>"$SANDBOX/expected"
+      fi
+      chmod 640 "$props"
+      before=$(snapshot)
+      reset_fakes
+      boot --dry-run
+      [ "$status" -eq 0 ]
+      [[ $output == *"[dry-run] would update $props"* ]]
+      [ "$(snapshot)" = "$before" ]
+      [ ! -s "$FAKE_LOG" ]
+      boot
+      [ "$status" -eq 0 ]
+      cmp "$props" "$SANDBOX/expected"
+      [ "$(props_model get "$props" extra-keys)" = '[["F1"]]' ]
+      [ "$(props_model get "$props" bell-character)" = ignore ]
+      [ "$(stat -c %a "$props")" = 640 ]
+      [ "$(cat "$props.dotfiles-termux.bak")" = 'precious backup' ]
+      [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+      boot
+      [ "$status" -eq 0 ]
+      cmp "$props" "$SANDBOX/expected"
+      [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+    done
+  done
+}
+
+@test "bootstrap permits nonconflicting properties and preserves selected profile ownership" {
+  make_termux
+  props=$HOME/.termux/termux.properties
+  mkdir -p "$HOME/.termux"
+  printf 'bell-character=ignore\nhide-soft-keyboard-on-startup=false\n# extra-keys=[["F1"]]\nnote=continued\\\nextra-keys=literal\n' >"$props"
+  cp "$props" "$SANDBOX/user"
+  user_size=$(wc -c <"$SANDBOX/user")
+  boot
+  [ "$status" -eq 0 ]
+  head -c "$user_size" "$props" >"$SANDBOX/retained"
+  cmp "$SANDBOX/retained" "$SANDBOX/user"
+  [ "$(props_model get "$props" hide-soft-keyboard-on-startup)" = false ]
+  [ "$(props_model get "$props" note)" = 'continuedextra-keys=literal' ]
+  [ "$(count_calls '^termux-reload-settings$')" -eq 1 ]
+  cp "$props" "$SANDBOX/intact"
+  reset_fakes
+  boot
+  [ "$status" -eq 0 ]
+  cmp "$props" "$SANDBOX/intact"
+  [ ! -s "$FAKE_LOG" ]
+  run "$FM" profile apply fold-cover
+  [ "$status" -eq 0 ]
+  printf '%s\n' 'extra\u002dkeys=[["F1"]]' >>"$props"
+  for ownership in selected edited; do
+    if [ "$ownership" = edited ]; then
+      sed -i '/^# fm-profile:/i # custom profile' "$props"
+    fi
+    cp "$props" "$SANDBOX/owned"
+    reset_fakes
+    boot
+    [ "$status" -eq 0 ]
+    cmp "$props" "$SANDBOX/owned"
+    [ "$(props_model get "$props" extra-keys)" = '[["F1"]]' ]
+    [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
+  done
+}
+
+@test "bootstrap uses profile unsafe-input refusals before adding any properties block" {
+  make_termux
+  props=$HOME/.termux/termux.properties
+  mkdir -p "$HOME/.termux"
+  forms=($'# preferences\rextra-keys=[["F1"]]\r' $'\u2003extra-keys=[["F1"]]\n' $'extra-\\\n\nkeys=[["F1"]]\n' $'\\\n# note\\\nextra-keys=[["F1"]]\n' $'note=value\\\n' $'# >>> dotfiles-termux >>>\nextra-keys=[["F1"]]\n')
+  for form in "${forms[@]}"; do
+    printf '%s' "$form" >"$props"
+    chmod 640 "$props"
+    cp "$props" "$SANDBOX/unsafe"
+    identity=$(stat -c '%i %a %u %g' "$props")
+    reset_fakes
+    boot --dry-run
+    [ "$status" -eq 0 ]
+    [[ $output == *"leaving it untouched"* ]]
+    cmp "$props" "$SANDBOX/unsafe"
+    [ ! -s "$FAKE_LOG" ]
+    boot
+    [ "$status" -eq 0 ]
+    cmp "$props" "$SANDBOX/unsafe"
+    [ "$(stat -c '%i %a %u %g' "$props")" = "$identity" ]
+    [ ! -e "$props.dotfiles-termux.bak" ]
+    [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
+  done
 }
