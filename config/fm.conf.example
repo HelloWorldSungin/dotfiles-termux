@@ -17,7 +17,7 @@
 #FM_KEY_NAME=
 
 # Name of the EXISTING Herdr session to attach to; "default" is Herdr's default
-# session. Attachment is unavailable until Herdr supports atomic attach-only.
+# session. Required for fm status and attach. See README.md#attach-safety-boundary for attach prerequisites.
 #FM_SESSION=
 
 # Path or name of herdr on the host when it is not on a non-interactive PATH
