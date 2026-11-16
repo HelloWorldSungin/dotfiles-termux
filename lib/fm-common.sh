@@ -163,7 +163,7 @@ fm_require_route() {
 }
 
 # fm_ssh REMOTE_WORD...
-# Session-command SSH invocation; tunnels follow docs/interfaces.md's fm port
+# Status and transfer SSH invocation; tunnels follow docs/interfaces.md's fm port
 # contract instead. Flags that matter:
 #   --                       the host can never be parsed as an ssh option
 #   ClearAllForwardings=yes  no SSH forwarding is enabled
