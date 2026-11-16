@@ -8,6 +8,7 @@ set -u
 fm_load_config
 fm_require_target
 fm_require_cmd ssh "Termux: pkg install openssh"
+fm_require_cmd jq "Termux: pkg install jq"
 
 fm_session_check
 rc=$?

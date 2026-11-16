@@ -228,9 +228,18 @@ fm_session_check() {
   fm_rc=$?
   [ "$fm_rc" -ne 255 ] || return "$FM_E_CONNECT"
   [ "$fm_rc" -eq 0 ] || return "$FM_E_REMOTE"
-  fm_re=$(printf '%s' "$FM_SESSION" | sed 's/\./\\./g')
-  if printf '%s' "$fm_out" | tr -d ' \t\r\n' |
-    grep -Eq "\"name\":\"$fm_re\",\"default\":(true|false),\"running\":true[,}]"; then
+  # JSON member order and formatting carry no meaning. Read one complete
+  # session list, selecting the configured name without requiring instance_id
+  # (legacy hosts support read-only status too).
+  # shellcheck disable=SC2016 # $name is a jq variable
+  if printf '%s' "$fm_out" | jq -e -s --arg name "$FM_SESSION" '
+    if length == 1 and (.[0] | type == "object")
+       and (.[0].sessions | type == "array")
+    then .[0].sessions | any(.[];
+      type == "object" and .name == $name
+      and (.default | type == "boolean") and .running == true)
+    else false end
+  ' >/dev/null 2>&1; then
     return 0
   fi
   return "$FM_E_REMOTE"

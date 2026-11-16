@@ -62,7 +62,9 @@ File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `
 | 6 | required capability unavailable: exact-instance attach (see discovery and native-unsupported cases below), native atomic no-replace publication, a shortcut's fm command missing from this checkout, a local writer outside Termux, or a shortcut writer's `PREFIX` containing whitespace |
 | 7 | a destination name already exists; the existing destination was not changed; or a local configuration change was refused (unmanaged conflict, edited block, unsafe target), with nothing changed |
 
-Errors and warnings go to stderr prefixed `fm:`. Command results and local profile/shortcut progress go to stdout. `fm status` prints one line on stdout when the session is running.
+Errors and warnings go to stderr prefixed `fm:`. Command results and local profile/shortcut progress go to stdout.
+
+`fm status` requires local `ssh` and `jq`; either missing command returns exit 5 before any SSH call. It sends one read-only `herdr session list --json` query and parses the response with `jq`, independent of object-member order or JSON formatting. Success requires one complete JSON object containing a `sessions` array with an object whose `name` exactly matches `FM_SESSION`, whose `default` is a boolean, and whose `running` is `true`. No `instance_id` is required, so legacy hosts remain supported for status. Success prints `session <FM_SESSION> on <FM_HOST>: running` on stdout. A stopped or missing matching session, an unusable response, or a nonzero remote result returns exit 3; SSH exit 255 returns exit 4. Status never starts or creates a session.
 
 ## Files and photos slice (B)
 

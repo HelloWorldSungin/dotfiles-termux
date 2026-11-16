@@ -287,6 +287,70 @@ CFG
   [[ $output == *"session default on ct: running"* ]]
 }
 
+@test "status accepts phone-derived legacy discovery regardless of member order or formatting" {
+  write_config
+  # Derived minimal fixture from the attended Termux/DeX phone diagnosis,
+  # not a byte-exact transcript. Its running default has no instance_id.
+  # These first two answers differ only in name/default member ordering.
+  for response in \
+    '{"sessions":[{"name":"default","default":true,"running":true,"session_dir":"/home/sungin/.config/herdr","socket_path":"/home/sungin/.config/herdr/herdr.sock"}]}' \
+    '{"sessions":[{"default":true,"name":"default","running":true,"session_dir":"/home/sungin/.config/herdr","socket_path":"/home/sungin/.config/herdr/herdr.sock"}]}' \
+    '{
+      "sessions": [ {
+        "running": true,
+        "socket_path": "/home/sungin/.config/herdr/herdr.sock",
+        "name": "default",
+        "session_dir": "/home/sungin/.config/herdr",
+        "default": true
+      } ]
+    }'; do
+    printf '%s\n' "$response" >"$FAKE_STATE/status-response.json"
+    reset_fakes
+    FM_SESSION=default FAKE_LIST_SCRIPT=status_fixture run "$FM" status
+    [ "$status" -eq 0 ] || { echo "$response -> $status: $output"; return 1; }
+    [ "$output" = 'session default on ct: running' ]
+    # Exactly one read-only query, with no attachment, start or create command.
+    [ "$(count_calls '^ssh[|]')" -eq 1 ]
+    [[ $(calls) == *'|-T|'*'|--|ct|herdr|session|list|--json' ]]
+  done
+}
+
+@test "status refuses invalid discovery and selects the configured session exactly" {
+  write_config
+  for response in \
+    '{"sessions":[{"default":true,"name":"default","running":false},{"default":false,"name":"other","running":true}]}' \
+    '{"sessions":[]}' \
+    '{"sessions":[{"default":true,"name":"default2","running":true}]}' \
+    '{"sessions":[{"default":true,"name":"de fault","running":true}]}' \
+    '{"sessions":[{"default":true,"name":"default","running":"true"}]}' \
+    '{"sessions":[{"default":"true","name":"default","running":true}]}' \
+    '{"sessions":[{"name":"default","running":true}]}' \
+    '{"sessions":{"default":true,"name":"default","running":true}}' \
+    '{"other":[{"default":true,"name":"default","running":true}]}' \
+    '[{"name":"default","default":true,"running":true}]' \
+    '{"sessions":[{"name":"default","default":true,"running":true}]' \
+    '{"sessions":[{"name":"default","default":true,"running":true}]} trailing' \
+    '{"sessions":[{"name":"default","default":true,"running":true}]} {}' \
+    'null'; do
+    printf '%s\n' "$response" >"$FAKE_STATE/status-response.json"
+    reset_fakes
+    FM_SESSION=default FAKE_LIST_SCRIPT=status_fixture run "$FM" status
+    [ "$status" -eq 3 ] || { echo "$response -> $status: $output"; return 1; }
+    [[ $output == *'not running'* && $output == *'never starts or creates'* ]]
+    [ "$(count_calls '^ssh[|]')" -eq 1 ]
+    [[ $(calls) == *'|--|ct|herdr|session|list|--json' ]]
+  done
+}
+
+@test "status needs jq locally before any SSH call" {
+  write_config
+  hide_system_tool jq
+  run "$FM" status
+  [ "$status" -eq 5 ]
+  [[ $output == *'jq not found'* && $output == *'pkg install jq'* ]]
+  [ ! -s "$FAKE_LOG" ]
+}
+
 @test "attach without a terminal refuses before any SSH call, whatever the session state" {
   write_config
   for mode in running stopped fail255 id; do
