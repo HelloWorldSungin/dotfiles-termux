@@ -20,6 +20,9 @@
 # anything runs. Shortcuts never call ssh themselves, never start a session,
 # never fall back to another route: host access is only what fm already does.
 #
+# On a terminal every shortcut except attach waits for Enter before exiting,
+# so its output stays readable in the Termux:Widget session.
+#
 # Ownership: a script is ours only when its second line names the shortcut and
 # carries a checksum of the rest of the file. install/remove touch only such
 # unmodified scripts; any other file in the way is refused (exit 7), untouched.
@@ -262,7 +265,19 @@ s_do_run() {
       s_arg_ok "$1" || fm_die "$FM_E_USAGE" "tunnel-delete: empty or option-like value refused"
       set -- port delete "$1" ;;
   esac
-  exec sh "$FM_ROOT/bin/fm" "$@"
+  # Termux:Widget closes the session as soon as the script exits, so a quick
+  # command's output vanishes before it can be read (seen on a Galaxy Fold).
+  # On a terminal, wait for Enter after everything except attach, which is
+  # interactive and ends on the user's own detach. Without a terminal (tests,
+  # pipes, background tasks) behave exactly as before.
+  if [ "$s_id" = attach ] || [ ! -t 0 ] || [ ! -t 1 ]; then
+    exec sh "$FM_ROOT/bin/fm" "$@"
+  fi
+  sh "$FM_ROOT/bin/fm" "$@"
+  s_rc=$?
+  printf '\n[fm shortcut %s finished with exit %s; press Enter to close]' "$s_id" "$s_rc"
+  IFS= read -r _ || :
+  exit "$s_rc"
 }
 
 [ $# -ge 1 ] || { s_usage >&2; exit "$FM_E_USAGE"; }

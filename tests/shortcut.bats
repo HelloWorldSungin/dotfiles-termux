@@ -189,6 +189,25 @@ widget() {
   [ "$(count_calls '^termux-speech-to-text')" -eq 0 ]
 }
 
+@test "on a terminal a widget waits for Enter so its output stays readable; attach does not" {
+  command -v script >/dev/null || skip "script not installed"
+  sc install status
+  sc install attach
+  # Under a pty the prompt follows fm's output; Enter (or EOF) closes it and
+  # the shortcut exits with fm's own status.
+  run timeout 10 script -q -e -c "$SC/fm-status" /dev/null </dev/null
+  [[ $output == *"session work on ct: running"* ]]
+  [[ $output == *"[fm shortcut status finished with exit 0; press Enter to close]"* ]]
+  run sh -c 'printf "\n" | script -q -e -c "$1" /dev/null' _ "$SC/fm-status"
+  [ "$status" -eq 0 ]
+  [[ $output == *"press Enter to close"* ]]
+  FAKE_LIST_SCRIPT=stopped run sh -c 'printf "\n" | script -q -e -c "$1" /dev/null' _ "$SC/fm-status"
+  [ "$status" -eq 3 ]
+  [[ $output == *"finished with exit 3"* ]]
+  run timeout 10 script -q -e -c "$SC/fm-attach" /dev/null </dev/null
+  [[ $output != *"press Enter to close"* ]]
+}
+
 # --- tunnel shortcuts: capability gate and composition --------------------
 
 @test "tunnel shortcuts are refused while fm port is not installed, with nothing run" {
