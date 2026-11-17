@@ -1,8 +1,9 @@
 # shellcheck shell=sh
 # fm note [--stdin] [--upload [REMOTE_DIR]]: save a dictated or typed note.
 #
-# Dictation uses the Termux:API speech recognizer (termux-speech-to-text, final
-# result only). --stdin reads typed text instead, so the same flow works without
+# Dictation uses the Termux:API speech recognizer (termux-speech-to-text -p:
+# one partial result per line, the last non-blank line is the transcript;
+# output that starts with '{' is a Termux:API error object, never a note). --stdin reads typed text instead, so the same flow works without
 # a microphone. The note is always written first to a private local directory
 #   ${XDG_DATA_HOME:-~/.local/share}/fm/notes/note-YYYYmmdd-HHMMSS.txt
 # with exclusive create (never overwrites; a same-second name gets -1..-99).
@@ -57,13 +58,21 @@ else
   fm_require_cmd termux-speech-to-text "Install the Termux:API Android app (manual, same source as Termux) and run: pkg install termux-api. Or type the note with: fm note --stdin"
   printf 'fm: listening; speak now (Android speech recognizer)\n' >&2
   if command -v timeout >/dev/null 2>&1; then
-    n_text=$(timeout 120 termux-speech-to-text </dev/null)
+    n_raw=$(timeout 120 termux-speech-to-text -p </dev/null)
   else
-    n_text=$(termux-speech-to-text </dev/null)
+    n_raw=$(termux-speech-to-text -p </dev/null)
   fi
   n_rc=$?
   [ "$n_rc" -ne 124 ] || fm_die "$FM_E_DEP" "Termux:API did not answer within 120s (is the Termux:API app installed and allowed to use the microphone?); nothing saved"
   [ "$n_rc" -eq 0 ] || fm_die "$FM_E_FAIL" "termux-speech-to-text failed (status $n_rc); nothing saved"
+  n_first=$(printf '%s\n' "$n_raw" | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;p;q;}')
+  case $n_first in
+    '{'*)
+      n_err=$(printf '%s' "$n_raw" | LC_ALL=C tr -d '[:cntrl:]' | cut -c1-300)
+      fm_die "$FM_E_FAIL" "Termux:API returned an error instead of a transcript (check the microphone permission for Termux:API): $n_err; nothing saved" ;;
+  esac
+  # shellcheck disable=SC2016 # ${x;p;} is a sed script, not a shell expansion
+  n_text=$(printf '%s\n' "$n_raw" | sed -n '/[^[:space:]]/h;${x;p;}')
 fi
 
 case $n_text in

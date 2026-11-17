@@ -35,8 +35,23 @@ fixed_clock() {
   [ "$(cat "$p")" = 'buy milk; check the "deploy" ✓' ]
   [ "$(stat -c %a "$p")" = 600 ]
   [ "$(stat -c %a "$NOTES")" = 700 ]
-  [ "$(count_calls '^termux-speech-to-text')" -eq 1 ]
+  [ "$(count_calls '^termux-speech-to-text -p$')" -eq 1 ]
   [ "$(count_calls '^ssh')" -eq 0 ]
+}
+
+@test "only the final partial result is kept (real -p output shape)" {
+  speak $'hello\nhello hello\nhello hello how\nhello hello how is it going\n\n'
+  run "$FM" note
+  [ "$status" -eq 0 ]
+  [ "$(cat "$(saved_path)")" = 'hello hello how is it going' ]
+}
+
+@test "a Termux:API error object is refused, never saved as a note" {
+  speak $'{\n  "error": "RECOGNIZER_ERROR_INSUFFICIENT_PERMISSIONS"\n}'
+  run "$FM" note
+  [ "$status" -eq 1 ]
+  [[ $output == *"returned an error instead of a transcript"*"INSUFFICIENT_PERMISSIONS"*"nothing saved"* ]]
+  [ -z "$(note_files)" ]
 }
 
 @test "--stdin saves typed text without the recognizer or any config" {
