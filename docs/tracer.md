@@ -23,7 +23,7 @@ Use `cat -v` (shows control bytes as text) as the probe wherever a step says "pr
 ### A. Bootstrap (device only, no host)
 
 - **A1** `sh bootstrap.sh --dry-run`: prints a plan; nothing changes. Expect: no files created.
-- **A2** `sh bootstrap.sh`, restart Termux. Expect: login shell is zsh, `command -v fm` finds `bin/fm`, `~/.config/fm/config` exists with mode 600.
+- **A2** `sh bootstrap.sh`, restart Termux. Expect: Termux package `python` is installed, bootstrap reports `python3 is ready`, login shell is zsh, `command -v fm` finds `bin/fm`, `~/.config/fm/config` exists with mode 600. Basic Python readiness is not native publication/filesystem acceptance; those checks remain separate.
 - **A3** Run `sh bootstrap.sh` again. Expect: "up to date" for every file, no package activity.
 
 ### B. Terminal controls (local zsh, no host)

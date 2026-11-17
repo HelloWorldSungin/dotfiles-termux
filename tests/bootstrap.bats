@@ -6,11 +6,12 @@ ZSH_BIN=$(command -v zsh || true)
 
 setup() {
   setup_sandbox
+  setup_bootstrap
   BOOT=$REPO/bootstrap.sh
 }
 
 # Run bootstrap the way a user does: `sh bootstrap.sh`.
-boot() { run sh "$BOOT" "$@"; }
+boot() { run bootstrap_entry "$BOOT" "$@"; }
 
 snapshot() {
   # Path, mode and content fingerprint of everything bootstrap may touch.
@@ -103,7 +104,11 @@ PY
   make_termux
   boot --dry-run
   [ "$status" -eq 0 ]
-  [[ $output == *"[dry-run] would: installing packages: zsh openssh termux-api jq"* ]]
+  [[ $output == *"[dry-run] would: installing packages: zsh openssh termux-api jq python"* ]]
+  [[ $output == *"[dry-run] would verify python3 readiness"* ]]
+  [ ! -e "$PREFIX/bin/python3" ]
+  [ ! -e "$FAKE_STATE/python.calls" ]
+  [ ! -e "$FAKE_STATE/installed" ]
   [[ $output == *"[dry-run] would: setting login shell to zsh"* ]]
   [[ $output == *"[dry-run] would update $HOME/.zshrc"* ]]
   [[ $output == *"[dry-run] would update $HOME/.termux/termux.properties"* ]]
@@ -119,7 +124,10 @@ PY
   make_termux
   boot
   [ "$status" -eq 0 ]
-  [ "$(count_calls '^pkg install -y zsh openssh termux-api jq$')" -eq 1 ]
+  [ "$(count_calls '^pkg install -y zsh openssh termux-api jq python$')" -eq 1 ]
+  [ -f "$FAKE_STATE/installed/python" ]
+  [ -x "$PREFIX/bin/python3" ]
+  [ "$(wc -l <"$FAKE_STATE/python.calls")" -eq 1 ]
   [ "$(count_calls '^chsh -s zsh$')" -eq 1 ]
   [ "$(readlink "$HOME/.termux/shell")" = "$PREFIX/bin/zsh" ]
   grep -qx '# >>> dotfiles-termux >>>' "$HOME/.zshrc"
@@ -151,15 +159,111 @@ PY
   export FAKE_PREINSTALLED="zsh"
   boot
   [ "$status" -eq 0 ]
-  [ "$(count_calls '^pkg install -y openssh termux-api jq$')" -eq 1 ]
+  [ "$(count_calls '^pkg install -y openssh termux-api jq python$')" -eq 1 ]
 }
 
 @test "no pkg call at all when every package is present" {
   make_termux
-  export FAKE_PREINSTALLED="zsh openssh termux-api jq"
+  export FAKE_PREINSTALLED="zsh openssh termux-api jq python"
+  cp "$FAKE_PYTHON_SOURCE" "$PREFIX/bin/python3"
+  chmod +x "$PREFIX/bin/python3"
   boot
   [ "$status" -eq 0 ]
   [ "$(count_calls '^pkg ')" -eq 0 ]
+  [ "$(wc -l <"$FAKE_STATE/python.calls")" -eq 1 ]
+}
+
+# Oracle: setup requires the Termux-owned python package AND a working Python 3
+# executable. A preexisting executable alone must not bypass package selection.
+@test "only Python missing installs python, then verifies it" {
+  make_termux
+  export FAKE_PREINSTALLED="zsh openssh termux-api jq"
+  [ ! -e "$PREFIX/bin/python3" ]
+  boot
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^pkg install -y python$')" -eq 1 ]
+  [ "$(count_calls '^pkg ')" -eq 1 ]
+  [ -f "$FAKE_STATE/installed/python" ]
+  [ "$(wc -l <"$FAKE_STATE/python.calls")" -eq 1 ]
+}
+
+@test "preexisting python3 does not bypass missing python package or install failure" {
+  make_termux
+  export FAKE_PREINSTALLED="zsh openssh termux-api jq"
+  cp "$FAKE_PYTHON_SOURCE" "$PREFIX/bin/python3"
+  chmod +x "$PREFIX/bin/python3"
+  export FAKE_PKG_FAIL=1
+  boot
+  [ "$status" -eq 1 ]
+  [[ $output == *"pkg install failed"* ]]
+  [ "$(count_calls '^pkg install -y python$')" -eq 1 ]
+  [ ! -e "$FAKE_STATE/python.calls" ]
+  [ -z "$(home_listing)" ]
+  unset FAKE_PKG_FAIL
+  reset_fakes
+  boot
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^pkg install -y python$')" -eq 1 ]
+}
+
+@test "dry-run with Python present still plans missing package without executing Python" {
+  make_termux
+  export FAKE_PREINSTALLED="zsh openssh termux-api jq"
+  cp "$FAKE_PYTHON_SOURCE" "$PREFIX/bin/python3"
+  chmod +x "$PREFIX/bin/python3"
+  before=$(tree_sum "$PREFIX")
+  boot --dry-run
+  [ "$status" -eq 0 ]
+  [[ $output == *"[dry-run] would: installing packages: python"* ]]
+  [ "$(tree_sum "$PREFIX")" = "$before" ]
+  [ ! -e "$FAKE_STATE/python.calls" ]
+  [ ! -e "$FAKE_STATE/installed" ]
+  [ ! -s "$FAKE_LOG" ]
+  [ -z "$(home_listing)" ]
+}
+
+@test "successful installation without python3 aborts before shell or config changes" {
+  make_termux
+  export FAKE_PKG_NO_PYTHON=1
+  boot
+  [ "$status" -eq 1 ]
+  [[ $output == *"python3 is missing or unusable"* ]]
+  [ -f "$FAKE_STATE/installed/python" ]
+  [ "$(count_calls '^pkg ')" -eq 1 ]
+  [ "$(count_calls '^chsh|^termux-reload-settings')" -eq 0 ]
+  [ -z "$(home_listing)" ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "unusable Python fails readiness after installation and when already installed" {
+  make_termux
+  export FAKE_PYTHON_FAIL=1
+  boot
+  [ "$status" -eq 1 ]
+  [[ $output == *"python3 is missing or unusable"* ]]
+  [ -f "$FAKE_STATE/installed/python" ]
+  [ "$(count_calls '^pkg ')" -eq 1 ]
+  [ -z "$(home_listing)" ]
+  reset_fakes
+  boot
+  [ "$status" -eq 1 ]
+  [[ $output == *"python3 is missing or unusable"* ]]
+  [ ! -s "$FAKE_LOG" ]
+  [ -z "$(home_listing)" ]
+  unset FAKE_PYTHON_FAIL
+  boot
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^pkg ')" -eq 0 ]
+}
+
+@test "installed python package without an executable fails instead of reinstalling or upgrading" {
+  make_termux
+  export FAKE_PREINSTALLED="zsh openssh termux-api jq python"
+  boot
+  [ "$status" -eq 1 ]
+  [[ $output == *"python3 is missing or unusable"* ]]
+  [ ! -s "$FAKE_LOG" ]
+  [ -z "$(home_listing)" ]
 }
 
 @test "a failing package install aborts before touching any file" {
@@ -250,6 +354,7 @@ PY
   [ "$status" -eq 0 ]
   [ "$(snapshot)" = "$before" ]
   [ ! -s "$FAKE_LOG" ]
+  [ "$(wc -l <"$FAKE_STATE/python.calls")" -eq 2 ]
   [[ $output == *"is up to date"* ]]
   [ -z "$(find "$HOME" -name '*.dotfiles-termux.bak')" ]
 }
@@ -429,7 +534,7 @@ RC
   odd="$SANDBOX/it's a \"repo\" \$HOME"
   mkdir -p "$odd"
   cp -r "$REPO/bootstrap.sh" "$REPO/config" "$REPO/lib" "$odd/"
-  run sh "$odd/bootstrap.sh"
+  run bootstrap_entry "$odd/bootstrap.sh"
   [ "$status" -eq 0 ]
   # The export line must round-trip the exact path through a POSIX shell.
   grep '^export DOTFILES_TERMUX_DIR=' "$HOME/.zshrc" >"$SANDBOX/export.sh"
@@ -440,7 +545,7 @@ RC
 @test "bootstrap works from any current directory and through a relative path" {
   make_termux
   cd "$REPO/config"
-  run sh ../bootstrap.sh
+  run bootstrap_entry ../bootstrap.sh
   [ "$status" -eq 0 ]
   grep -q "^export DOTFILES_TERMUX_DIR='$REPO'\$" "$HOME/.zshrc"
 }
@@ -450,7 +555,7 @@ RC
   partial=$SANDBOX/partial
   mkdir -p "$partial"
   cp "$REPO/bootstrap.sh" "$partial/"
-  run sh "$partial/bootstrap.sh"
+  run bootstrap_entry "$partial/bootstrap.sh"
   [ "$status" -eq 1 ]
   [[ $output == *"incomplete checkout"* ]]
   [ ! -s "$FAKE_LOG" ]

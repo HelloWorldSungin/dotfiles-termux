@@ -20,6 +20,7 @@ DEFAULT_2='TAB CTRL ALT LEFT DOWN RIGHT PGDN'
 
 setup() {
   setup_sandbox
+  setup_bootstrap
   make_termux
   PROPS=$HOME/.termux/termux.properties
   BOOT=$REPO/bootstrap.sh
@@ -35,7 +36,7 @@ pline() {
   # shellcheck disable=SC2086 # deliberate word split
   run "$FM" profile $1
 }
-boot() { run sh "$BOOT" "$@"; }
+boot() { run bootstrap_entry "$BOOT" "$@"; }
 reloads() { count_calls '^termux-reload-settings$'; }
 block_count() { grep -c -x -F '# >>> dotfiles-termux >>>' "$PROPS" || true; }
 sum_of() { cksum <"$1"; }
