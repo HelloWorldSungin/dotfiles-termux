@@ -107,6 +107,17 @@ These need the same gate as section E plus explicit authorization for file reads
 - **I11** Permission denial: make the local file unreadable (`chmod 000`), then push it. Expect: exit 2 before any connection. Pull into an unwritable directory: exit 1, nothing written.
 - **I12** Verify on the host that no file outside `<REMOTE_DIR>` was created or modified by I1-I10 (including hidden `.fm-*` temps after the successful runs).
 
+### J. Dictation notes (`fm note`)
+
+J1-J3 need the Termux:API app and microphone permission (granting it is your decision). J4-J5 also need the section I gate and `FM_UPLOAD_DIR`. NOT RUN.
+
+- **J1** `fm note`, speak one sentence that includes punctuation and a non-ASCII word. Expect: the `saved` path is under `~/.local/share/fm/notes`, its text is the recognizer's final result, file mode 600. Record the recognizer language and accuracy.
+- **J2** `fm note`, then stay silent or cancel the recognizer. Expect: exit 1 `nothing saved`, no new file.
+- **J3** Deny microphone permission, then `fm note`. Record the actual exit code and message; expect no file saved.
+- **J4** `fm note --upload` over the real route. Expect: `uploaded ... -> <FM_UPLOAD_DIR>/note-....txt`, byte-identical on the host, local copy kept.
+- **J5** Turn on airplane mode, then `fm note --stdin --upload`. Expect: exit 4, message naming the kept local note, nothing under the final name on the host (check before retrying).
+- **J6** Install the `note` widget shortcut and run it from the home-screen widget (Termux in the background). Record whether the recognizer appears and whether the upload completes.
+
 ## Test matrix
 
 Columns are the three configurations to cover. Fill a cell only with an observation made on that configuration. `NOT RUN` is the correct value until then.
@@ -135,6 +146,8 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 | I8 share sheet | NOT RUN | NOT RUN | NOT RUN |
 | I9-I10 screenshot upload and rename | NOT RUN | NOT RUN | NOT RUN |
 | I11-I12 denial and no-stray-writes audit | NOT RUN | NOT RUN | NOT RUN |
+| J1-J3 dictation, silence, mic denial | NOT RUN | NOT RUN | NOT RUN |
+| J4-J6 note upload, offline, widget | NOT RUN | NOT RUN | NOT RUN |
 
 Source and CI status is separate and lives in the pull request checks. It never fills a cell above.
 

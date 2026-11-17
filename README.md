@@ -6,7 +6,7 @@ Android/Termux console foundation for reaching the Firstmate host (CT110) from a
 
 This includes foundation slice A plus source-only web tunnel management, files and photos, exact-instance attachment, explicit device profiles and shortcuts: bootstrap, outbound status, local clipboard fallback, a tracer plan, file push/pull with Android picker/share hooks and screenshot upload, and `fm attach` wired to Herdr's `attach-existing` capability. **Attachment is implemented in source but not proven on any device**, and the Herdr **currently installed on the host (0.9.5) predates the capability**, so `fm attach` refuses attachment even to its running sessions; see the [compatibility refusal rules](docs/interfaces.md#attach-exact-instance). The no-start guarantee takes priority: fm never sends a command that can start or create a session. CI checks scripts against fakes; no device, OSC 52, keyboard, paste, Twingate, file transfer, Termux:Widget, or real Herdr behavior has been verified. The on-device checks in [docs/tracer.md](docs/tracer.md) and [docs/profiles.md](docs/profiles.md) are **NOT RUN**; attach-dependent checks stay blocked until a host Herdr with the capability exists and the tracer runs.
 
-Out of scope for these slices (tracked in the parent plan, not retired): a boot-time tunnel (pending attended biometric/key semantics), biometric key storage, notifications, dictation notes, background synchronization.
+Dictation notes (`fm note`) are delivered as source; real speech recognition and microphone permission are **NOT RUN** on a device. Out of scope for these slices (tracked in the parent plan, not retired): a boot-time tunnel (pending attended biometric/key semantics), biometric key storage, notifications, background synchronization.
 
 Descoped: key-free backup and restore (N-08) was dropped from the active v1 requirements on 2026-11-12. It was never approved or started and nothing here implements it. Device profiles and shortcuts replace it in the plan; `fm profile reset` removes only the block fm wrote and the `.dotfiles-termux.bak` first-change copies are not a restore feature.
 
@@ -80,6 +80,7 @@ fm pull     download one remote file (never overwrites)
 fm pick     save to retained picker staging; upload separately after verification
 fm share    retain a download in LOCAL_DIR and request the Android share sheet
 fm shot     upload the newest device screenshot (renames on collision)
+fm note     dictate (or --stdin type) a note, keep it locally; --upload sends it
 fm config   print the resolved configuration (no network)
 fm port     add|list|delete loopback-only SSH tunnels to host dev ports
 fm profile  list|show|status|apply|reset an explicit Termux preset (Fold cover, DeX, tablet)
@@ -87,6 +88,12 @@ fm shortcut list|install|remove|run Termux:Widget shortcuts for fm actions
 ```
 
 Configuration is `KEY=VALUE` lines, parsed (never sourced). See the [configuration reference](docs/interfaces.md#configuration-keys) for per-command requirements, environment overrides and validation, and the [exit-code reference](docs/interfaces.md#exit-codes) for command outcomes.
+
+### Dictation notes (`fm note`; real device behavior NOT RUN)
+
+`fm note` asks the Android speech recognizer through Termux:API (`termux-speech-to-text`, final result only; needs the Termux:API app and microphone permission) and saves the text as a new private file `${XDG_DATA_HOME:-~/.local/share}/fm/notes/note-YYYYmmdd-HHMMSS.txt` (directory mode 700, file mode 600). `fm note --stdin` saves typed text instead, so the same flow works without a microphone or Termux:API. An empty or blank result, a recognizer failure, or a 120s timeout saves nothing. A same-second name gets `-1` to `-99`; nothing is ever overwritten.
+
+`fm note --upload [REMOTE_DIR]` then uploads that saved file over the same no-replace transfer as `fm push` and `fm shot`, to `REMOTE_DIR` or `FM_UPLOAD_DIR`, retrying a remote name collision with a numbered suffix. The route and directory are validated before you are asked to speak. The local note is kept whatever the upload outcome and the error says where it is. There is no queue, retry later or background sync: a failed upload stays local until you push it yourself. The `note` widget shortcut runs `fm note --upload`. Checklist: section J of [docs/tracer.md](docs/tracer.md).
 
 ### Device profiles and shortcuts
 

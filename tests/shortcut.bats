@@ -40,7 +40,7 @@ widget() {
 @test "list shows every shortcut with its capability and install state" {
   sc list
   [ "$status" -eq 0 ]
-  for id in status attach clip-show tunnel-list tunnel-add tunnel-delete; do
+  for id in status attach clip-show tunnel-list tunnel-add tunnel-delete note; do
     [[ $output == *"$id "* ]]
   done
   [[ $output == *"tunnel-list"*"needs fm port"* ]]
@@ -168,6 +168,27 @@ widget() {
   [[ $output == *"Termux:API"* ]]
 }
 
+@test "the note widget dictates, keeps the note locally and uploads it through fm note" {
+  mkdir -p "$SANDBOX/up"
+  printf 'FM_UPLOAD_DIR=%s\n' "$SANDBOX/up" >>"$FM_CONFIG"
+  export XDG_DATA_HOME=$HOME/.local/share
+  sc install note
+  [ "$status" -eq 0 ]
+  printf 'call the vet' >"$FAKE_STATE/speech"
+  widget note
+  [ "$status" -eq 0 ]
+  [[ $output == *"saved $XDG_DATA_HOME/fm/notes/note-"* && $output == *"uploaded "* ]]
+  [ "$(cat "$SANDBOX"/up/note-*.txt)" = 'call the vet' ]
+  [ "$(count_calls '^termux-speech-to-text')" -eq 1 ]
+  [ "$(ssh_calls)" -eq 1 ]
+  rm "$ROOT/libexec/fm-note"
+  reset_fakes
+  widget note
+  [ "$status" -eq 6 ]
+  [[ $output == *"nothing was run"* ]]
+  [ "$(count_calls '^termux-speech-to-text')" -eq 0 ]
+}
+
 # --- tunnel shortcuts: capability gate and composition --------------------
 
 @test "tunnel shortcuts are refused while fm port is not installed, with nothing run" {
@@ -252,7 +273,7 @@ widget() {
 
 @test "option-like, empty or surplus tunnel arguments never reach fm port" {
   make_root "$ROOT" port
-  for args in "tunnel-add -x 1 2" "tunnel-add a -1 2" "tunnel-add a 1 --2" "tunnel-add '' 1 2" "tunnel-add a 1" "tunnel-add a 1 2 3" "tunnel-delete -f" "tunnel-delete a b" "tunnel-list x" "status x" "clip-show x"; do
+  for args in "tunnel-add -x 1 2" "tunnel-add a -1 2" "tunnel-add a 1 --2" "tunnel-add '' 1 2" "tunnel-add a 1" "tunnel-add a 1 2 3" "tunnel-delete -f" "tunnel-delete a b" "tunnel-list x" "status x" "clip-show x" "note x"; do
     eval "set -- $args"
     sc run "$@"
     [ "$status" -eq 2 ] || { echo "accepted: $args"; return 1; }

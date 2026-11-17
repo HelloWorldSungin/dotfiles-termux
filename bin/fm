@@ -32,6 +32,7 @@ commands:
   pick      save a picker copy to retained staging; upload separately
   share     download into LOCAL_DIR and request sharing (copy retained)
   shot      upload the newest device screenshot (renames on collision)
+  note      dictate or type a note, keep it locally, optionally upload it
   config    print the resolved configuration (no network)
   port      add|list|delete loopback-only SSH tunnels to host dev ports
   profile   list, apply, inspect or reset an explicit Termux preset (Fold cover, DeX, tablet)
