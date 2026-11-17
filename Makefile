@@ -7,7 +7,7 @@ SHELL_SOURCES := bootstrap.sh bin/fm lib/fm-common.sh lib/fm-profile.sh libexec/
 check: lint test test-bash
 
 lint:
-	shellcheck -s sh $(SHELL_SOURCES) tests/fixtures/bin/* tests/fixtures/libexec/*
+	shellcheck -s sh $(SHELL_SOURCES) tests/fixtures/bin/* tests/fixtures/libexec/* tests/fixtures/python3
 	shellcheck -s bash tests/helpers.bash
 	shellcheck -s bats tests/*.bats
 	sh -n bootstrap.sh

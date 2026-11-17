@@ -2,9 +2,16 @@
 # Fake Termux pkg: records the call and marks packages installed. No network.
 echo "pkg $*" >>"${FAKE_LOG:?}"
 [ "${FAKE_PKG_FAIL:-}" != 1 ] || exit 1
-[ "${1:-}" = install ] || exit 0
-shift
+[ "$#" -ge 3 ] && [ "$1" = install ] && [ "$2" = -y ] || exit 99
+shift 2
 mkdir -p "${FAKE_STATE:?}/installed"
 for a in "$@"; do
-  case $a in -*) ;; *) : >"$FAKE_STATE/installed/$a" ;; esac
+  case $a in
+    zsh | openssh | termux-api | jq | python) : >"$FAKE_STATE/installed/$a" ;;
+    *) exit 99 ;;
+  esac
+  if [ "$a" = python ] && [ "${FAKE_PKG_NO_PYTHON:-}" != 1 ]; then
+    cp "${FAKE_PYTHON_SOURCE:?}" "${PREFIX:?}/bin/python3" || exit 1
+    chmod +x "$PREFIX/bin/python3" || exit 1
+  fi
 done

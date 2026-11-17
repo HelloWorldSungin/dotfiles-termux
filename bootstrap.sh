@@ -5,8 +5,9 @@
 #     sh bootstrap.sh [--dry-run]
 #
 # What it does (and nothing else):
-#   1. installs zsh, openssh, termux-api, jq from the stock Termux repositories
-#      (only the ones that are missing; nothing is upgraded, sources untouched)
+#   1. installs zsh, openssh, termux-api, jq, python from stock Termux repositories
+#      (only missing packages; no explicit upgrades, sources untouched), then
+#      verifies python3 can execute Python 3 code
 #   2. makes zsh the Termux login shell (chsh -s zsh) if it is not already
 #   3. adds a marked block to ~/.zshrc that puts bin/ on PATH
 #   4. adds a marked block to ~/.termux/termux.properties (pinned extra keys);
@@ -25,7 +26,7 @@ set -u
 BEGIN_MARK='# >>> dotfiles-termux >>>'
 END_MARK='# <<< dotfiles-termux <<<'
 BACKUP_SUFFIX='.dotfiles-termux.bak'
-PACKAGES='zsh openssh termux-api jq'
+PACKAGES='zsh openssh termux-api jq python'
 
 EX_OK=0
 EX_FAIL=1
@@ -103,6 +104,16 @@ step_packages() {
     return 0
   fi
   act "installing packages: $*" pkg install -y "$@" || die "$EX_FAIL" "pkg install failed"
+}
+
+step_python() {
+  if [ "$dry_run" -eq 1 ]; then
+    note "[dry-run] would verify python3 readiness"
+    return 0
+  fi
+  python3 -I -c 'import sys; sys.exit(0 if sys.version_info.major == 3 else 1)' >/dev/null 2>&1 ||
+    die "$EX_FAIL" "python3 is missing or unusable after package setup; repair the Termux python package and PATH, then rerun sh bootstrap.sh"
+  note "python3 is ready"
 }
 
 step_login_shell() {
@@ -341,6 +352,7 @@ trap 'exit 130' INT TERM
 
 [ "$dry_run" -eq 0 ] || say "[dry-run] no changes will be made"
 step_packages
+step_python
 step_login_shell
 step_zshrc
 step_properties

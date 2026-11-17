@@ -24,7 +24,8 @@ setup_sandbox() {
     FAKE_WRITE_ROOT FAKE_WRITE_ERROR FAKE_LOST_STATUS_CALL PREFIX \
     FM_CONFIG FM_HOST FM_HOSTNAME FM_SSH_USER FM_KEY_NAME FM_SESSION FM_HERDR_BIN FM_UPLOAD_DIR \
     FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_SESSION FAKE_ATTACH_SCRIPT FAKE_INSTANCE_ID \
-    FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_CLIP_FAIL FAKE_TIMEOUT \
+    FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_PKG_NO_PYTHON FAKE_PYTHON_FAIL \
+    FAKE_PYTHON_SOURCE FAKE_CLIP_FAIL FAKE_TIMEOUT \
     FAKE_CHSH_FAIL FAKE_CHSH_NOOP FAKE_RELOAD_FAIL FAKE_PORT_RC FAKE_FILE_MODE FAKE_PICK FAKE_SHARE \
     FAKE_PORT_START FAKE_PORT_DOWN FAKE_MASTER_PID FAKE_PORT_CHECK_FAIL \
     FAKE_PORT_EXIT FAKE_PORT_PAUSE FAKE_PID_WRITE_FAIL FAKE_PORT_PEER
@@ -61,6 +62,38 @@ make_termux() {
   # Widget scripts start with #!$PREFIX/bin/sh; point it at the shell under test.
   ln -s "$SANDBOX/shbin/sh" "$PREFIX/bin/sh"
   export TMPDIR=$PREFIX/tmp
+}
+
+# Restrict actual bootstrap subprocesses to inert tools and the package/device
+# fixtures. No system PATH, host Python or real SSH/package manager is reachable.
+setup_bootstrap() {
+  BOOTSTRAP_PATH=$SANDBOX/bootstrap-bin
+  mkdir -p "$BOOTSTRAP_PATH"
+  BOOTSTRAP_TOOLS='awk basename cat chmod cksum cmp cp cut dirname grep head ln mkdir mktemp mv readlink rm sed tail tr'
+  local tool
+  for tool in $BOOTSTRAP_TOOLS; do
+    ln -s "$(command -v "$tool")" "$BOOTSTRAP_PATH/$tool"
+  done
+  ln -s "$SANDBOX/shbin/sh" "$BOOTSTRAP_PATH/sh"
+  for tool in uname dpkg pkg chsh termux-reload-settings; do
+    ln -s "$FIXTURES/$tool" "$BOOTSTRAP_PATH/$tool"
+  done
+  for tool in apt apt-get ssh scp sftp ssh-keygen herdr twingate termux-setup-storage service; do
+    # shellcheck disable=SC2016 # literal script, expanded only when invoked
+    printf '%s\n' '#!/bin/sh' 'echo "FORBIDDEN ${0##*/} $*" >>"${FAKE_LOG:?}"; exit 99' >"$BOOTSTRAP_PATH/$tool"
+    chmod +x "$BOOTSTRAP_PATH/$tool"
+  done
+  export FAKE_PYTHON_SOURCE=$REPO/tests/fixtures/python3
+}
+
+bootstrap_entry() {
+  # Resolve only allowlisted utilities at call time so existing fault-injection
+  # fixtures (for example awk ownership-scan failure) still exercise bootstrap.
+  local tool
+  for tool in $BOOTSTRAP_TOOLS; do
+    ln -sf "$(command -v "$tool")" "$BOOTSTRAP_PATH/$tool"
+  done
+  PATH=${PREFIX:+$PREFIX/bin:}$BOOTSTRAP_PATH sh "$@"
 }
 
 # Write the standard device config used by most fm tests.
