@@ -90,7 +90,7 @@ setup_sandbox() {
     FAKE_CHSH_FAIL FAKE_CHSH_NOOP FAKE_RELOAD_FAIL FAKE_PORT_RC FAKE_FILE_MODE FAKE_PICK FAKE_SHARE \
     FAKE_PORT_START FAKE_PORT_DOWN FAKE_MASTER_PID FAKE_PORT_CHECK_FAIL \
     FAKE_PORT_EXIT FAKE_PORT_PAUSE FAKE_PID_WRITE_FAIL FAKE_PORT_PEER \
-    FAKE_GIT_FAIL FAKE_GIT_HEAD
+    FAKE_GIT_FAIL FAKE_GIT_HEAD FAKE_CURL_FAIL FAKE_CURL_PAYLOAD FAKE_ARCH
   [ -z "$SANDBOX_LD_PRELOAD" ] || export LD_PRELOAD=$SANDBOX_LD_PRELOAD
   # Resolve the shell under test (dash by default, bash via FM_TEST_SH=bash) and
   # expose it as plain "sh" so shebangs and `exec sh` use it.
@@ -138,13 +138,13 @@ make_termux() {
 setup_bootstrap() {
   BOOTSTRAP_PATH=$SANDBOX/bootstrap-bin
   mkdir -p "$BOOTSTRAP_PATH"
-  BOOTSTRAP_TOOLS='awk basename cat chmod cksum cmp cp cut dirname grep head ln mkdir mktemp mv readlink rm sed tail tr'
+  BOOTSTRAP_TOOLS='awk basename cat chmod cksum cmp cp cut dirname grep head ln mkdir mktemp mv readlink rm sed sha256sum tail tr'
   local tool
   for tool in $BOOTSTRAP_TOOLS; do
     ln -s "$(command -v "$tool")" "$BOOTSTRAP_PATH/$tool"
   done
   ln -s "$SANDBOX/shbin/sh" "$BOOTSTRAP_PATH/sh"
-  for tool in uname dpkg pkg chsh termux-reload-settings git; do
+  for tool in uname dpkg pkg chsh termux-reload-settings git curl; do
     ln -s "$FIXTURES/$tool" "$BOOTSTRAP_PATH/$tool"
   done
   # bats' installer is a bash script; the fake one is plain sh.

@@ -7,7 +7,7 @@ shift 2
 mkdir -p "${FAKE_STATE:?}/installed"
 for a in "$@"; do
   case $a in
-    zsh | openssh | termux-api | jq | python | shellcheck | git | make | clang) : >"$FAKE_STATE/installed/$a" ;;
+    zsh | openssh | termux-api | jq | python | shellcheck | git | make | clang | starship | curl) : >"$FAKE_STATE/installed/$a" ;;
     *) exit 99 ;;
   esac
   if [ "$a" = python ] && [ "${FAKE_PKG_NO_PYTHON:-}" != 1 ]; then

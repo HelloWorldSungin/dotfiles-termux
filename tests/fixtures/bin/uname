@@ -6,4 +6,8 @@ if [ "${1:-}" = "-o" ]; then
   if [ "${FAKE_ANDROID:-}" = 1 ]; then echo Android; else echo GNU/Linux; fi
   exit 0
 fi
+if [ "${1:-}" = "-m" ] && [ -n "${FAKE_ARCH:-}" ]; then
+  echo "$FAKE_ARCH"
+  exit 0
+fi
 exec /usr/bin/uname "$@"

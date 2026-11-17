@@ -867,3 +867,195 @@ BATS_PIN=f7defb94362f2053a3e73d13086a167448ea9133
   [ ! -s "$FAKE_LOG" ]
   [ -z "$(home_listing)" ]
 }
+
+# --- --herdr: Herdr client and prompt -------------------------------------------
+
+HERDR_PIN=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
+
+# A private checkout whose herdr pin is the fake payload's checksum, so the
+# real download/verify/install path runs against the fake curl.
+herdr_checkout() {
+  make_root "$SANDBOX/checkout"
+  sum=$(printf '%s\n' "${FAKE_CURL_PAYLOAD:-fake herdr binary}" | sha256sum | cut -d' ' -f1)
+  sed "s/^HERDR_SHA256=.*/HERDR_SHA256=$sum/" "$REPO/bootstrap.sh" >"$SANDBOX/checkout/bootstrap.sh"
+  BOOT=$SANDBOX/checkout/bootstrap.sh
+}
+
+@test "the herdr pin is the reviewed v0.9.5 aarch64 release" {
+  grep -qx 'HERDR_VERSION=v0.9.5' "$REPO/bootstrap.sh"
+  grep -qx 'HERDR_URL=https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64' "$REPO/bootstrap.sh"
+  grep -qx "HERDR_SHA256=$HERDR_PIN" "$REPO/bootstrap.sh"
+}
+
+@test "without --herdr nothing is downloaded and no prompt config is written" {
+  make_termux
+  boot
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^curl ')" -eq 0 ]
+  [ ! -e "$HOME/.local/bin/herdr" ]
+  [ ! -e "$HOME/.config/starship.toml" ]
+  [[ $output != *"herdr --remote"* ]]
+}
+
+@test "--herdr installs starship, curl, the verified herdr and the starship config" {
+  make_termux
+  herdr_checkout
+  FAKE_ARCH=aarch64 boot --herdr
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^pkg install -y zsh openssh termux-api jq python starship curl$')" -eq 1 ]
+  [ "$(count_calls "^curl -fsSL --proto =https --tlsv1.2 -o .* https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64$")" -eq 1 ]
+  [ "$(cat "$HOME/.local/bin/herdr")" = 'fake herdr binary' ]
+  [ "$(stat -c %a "$HOME/.local/bin/herdr")" = 755 ]
+  [ "$(cd "$HOME/.local/bin" && find . -mindepth 1 -printf '%f\n')" = herdr ]
+  cmp "$REPO/config/starship.toml" "$HOME/.config/starship.toml"
+  [ "$(stat -c %a "$HOME/.config/starship.toml")" = 600 ]
+  [[ $output == *"installed herdr v0.9.5 at $HOME/.local/bin/herdr"* ]]
+  [[ $output == *"~/.ssh/config, which this script never edits"* ]]
+  [ ! -e "$HOME/.ssh" ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "--herdr rerun downloads nothing and keeps both files" {
+  make_termux
+  herdr_checkout
+  FAKE_ARCH=aarch64 boot --herdr
+  [ "$status" -eq 0 ]
+  before=$(tree_sum "$HOME")
+  reset_fakes
+  FAKE_ARCH=aarch64 boot --herdr
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^(pkg|curl) ')" -eq 0 ]
+  [[ $output == *"herdr v0.9.5 is already installed"* ]]
+  [[ $output == *"starship.toml exists; leaving it untouched"* ]]
+  [ "$(tree_sum "$HOME")" = "$before" ]
+}
+
+@test "--herdr refuses a download whose checksum is not the pin" {
+  make_termux
+  FAKE_ARCH=aarch64 boot --herdr
+  [ "$status" -eq 1 ]
+  [[ $output == *"expected $HERDR_PIN; nothing was installed"* ]]
+  [ ! -e "$HOME/.local/bin/herdr" ]
+  [ -z "$(ls -A "$HOME/.local/bin" 2>/dev/null)" ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "--herdr reports a failed download and installs nothing" {
+  make_termux
+  herdr_checkout
+  FAKE_ARCH=aarch64 FAKE_CURL_FAIL=1 boot --herdr
+  [ "$status" -eq 1 ]
+  [[ $output == *"could not download herdr v0.9.5; nothing was installed"* ]]
+  [ ! -e "$HOME/.local/bin/herdr" ]
+}
+
+@test "--herdr skips herdr on a non-aarch64 device and still sets up the prompt" {
+  make_termux
+  herdr_checkout
+  FAKE_ARCH=x86_64 boot --herdr
+  [ "$status" -eq 0 ]
+  [[ $output == *"pinned for aarch64, this device is x86_64; herdr was not installed"* ]]
+  [ "$(count_calls '^curl ')" -eq 0 ]
+  [ ! -e "$HOME/.local/bin/herdr" ]
+  [ -f "$HOME/.config/starship.toml" ]
+}
+
+@test "--herdr leaves an existing herdr and starship config alone" {
+  make_termux
+  herdr_checkout
+  mkdir -p "$HOME/.local/bin" "$HOME/.config"
+  printf 'my own herdr\n' >"$HOME/.local/bin/herdr"
+  printf '%s\n' 'format = "custom"' >"$HOME/.config/starship.toml"
+  before=$(tree_sum "$HOME/.local")$(cksum <"$HOME/.config/starship.toml")
+  FAKE_ARCH=aarch64 boot --herdr
+  [ "$status" -eq 0 ]
+  [[ $output == *"is not the pinned herdr v0.9.5; leaving it alone"* ]]
+  [ "$(count_calls '^curl ')" -eq 0 ]
+  [ "$(tree_sum "$HOME/.local")$(cksum <"$HOME/.config/starship.toml")" = "$before" ]
+}
+
+@test "--herdr --dry-run plans everything and changes nothing" {
+  make_termux
+  FAKE_ARCH=aarch64 boot --dry-run --herdr
+  [ "$status" -eq 0 ]
+  [[ $output == *"[dry-run] would: installing packages: zsh openssh termux-api jq python starship curl"* ]]
+  [[ $output == *"[dry-run] would install herdr v0.9.5 (sha256 $HERDR_PIN) from https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64 into $HOME/.local/bin/herdr"* ]]
+  [[ $output == *"[dry-run] would create $HOME/.config/starship.toml from config/starship.toml"* ]]
+  [ ! -s "$FAKE_LOG" ]
+  [ -z "$(home_listing)" ]
+}
+
+@test "--dev and --herdr together install both package sets once" {
+  make_termux
+  herdr_checkout
+  FAKE_ARCH=aarch64 boot --dev --herdr
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^pkg install -y zsh openssh termux-api jq python shellcheck git make clang starship curl$')" -eq 1 ]
+  [ -x "$HOME/.local/bin/bats" ] && [ -x "$HOME/.local/bin/herdr" ]
+}
+
+# --- the installed zsh config: ~/.local/bin and starship ---------------------------
+
+@test "the zsh config adds ~/.local/bin only when it exists, after fm" {
+  [ -n "$ZSH_BIN" ] || skip "zsh not installed"
+  make_termux
+  boot
+  [ "$status" -eq 0 ]
+  # shellcheck disable=SC2016 # the script is zsh code, expanded by zsh
+  probe='. "$HOME/.zshrc"; print -r -- "${path[1]}|${path[2]}"; print -r -- ${#${(M)path:#$HOME/.local/bin}}'
+  run env -i HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c "$probe"
+  [ "$status" -eq 0 ]
+  [[ ${lines[0]} == "$REPO/bin|"* ]]
+  [ "${lines[1]}" = 0 ]
+  mkdir -p "$HOME/.local/bin"
+  run env -i HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c "$probe"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$REPO/bin|$HOME/.local/bin" ]
+  [ "${lines[1]}" = 1 ]
+}
+
+@test "the zsh config starts starship only when it and its config are present" {
+  [ -n "$ZSH_BIN" ] || skip "zsh not installed"
+  make_termux
+  boot
+  [ "$status" -eq 0 ]
+  mkdir -p "$SANDBOX/starship-bin"
+  # shellcheck disable=SC2016 # literal fake script, expanded only when it runs
+  printf '#!/bin/sh\n[ "$1 $2" = "init zsh" ] && echo "print -r -- starship-initialized"\n' >"$SANDBOX/starship-bin/starship"
+  chmod +x "$SANDBOX/starship-bin/starship"
+  # shellcheck disable=SC2016 # the script is zsh code, expanded by zsh
+  probe='. "$HOME/.zshrc"; print -r -- done'
+  run env -i HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c "$probe"
+  [ "$output" = "done" ]
+  run env -i HOME="$HOME" PATH="$SANDBOX/starship-bin:$PATH" "$ZSH_BIN" -f -c "$probe"
+  [ "$output" = "done" ]
+  mkdir -p "$HOME/.config"
+  cp "$REPO/config/starship.toml" "$HOME/.config/starship.toml"
+  run env -i HOME="$HOME" PATH="$SANDBOX/starship-bin:$PATH" "$ZSH_BIN" -f -c "$probe"
+  [ "$output" = $'starship-initialized\ndone' ]
+}
+
+@test "the real starship prompt keeps terminal modes and key bindings" {
+  [ -n "$ZSH_BIN" ] || skip "zsh not installed"
+  command -v script >/dev/null || skip "script not installed"
+  real_starship=$(PATH=${TERMUX_SYSTEM_BIN:+$TERMUX_SYSTEM_BIN:}/usr/bin:/bin command -v starship) || skip "starship not installed"
+  make_termux
+  boot
+  [ "$status" -eq 0 ]
+  mkdir -p "$SANDBOX/starship-bin" "$HOME/.config"
+  ln -s "$real_starship" "$SANDBOX/starship-bin/starship"
+  cp "$REPO/config/starship.toml" "$HOME/.config/starship.toml"
+  cat >"$SANDBOX/probe.zsh" <<'PROBE'
+before_tty=$(stty -g) || exit 1
+before_keys=$(bindkey -L) || exit 1
+. "$HOME/.zshrc" || exit 1
+(( ${precmd_functions[(I)prompt_starship_precmd]} )) || exit 2
+[[ $before_tty == $(stty -g) && $before_keys == $(bindkey -L) ]] || exit 1
+stty -a | grep -q 'intr = \^C;' || exit 1
+stty -a | grep -q 'lnext = \^V;' || exit 1
+print -r -- preserved
+PROBE
+  run env PATH="$SANDBOX/starship-bin:$PATH" script -q -e -c "$ZSH_BIN -f -i $SANDBOX/probe.zsh" /dev/null
+  [ "$status" -eq 0 ]
+  [[ $output == *preserved* ]]
+}

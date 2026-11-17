@@ -2,9 +2,16 @@
 # bootstrap.sh writes; DOTFILES_TERMUX_DIR is exported there.
 [ -n "${DOTFILES_TERMUX_DIR:-}" ] || return 0
 
-# Put fm on PATH (once, even if ~/.zshrc is sourced repeatedly).
+# Put fm on PATH (once, even if ~/.zshrc is sourced repeatedly), then
+# ~/.local/bin when it exists (herdr and bats from bootstrap --herdr/--dev).
 typeset -U path
-path=("$DOTFILES_TERMUX_DIR/bin" $path)
+path=("$DOTFILES_TERMUX_DIR/bin" "$HOME/.local/bin"(N-/) $path)
+
+# Starship prompt, only once bootstrap --herdr (or you) put a config in place.
+# It changes the prompt only: no key bindings or terminal modes.
+if (( $+commands[starship] )) && [[ -r ${STARSHIP_CONFIG:-$HOME/.config/starship.toml} ]]; then
+  eval "$(starship init zsh)"
+fi
 
 # Deliberately no key bindings, terminal-mode or agent changes here: Ctrl+C must
 # stay the terminal interrupt and Ctrl+V must keep its terminal meaning.

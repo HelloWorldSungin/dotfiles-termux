@@ -2,7 +2,7 @@
 # bootstrap.sh - one-time, idempotent device setup for Android/Termux.
 #
 # Run it by hand on the device, from a checkout of this repository:
-#     sh bootstrap.sh [--dry-run] [--dev]
+#     sh bootstrap.sh [--dry-run] [--dev] [--herdr]
 #
 # What it does (and nothing else):
 #   1. installs zsh, openssh, termux-api, jq, python from stock Termux repositories
@@ -18,6 +18,10 @@
 #      same repositories, and bats-core (not packaged for Termux) from its
 #      upstream Git tag, verified against a pinned commit, into ~/.local, so
 #      `make check` can run on the device
+#   7. only with --herdr: installs starship and curl from the same
+#      repositories, the official Herdr aarch64 binary (not packaged for
+#      Termux) from its pinned release into ~/.local/bin after a SHA-256
+#      check, and config/starship.toml as ~/.config/starship.toml if absent
 #
 # What it never does: install Android apps, create or copy SSH keys, edit
 # ~/.ssh, touch any host, open ports, or run outside Termux.
@@ -37,6 +41,13 @@ DEV_PACKAGES='shellcheck git make clang'
 BATS_REPO=https://github.com/bats-core/bats-core.git
 BATS_TAG=v1.10.0
 BATS_COMMIT=f7defb94362f2053a3e73d13086a167448ea9133
+# --herdr only: the Herdr client for `herdr --remote`, plus the prompt. Herdr
+# has no Termux package; its static Linux build is pinned by SHA-256. Keep the
+# version in step with the host's Herdr and update all three lines together.
+HERDR_PACKAGES='starship curl'
+HERDR_VERSION=v0.9.5
+HERDR_URL=https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64
+HERDR_SHA256=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
 
 EX_OK=0
 EX_FAIL=1
@@ -45,17 +56,20 @@ EX_NOT_TERMUX=3
 
 dry_run=0
 dev=0
+herdr=0
 work=
 skipped=0
 shell_failed=0
 
 usage() {
   cat <<'USAGE'
-usage: sh bootstrap.sh [--dry-run] [--dev]
+usage: sh bootstrap.sh [--dry-run] [--dev] [--herdr]
 
 Termux-only device setup. --dry-run prints what would change and changes nothing.
 --dev also installs the check tools (shellcheck, git, make, clang, and bats
 from its pinned upstream tag into ~/.local) so `make check` runs on the device.
+--herdr also installs starship, curl, the pinned Herdr client into ~/.local/bin
+(SHA-256 checked) and a starship config if you have none.
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not running inside Termux (nothing was touched).
 USAGE
 }
@@ -107,7 +121,8 @@ fingerprint() {
 
 step_packages() {
   wanted=$PACKAGES
-  [ "$dev" -eq 0 ] || wanted="$PACKAGES $DEV_PACKAGES"
+  [ "$dev" -eq 0 ] || wanted="$wanted $DEV_PACKAGES"
+  [ "$herdr" -eq 0 ] || wanted="$wanted $HERDR_PACKAGES"
   set --
   for pkg_name in $wanted; do
     if ! dpkg -s "$pkg_name" 2>/dev/null | grep -q '^Status: install ok installed'; then
@@ -162,6 +177,68 @@ step_bats() {
   bash "$work/bats-core/install.sh" "$HOME/.local" >/dev/null ||
     die "$EX_FAIL" "installing bats into $HOME/.local failed"
   say "installed bats ${BATS_TAG#v} at $bats_bin"
+}
+
+# step_herdr: --herdr only. Installs the pinned Herdr client into ~/.local/bin
+# when its SHA-256 matches HERDR_SHA256; an existing ~/.local/bin/herdr is
+# kept (reported when it is the pinned build, otherwise left alone).
+step_herdr() {
+  [ "$herdr" -eq 1 ] || return 0
+  herdr_bin=$HOME/.local/bin/herdr
+  if [ -e "$herdr_bin" ] || [ -L "$herdr_bin" ]; then
+    if [ -f "$herdr_bin" ] && [ ! -L "$herdr_bin" ] &&
+      [ "$(sha256sum <"$herdr_bin" 2>/dev/null | cut -d' ' -f1)" = "$HERDR_SHA256" ]; then
+      note "herdr $HERDR_VERSION is already installed at $herdr_bin"
+    else
+      warn "$herdr_bin exists and is not the pinned herdr $HERDR_VERSION; leaving it alone"
+      skipped=$((skipped + 1))
+    fi
+    return 0
+  fi
+  herdr_arch=$(uname -m 2>/dev/null)
+  if [ "$herdr_arch" != aarch64 ]; then
+    warn "herdr $HERDR_VERSION is pinned for aarch64, this device is ${herdr_arch:-unknown}; herdr was not installed"
+    skipped=$((skipped + 1))
+    return 0
+  fi
+  if [ "$dry_run" -eq 1 ]; then
+    say "[dry-run] would install herdr $HERDR_VERSION (sha256 $HERDR_SHA256) from $HERDR_URL into $herdr_bin"
+    return 0
+  fi
+  command -v curl >/dev/null 2>&1 || die "$EX_FAIL" "curl is missing after package setup; herdr was not installed"
+  say "fetching herdr $HERDR_VERSION from $HERDR_URL"
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$work/herdr" "$HERDR_URL" ||
+    die "$EX_FAIL" "could not download herdr $HERDR_VERSION; nothing was installed"
+  herdr_sum=$(sha256sum <"$work/herdr" | cut -d' ' -f1) ||
+    die "$EX_FAIL" "could not checksum the herdr download; nothing was installed"
+  [ "$herdr_sum" = "$HERDR_SHA256" ] ||
+    die "$EX_FAIL" "herdr download has sha256 $herdr_sum, expected $HERDR_SHA256; nothing was installed"
+  mkdir -p "$HOME/.local/bin" || die "$EX_FAIL" "cannot create $HOME/.local/bin"
+  herdr_tmp=$(mktemp "$HOME/.local/bin/.herdr.XXXXXX") || die "$EX_FAIL" "cannot stage herdr in $HOME/.local/bin"
+  if cat "$work/herdr" >"$herdr_tmp" && chmod 755 "$herdr_tmp" && [ ! -e "$herdr_bin" ] && mv "$herdr_tmp" "$herdr_bin"; then
+    say "installed herdr $HERDR_VERSION at $herdr_bin"
+  else
+    rm -f "$herdr_tmp"
+    die "$EX_FAIL" "installing herdr into $herdr_bin failed"
+  fi
+}
+
+# step_starship_config: --herdr only. Copies config/starship.toml when no
+# starship config exists; an existing file or link is never touched.
+step_starship_config() {
+  [ "$herdr" -eq 1 ] || return 0
+  starship_cfg=${XDG_CONFIG_HOME:-$HOME/.config}/starship.toml
+  if [ -e "$starship_cfg" ] || [ -L "$starship_cfg" ]; then
+    note "$starship_cfg exists; leaving it untouched"
+    return 0
+  fi
+  if [ "$dry_run" -eq 1 ]; then
+    say "[dry-run] would create $starship_cfg from config/starship.toml"
+    return 0
+  fi
+  (umask 077 && mkdir -p "$(dirname "$starship_cfg")" && cp "$root/config/starship.toml" "$starship_cfg") ||
+    die "$EX_FAIL" "could not create $starship_cfg"
+  say "created $starship_cfg"
 }
 
 step_login_shell() {
@@ -377,12 +454,22 @@ NEXT
     # shellcheck disable=SC2016 # literal command for the user to type
     printf '  - Run the source checks: PATH="$HOME/.local/bin:$PATH" make check\n'
   fi
+  if [ "$herdr" -eq 1 ]; then
+    cat <<'HERDR'
+  - herdr --remote reads ~/.ssh/config, which this script never edits. Add a
+    Host entry for the host (HostName, User, IdentityFile, IdentitiesOnly yes,
+    ForwardAgent no) yourself, then open a new shell and run:
+    herdr --remote <host>. It is launch-or-attach: answer no to any offer to
+    install, update, restart or hand off the server.
+HERDR
+  fi
 }
 
 for arg in "$@"; do
   case $arg in
     --dry-run) dry_run=1 ;;
     --dev) dev=1 ;;
+    --herdr) herdr=1 ;;
     -h | --help) usage; exit "$EX_OK" ;;
     *) usage >&2; exit "$EX_USAGE" ;;
   esac
@@ -395,7 +482,7 @@ if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
 fi
 
 root=$(cd -P "$(dirname "$0")" >/dev/null 2>&1 && pwd -P) || die "$EX_FAIL" "cannot resolve repository directory"
-for required in config/zshrc config/termux.properties config/fm.conf.example lib/fm-common.sh lib/fm-profile.sh; do
+for required in config/zshrc config/termux.properties config/fm.conf.example config/starship.toml lib/fm-common.sh lib/fm-profile.sh; do
   [ -f "$root/$required" ] || die "$EX_FAIL" "incomplete checkout: $required is missing"
 done
 
@@ -407,6 +494,8 @@ trap 'exit 130' INT TERM
 step_packages
 step_python
 step_bats
+step_herdr
+step_starship_config
 step_login_shell
 step_zshrc
 step_properties
