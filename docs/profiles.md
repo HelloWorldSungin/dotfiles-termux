@@ -55,11 +55,12 @@ The preset lives in the same marked block `bootstrap.sh` uses in `~/.termux/term
 | `tunnel-list` | `fm port list` | `fm port` |
 | `tunnel-add` | `fm port add NAME LOCAL_PORT REMOTE_PORT`, asking for the three values on a terminal | `fm port` |
 | `tunnel-delete` | `fm port delete NAME`, asking for the name on a terminal | `fm port` |
+| `note` (`fm-note`) | `fm note --upload`: dictate, keep locally, upload to `FM_UPLOAD_DIR` | `fm note` (and the Termux:API app) |
 
 - **Capability gate.** A shortcut is available only when its `libexec/fm-<command>` file exists in the checkout (never a `PATH` lookup). `install` refuses an unavailable one, and an already-installed script refuses at run time with exit `6` before anything runs.
 - **`attach` delegates to `fm attach`.** It requires a terminal and follows the [exact-instance contract](interfaces.md#attach-exact-instance): read-only discovery, refusal of unsupported hosts (exit `6`), then attachment only to the discovered running instance. A replacement instance is refused without retry or fallback. A shortcut never starts or creates a session, never attaches directly, and never calls `ssh` itself: the underlying fm command follows the [route and tunnel contracts](interfaces.md#rules-every-slice-follows).
 - **Tunnels use the landed `fm port` command.** The three tunnel shortcuts follow the [loopback tunnel interface](interfaces.md#fm-port-tunnels) delivered by [pull request 2](https://github.com/HelloWorldSungin/dotfiles-termux/pull/2). Real device behavior remains NOT RUN.
-- **No file or photo shortcuts.** Use the [files and photos commands](interfaces.md#files-and-photos-slice-b) directly.
+- **No file or photo shortcuts.** Use the [files and photos commands](interfaces.md#files-and-photos-slice-b) directly. The `note` shortcut uploads only the note it just saved.
 - **Ownership.** A script is ours only if its second line carries our marker and a checksum of the rest. `install` and `remove` touch only such unmodified scripts. Another file, link or folder named `fm-<id>`, an edited script, and a symlinked `~/.shortcuts` are refused (exit `7`) and left alone. A `PREFIX` containing whitespace is unsupported (exit `6`). Other scripts, `tasks/` and `icons/` are never touched. Re-running `install` after moving the checkout refreshes the path.
 - Scripts are mode `0700` regular files in the foreground folder (`~/.shortcuts`, not `tasks/`), created with a `#!$PREFIX/bin/sh` line, as the Termux:Widget documentation asks.
 

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fake Termux:API speech recognizer: prints FAKE_STATE/speech as the final
+# result (nothing if absent) and exits FAKE_SPEECH_RC (default 0).
+echo "termux-speech-to-text $*" >>"${FAKE_LOG:?}"
+[ ! -f "${FAKE_STATE:?}/speech" ] || cat "$FAKE_STATE/speech"
+exit "${FAKE_SPEECH_RC:-0}"

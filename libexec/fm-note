@@ -1,0 +1,116 @@
+# shellcheck shell=sh
+# fm note [--stdin] [--upload [REMOTE_DIR]]: save a dictated or typed note.
+#
+# Dictation uses the Termux:API speech recognizer (termux-speech-to-text, final
+# result only). --stdin reads typed text instead, so the same flow works without
+# a microphone. The note is always written first to a private local directory
+#   ${XDG_DATA_HOME:-~/.local/share}/fm/notes/note-YYYYmmdd-HHMMSS.txt
+# with exclusive create (never overwrites; a same-second name gets -1..-99).
+# --upload then sends that saved file through the same no-replace transfer as
+# fm push/shot to REMOTE_DIR or FM_UPLOAD_DIR, retrying a remote collision with
+# the same numbered suffix. The local note is kept whatever the upload outcome.
+# Nothing runs in the background and nothing syncs later.
+
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+n_usage() {
+  fm_die "$FM_E_USAGE" "usage: fm note [--stdin] [--upload [REMOTE_DIR]]  (default REMOTE_DIR is FM_UPLOAD_DIR from the config)"
+}
+
+n_stdin=0 n_upload=0 n_dir='' n_have_dir=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --stdin) n_stdin=1 ;;
+    --upload) n_upload=1 ;;
+    -*) n_usage ;;
+    *)
+      [ "$n_upload" -eq 1 ] && [ "$n_have_dir" -eq 0 ] || n_usage
+      n_dir=$1 n_have_dir=1
+      ;;
+  esac
+  shift
+done
+
+# Validate the upload route before asking anyone to speak.
+if [ "$n_upload" -eq 1 ]; then
+  fm_load_config
+  fm_require_route
+  [ "$n_have_dir" -eq 1 ] || n_dir=${FM_UPLOAD_DIR:-}
+  if [ -z "$n_dir" ]; then
+    cfg=$(fm_config_path) || exit "$?"
+    fm_die "$FM_E_USAGE" "REMOTE_DIR not given and FM_UPLOAD_DIR is unset or empty (remote directory for uploads). Set it in $cfg or pass REMOTE_DIR"
+  fi
+  fm_check_path "$n_dir" "REMOTE_DIR"
+fi
+
+[ -n "${HOME:-}" ] || fm_die "$FM_E_USAGE" "HOME is not set; cannot choose the notes directory"
+n_notes=${XDG_DATA_HOME:-$HOME/.local/share}/fm/notes
+case $n_notes in
+  /*) ;;
+  *) fm_die "$FM_E_USAGE" "XDG_DATA_HOME must be an absolute path" ;;
+esac
+
+if [ "$n_stdin" -eq 1 ]; then
+  n_text=$(cat) || fm_die "$FM_E_FAIL" "could not read the note from stdin; nothing saved"
+else
+  fm_require_cmd termux-speech-to-text "Install the Termux:API Android app (manual, same source as Termux) and run: pkg install termux-api. Or type the note with: fm note --stdin"
+  printf 'fm: listening; speak now (Android speech recognizer)\n' >&2
+  if command -v timeout >/dev/null 2>&1; then
+    n_text=$(timeout 120 termux-speech-to-text </dev/null)
+  else
+    n_text=$(termux-speech-to-text </dev/null)
+  fi
+  n_rc=$?
+  [ "$n_rc" -ne 124 ] || fm_die "$FM_E_DEP" "Termux:API did not answer within 120s (is the Termux:API app installed and allowed to use the microphone?); nothing saved"
+  [ "$n_rc" -eq 0 ] || fm_die "$FM_E_FAIL" "termux-speech-to-text failed (status $n_rc); nothing saved"
+fi
+
+case $n_text in
+  *[![:space:]]*) ;;
+  *) fm_die "$FM_E_FAIL" "the note is empty (nothing recognized or typed); nothing saved" ;;
+esac
+
+umask 077
+mkdir -p "$n_notes" || fm_die "$FM_E_FAIL" "cannot create the notes directory $n_notes"
+[ -d "$n_notes" ] && [ ! -L "$n_notes" ] || fm_die "$FM_E_FAIL" "notes directory is not a plain directory: $n_notes"
+
+n_stem=note-$(date +%Y%m%d-%H%M%S) || fm_die "$FM_E_FAIL" "date failed"
+n_name=$n_stem.txt
+n_suffix=1
+while :; do
+  n_path=$n_notes/$n_name
+  # noclobber: the redirection fails instead of replacing an existing name.
+  if (set -C; printf '%s\n' "$n_text" >"$n_path") 2>/dev/null; then
+    break
+  fi
+  if [ ! -e "$n_path" ] && [ ! -L "$n_path" ]; then
+    fm_die "$FM_E_FAIL" "cannot write $n_path; nothing saved"
+  fi
+  [ "$n_suffix" -le 99 ] || fm_die "$FM_E_COLLISION" "$n_notes already has $n_stem.txt up to $n_stem-99.txt; nothing was overwritten"
+  n_name=$n_stem-$n_suffix.txt
+  n_suffix=$((n_suffix + 1))
+done
+printf 'saved %s\n' "$n_path"
+
+[ "$n_upload" -eq 1 ] || exit 0
+
+n_rname=$n_name
+n_rstem=${n_name%.txt}
+n_suffix=1
+while :; do
+  fm_upload_one "$n_path" "$n_dir/$n_rname"
+  n_rc=$?
+  [ "$n_rc" -eq 0 ] && break
+  case $n_rc in
+    12) fm_die "$FM_E_UNSUPPORTED" "strict atomic no-replace publication is unavailable on $FM_HOST; the note was not uploaded and is kept at $n_path" ;;
+    255) fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH; outcome unknown for $n_dir/$n_rname (it may already exist); the note is kept at $n_path" ;;
+    10)
+      [ "$n_suffix" -le 99 ] || fm_die "$FM_E_COLLISION" "$n_dir already has $n_name up to $n_rstem-99.txt; nothing was overwritten; the note is kept at $n_path"
+      n_rname=$n_rstem-$n_suffix.txt
+      n_suffix=$((n_suffix + 1))
+      ;;
+    *) fm_die "$FM_E_FAIL" "uploading the note failed (status $n_rc); it is kept at $n_path" ;;
+  esac
+done
+printf 'uploaded %s -> %s\n' "$n_path" "$n_dir/$n_rname"

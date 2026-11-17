@@ -37,7 +37,7 @@ File: `${XDG_CONFIG_HOME:-~/.config}/fm/config`, or `$FM_CONFIG`. `FM_CONFIG`, `
 | `FM_KEY_NAME` | attach, status, transfers, port add | none | File-only existing readable device key filename in `~/.ssh`: letters, digits, `. _ -`, starts with a letter or digit |
 | `FM_SESSION` | attach, status | none | existing Herdr session name: letters, digits, `. _ -`, starts with a letter or digit, at most 64 chars; `default` is Herdr's default session |
 | `FM_HERDR_BIN` | no | `herdr` | plain command or path on the host: letters, digits, `. _ / ~ + -`, no leading `-` |
-| `FM_UPLOAD_DIR` | shot | none | remote directory `fm shot` uploads to when no `REMOTE_DIR` is given; any path characters except control characters; the directory must already exist on the host |
+| `FM_UPLOAD_DIR` | shot, note --upload | none | remote directory `fm shot` and `fm note --upload` upload to when no `REMOTE_DIR` is given; any path characters except control characters; the directory must already exist on the host |
 
 ## fm port (tunnels)
 
@@ -80,6 +80,12 @@ Errors and warnings go to stderr prefixed `fm:`. Command results and local profi
 - `shot` picks the newest `*.png/*.jpg/*.jpeg` (any case) by modification time directly under `~/storage/pictures/Screenshots` or `~/storage/dcim/Screenshots` and needs `FM_UPLOAD_DIR` or an explicit `REMOTE_DIR`. On collision it retries `stem-1.ext` through `stem-99.ext`, then exits 7 if all names are occupied. Run `termux-setup-storage` to expose shared storage; the screenshot directories must already exist. It does not recurse; symlinked directories and symlinks to regular files are followed. Device-specific directory layouts remain unverified; see [the device checklist](tracer.md#i-files-and-photos-push-pull-pick-share-shot).
 - Modes and timestamps are not preserved; downloads land with mode 644 and uploads keep the local file untouched. Upload staging checks the POSIX checksum and byte count. Resume and partial-file recovery are not implemented.
 - Tests live in `tests/files.bats` against the fake ssh (which executes the command string against sandbox paths), a fake picker and a fake share sheet. No real Android gallery, share sheet, storage grant, SSH or Twingate behavior is claimed from them; the device checklist is in `docs/tracer.md`.
+
+## Dictation notes
+
+`fm note [--stdin] [--upload [REMOTE_DIR]]`. Text comes from `termux-speech-to-text` (default; its final result only, stdin closed, 120s `timeout`) or from stdin with `--stdin`. Whitespace-only text is refused (exit 1) and nothing is saved; a missing recognizer or timeout is exit 5, recognizer failure exit 1. The note is written with noclobber into `${XDG_DATA_HOME:-$HOME/.local/share}/fm/notes` (created mode 700; a symlinked or non-directory path is refused) as `note-YYYYmmdd-HHMMSS[-N].txt`, mode 600, before any network use; 99 same-second notes exhaust the suffixes (exit 7). Without `--upload` no configuration is read and no SSH runs.
+
+With `--upload`, `fm_load_config` and `fm_require_route` run and `REMOTE_DIR` (or `FM_UPLOAD_DIR`) is path-checked **before** recognition starts. The saved file is sent once through `fm_upload_one`, the same checksum-verified `renameat2(RENAME_NOREPLACE)` publication as `fm push` and `fm shot`; internal collision status 10 retries `NAME-1.txt` to `NAME-99.txt`, 12 is exit 6, SSH 255 is exit 4 with an unknown outcome for the named attempt, other failures exit 1. The local note is never removed and every failure message gives its path. Nothing is queued or retried later. Tests: `tests/note.bats` (fake recognizer and fake ssh) and the `note` case in `tests/shortcut.bats`.
 
 ## Native publication contract
 
