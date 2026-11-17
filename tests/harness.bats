@@ -49,8 +49,10 @@ setup() {
 }
 
 @test "a removed Termux API or package fixture is not found instead of reaching a real command" {
-  hide_fixture termux-clipboard-get termux-clipboard-set termux-share termux-storage-get termux-reload-settings pkg dpkg
-  for name in termux-clipboard-get termux-clipboard-set termux-share termux-storage-get termux-reload-settings pkg dpkg; do
+  # dpkg is left out: Ubuntu ships /usr/bin/dpkg and the sandbox keeps /usr/bin.
+  # On Termux the filtered tool directory excludes it (see link_system_tools).
+  hide_fixture termux-clipboard-get termux-clipboard-set termux-share termux-storage-get termux-reload-settings pkg
+  for name in termux-clipboard-get termux-clipboard-set termux-share termux-storage-get termux-reload-settings pkg; do
     refute command -v "$name"
   done
 }
