@@ -787,3 +787,83 @@ PY
     [ "$(count_calls '^termux-reload-settings$')" -eq 0 ]
   done
 }
+
+# --- --dev: check tools --------------------------------------------------------
+
+BATS_PIN=f7defb94362f2053a3e73d13086a167448ea9133
+
+@test "without --dev no check tools are installed and git is never called" {
+  make_termux
+  boot
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^pkg install -y zsh openssh termux-api jq python$')" -eq 1 ]
+  [ "$(count_calls '^git ')" -eq 0 ]
+  [ ! -e "$HOME/.local" ]
+  [[ $output != *"make check"* ]]
+}
+
+@test "--dev installs the check packages and the pinned bats into ~/.local" {
+  make_termux
+  boot --dev
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^pkg install -y zsh openssh termux-api jq python shellcheck git make clang$')" -eq 1 ]
+  [ "$(count_calls '^git -c advice.detachedHead=false clone --quiet --depth 1 --branch v1.10.0 https://github.com/bats-core/bats-core.git ')" -eq 1 ]
+  [ "$(count_calls '^git -C .* rev-parse HEAD$')" -eq 1 ]
+  [ "$("$HOME/.local/bin/bats" --version)" = "Bats 1.10.0" ]
+  [[ $output == *"installed bats 1.10.0 at $HOME/.local/bin/bats"* ]]
+  # shellcheck disable=SC2016 # the literal hint bootstrap prints
+  [[ $output == *'PATH="$HOME/.local/bin:$PATH" make check'* ]]
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "--dev rerun installs nothing and fetches nothing" {
+  make_termux
+  boot --dev
+  [ "$status" -eq 0 ]
+  reset_fakes
+  boot --dev
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^pkg ')" -eq 0 ]
+  [ "$(count_calls '^git ')" -eq 0 ]
+  [[ $output == *"bats 1.10.0 is already installed"* ]]
+}
+
+@test "--dev refuses a bats tag that does not resolve to the pinned commit" {
+  make_termux
+  FAKE_GIT_HEAD=0000000000000000000000000000000000000000 boot --dev
+  [ "$status" -eq 1 ]
+  [[ $output == *"resolved to commit 0000000000000000000000000000000000000000, expected $BATS_PIN; nothing was installed"* ]]
+  [ ! -e "$HOME/.local" ]
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "--dev reports a failed fetch and installs nothing" {
+  make_termux
+  FAKE_GIT_FAIL=1 boot --dev
+  [ "$status" -eq 1 ]
+  [[ $output == *"could not fetch bats v1.10.0; nothing was installed"* ]]
+  [ ! -e "$HOME/.local" ]
+}
+
+@test "--dev leaves an existing bats of another version alone" {
+  make_termux
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\necho "Bats 1.11.0"\n' >"$HOME/.local/bin/bats"
+  chmod +x "$HOME/.local/bin/bats"
+  before=$(cksum <"$HOME/.local/bin/bats")
+  boot --dev
+  [ "$status" -eq 0 ]
+  [[ $output == *"exists and is not Bats 1.10.0; leaving it alone"* ]]
+  [ "$(count_calls '^git ')" -eq 0 ]
+  [ "$(cksum <"$HOME/.local/bin/bats")" = "$before" ]
+}
+
+@test "--dev --dry-run plans the check tools and changes nothing" {
+  make_termux
+  boot --dry-run --dev
+  [ "$status" -eq 0 ]
+  [[ $output == *"[dry-run] would: installing packages: zsh openssh termux-api jq python shellcheck git make clang"* ]]
+  [[ $output == *"[dry-run] would install bats v1.10.0 (commit $BATS_PIN) from https://github.com/bats-core/bats-core.git into $HOME/.local"* ]]
+  [ ! -s "$FAKE_LOG" ]
+  [ -z "$(home_listing)" ]
+}

@@ -27,6 +27,7 @@ git clone <this-repo-url> ~/dotfiles-termux
 cd ~/dotfiles-termux
 sh bootstrap.sh --dry-run   # prints the plan, changes nothing
 sh bootstrap.sh
+sh bootstrap.sh --dev       # optional: also install the tools `make check` needs
 ```
 
 `bootstrap.sh` refuses to run anywhere except Termux (it checks `uname -o` is Android and `$PREFIX` is `.../com.termux/files/usr`), and does so before any change. It is safe to re-run: a second run changes nothing. It:
@@ -35,7 +36,8 @@ sh bootstrap.sh
 - verifies `python3` can execute Python 3 code before shell/config changes, even when the packages were already installed. Termux's [package is named `python`](https://github.com/termux/termux-packages/blob/c967baa883a6819a4dcaff352275d6efdac2bbcc/packages/python/build.sh), not `python3`; a preexisting executable does not bypass the package check. Dry-run only prints the readiness plan and never executes Python;
 - sets zsh as the login shell if it is not already;
 - adds a marked block to `~/.zshrc` (puts `bin/` on `PATH`) and to `~/.termux/termux.properties` (pins [Termux's stock extra-keys layout](https://github.com/termux/termux-app/blob/master/termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java#L1568-L1573), including the `|` popup on `-`, with terminal controls unchanged). A device profile you choose later with `fm profile apply` lives in that same block, and bootstrap leaves it alone;
-- creates `~/.config/fm/config` from [config/fm.conf.example](config/fm.conf.example) only if absent (mode 600).
+- creates `~/.config/fm/config` from [config/fm.conf.example](config/fm.conf.example) only if absent (mode 600);
+- only with `--dev`: also installs `shellcheck`, `git`, `make` and `clang` the same way, and [bats-core](https://github.com/bats-core/bats-core) v1.10.0 (the version Ubuntu 24.04 CI uses) into `~/.local`. bats has no Termux package, so `--dev` is the one step that fetches from GitHub: it clones the `v1.10.0` tag and installs only if it resolves to the pinned commit `f7defb94362f2053a3e73d13086a167448ea9133`. An existing `~/.local/bin/bats` is never replaced. Run the checks afterward with `PATH="$HOME/.local/bin:$PATH" make check`.
 
 Existing files are preserved: only the marked block is replaced or removed, the first change to a file saves `<file>.dotfiles-termux.bak` (never overwritten later), a symlinked target is skipped with a warning, and damaged markers are left alone. For properties, bootstrap replaces or removes only an intact legacy bootstrap block; other existing blocks are left untouched (see [profile ownership rules](docs/profiles.md#ownership-rules)). An unmanaged `extra-keys` setting prevents adding the bootstrap layout or causes that intact legacy block to be removed. If `~/.termux/termux.properties` does not exist but `~/.config/termux/termux.properties` does, bootstrap skips the properties step with a warning, because Termux reads only the first of the two files and a new first file would hide the second. Restart Termux after the first run so the login shell and properties apply.
 
@@ -117,7 +119,9 @@ To change or restart a live tunnel, explicitly `fm port delete NAME` before addi
 | Device tracer | [docs/tracer.md](docs/tracer.md), one device first | Intended to test OSC 52, paste, Ctrl+C/V, attach, reconnect, no-creation on the real host once attachment is supported | Not run; attach-dependent steps blocked |
 | Device matrix | Fold cover, Fold DeX, Xiaomi Pad 8 Pro in [docs/tracer.md](docs/tracer.md#test-matrix) and [docs/profiles.md](docs/profiles.md#per-device-manual-acceptance-not-run) | Per-device results | Not run yet |
 
-`make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, `jq`, OpenSSH, and a C compiler (`cc`) for the native publication fault fixture. The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G -F none` inspects the explicit route options without connecting. They cannot reach a real host, device setting, credential or Herdr process.
+`make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, `jq`, OpenSSH, and a C compiler (`cc`) for the native publication fault fixture (`sh bootstrap.sh --dev` installs the missing ones on a device). The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G -F none` inspects the explicit route options without connecting. They cannot reach a real host, device setting, credential or Herdr process.
+
+The suite also runs inside Termux. There the sandbox adds Termux's tools from `$PREFIX/bin` after the fakes, leaving out every faked name and any command that reaches a host, a package manager, Android APIs or Herdr (`ssh`, `pkg`, `termux-*`, ...), and keeps only Termux's `termux-exec` preload. A green run on a phone does not prove Ubuntu CI passed, and the reverse.
 
 ## Known limitations
 

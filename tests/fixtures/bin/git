@@ -1,0 +1,22 @@
+#!/bin/sh
+# Fake git for bootstrap --dev: records the call; clone makes a tiny bats-core
+# checkout whose install.sh installs a stub "Bats 1.10.0". No network.
+echo "git $*" >>"${FAKE_LOG:?}"
+while [ "${1:-}" = -c ]; do shift 2; done
+case ${1:-} in
+  clone)
+    [ "${FAKE_GIT_FAIL:-}" != 1 ] || exit 128
+    for dest; do :; done
+    mkdir -p "$dest" || exit 1
+    cat >"$dest/install.sh" <<'INSTALL'
+#!/bin/sh
+mkdir -p "$1/bin" "$1/lib/bats-core" "$1/libexec/bats-core" || exit 1
+printf '#!/bin/sh\necho "Bats 1.10.0"\n' >"$1/bin/bats" && chmod +x "$1/bin/bats"
+INSTALL
+    ;;
+  -C)
+    [ "${3:-}" = rev-parse ] && [ "${4:-}" = HEAD ] || exit 99
+    printf '%s\n' "${FAKE_GIT_HEAD:-f7defb94362f2053a3e73d13086a167448ea9133}"
+    ;;
+  *) exit 99 ;;
+esac
