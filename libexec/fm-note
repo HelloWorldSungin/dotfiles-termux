@@ -25,7 +25,7 @@ while [ $# -gt 0 ]; do
     --upload) n_upload=1 ;;
     -*) n_usage ;;
     *)
-      [ "$n_upload" -eq 1 ] && [ "$n_have_dir" -eq 0 ] || n_usage
+      if [ "$n_upload" -ne 1 ] || [ "$n_have_dir" -ne 0 ]; then n_usage; fi
       n_dir=$1 n_have_dir=1
       ;;
   esac
@@ -73,7 +73,9 @@ esac
 
 umask 077
 mkdir -p "$n_notes" || fm_die "$FM_E_FAIL" "cannot create the notes directory $n_notes"
-[ -d "$n_notes" ] && [ ! -L "$n_notes" ] || fm_die "$FM_E_FAIL" "notes directory is not a plain directory: $n_notes"
+if [ ! -d "$n_notes" ] || [ -L "$n_notes" ]; then
+  fm_die "$FM_E_FAIL" "notes directory is not a plain directory: $n_notes"
+fi
 
 n_stem=note-$(date +%Y%m%d-%H%M%S) || fm_die "$FM_E_FAIL" "date failed"
 n_name=$n_stem.txt
