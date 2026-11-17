@@ -56,7 +56,7 @@ if [ "$n_stdin" -eq 1 ]; then
   n_text=$(cat) || fm_die "$FM_E_FAIL" "could not read the note from stdin; nothing saved"
 else
   fm_require_cmd termux-speech-to-text "Install the Termux:API Android app (manual, same source as Termux) and run: pkg install termux-api. Or type the note with: fm note --stdin"
-  printf 'fm: listening; speak now (Android speech recognizer)\n' >&2
+  printf 'fm: listening; start speaking now (the recognizer stops after a few seconds of silence)\n' >&2
   if command -v timeout >/dev/null 2>&1; then
     n_raw=$(timeout 120 termux-speech-to-text -p </dev/null)
   else
