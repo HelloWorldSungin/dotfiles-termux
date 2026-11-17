@@ -6,6 +6,67 @@ REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 REAL_SSH_BIN=$(command -v ssh || true)
 export REAL_SSH_BIN
 
+# Termux keeps its tools (jq, python3, awk, mktemp...) in $PREFIX/bin, not in
+# /usr/bin, and /bin is Android's /system/bin there. Remember the real prefix
+# now: setup_sandbox replaces PREFIX with a fake one.
+termux_bin_for_prefix() {
+  case ${1:-} in
+    */com.termux/files/usr) [ ! -d "$1/bin" ] || printf '%s\n' "$1/bin" ;;
+  esac
+}
+TERMUX_SYSTEM_BIN=$(termux_bin_for_prefix "${PREFIX:-}")
+
+# Termux runs #!/usr/bin/env and #!/bin/sh scripts through the termux-exec
+# preload library, so the sandbox keeps that one entry (and nothing else the
+# caller preloaded) whenever it resets LD_PRELOAD.
+SANDBOX_LD_PRELOAD=
+if [ -n "$TERMUX_SYSTEM_BIN" ]; then
+  for preload_lib in ${LD_PRELOAD//:/ }; do
+    case ${preload_lib##*/} in
+      libtermux-exec*.so) SANDBOX_LD_PRELOAD=${SANDBOX_LD_PRELOAD:+$SANDBOX_LD_PRELOAD:}$preload_lib ;;
+    esac
+  done
+  unset preload_lib
+fi
+
+# fault_preload LIB: an LD_PRELOAD value that adds a fault-injection LIB
+# without dropping the platform's own preload.
+fault_preload() {
+  printf '%s\n' "$1${SANDBOX_LD_PRELOAD:+:$SANDBOX_LD_PRELOAD}"
+}
+
+# link_system_tools SRC DEST: link the tools in SRC into DEST, leaving out
+# every name a fixture fakes and anything that reaches a host, a package
+# manager, Android APIs or Herdr. Termux keeps those (ssh, pkg, termux-*) next
+# to the ordinary tools, so without this a test that removes a fixture would
+# fall through to the real command instead of to "not found".
+link_system_tools() {
+  local tool name
+  mkdir -p "$2" || return 1
+  for tool in "$1"/*; do
+    name=${tool##*/}
+    [ ! -e "$REPO/tests/fixtures/bin/$name" ] || continue
+    case $name in
+      ssh | ssh-* | sshd | scp | sftp | mosh | mosh-* | dropbear* | dbclient | \
+        pkg | apt | apt-* | dpkg | dpkg-* | chsh | login | su | sudo | am | \
+        termux-* | herdr | herdr-* | twingate*) continue ;;
+    esac
+    ln -s "$tool" "$2/$name" || return 1
+  done
+}
+
+# The filtered Termux tool directory, built once per bats run and shared.
+termux_tool_dir() {
+  local dir=$BATS_RUN_TMPDIR/termux-system-bin tmp
+  if [ ! -d "$dir" ]; then
+    tmp=$(mktemp -d "$BATS_RUN_TMPDIR/termux-system-bin.XXXXXX") || return 1
+    link_system_tools "$TERMUX_SYSTEM_BIN" "$tmp" || return 1
+    # Atomic publish; a concurrent builder that loses keeps the winner's copy.
+    ln -s "$tmp" "$dir" 2>/dev/null || rm -rf "$tmp"
+  fi
+  printf '%s\n' "$dir"
+}
+
 setup_sandbox() {
   SANDBOX=$BATS_TEST_TMPDIR/sandbox
   mkdir -p "$SANDBOX/home" "$SANDBOX/state" "$SANDBOX/tmp" "$SANDBOX/shbin"
@@ -28,17 +89,25 @@ setup_sandbox() {
     FAKE_PYTHON_SOURCE FAKE_CLIP_FAIL FAKE_TIMEOUT \
     FAKE_CHSH_FAIL FAKE_CHSH_NOOP FAKE_RELOAD_FAIL FAKE_PORT_RC FAKE_FILE_MODE FAKE_PICK FAKE_SHARE \
     FAKE_PORT_START FAKE_PORT_DOWN FAKE_MASTER_PID FAKE_PORT_CHECK_FAIL \
-    FAKE_PORT_EXIT FAKE_PORT_PAUSE FAKE_PID_WRITE_FAIL FAKE_PORT_PEER
+    FAKE_PORT_EXIT FAKE_PORT_PAUSE FAKE_PID_WRITE_FAIL FAKE_PORT_PEER \
+    FAKE_GIT_FAIL FAKE_GIT_HEAD
+  [ -z "$SANDBOX_LD_PRELOAD" ] || export LD_PRELOAD=$SANDBOX_LD_PRELOAD
   # Resolve the shell under test (dash by default, bash via FM_TEST_SH=bash) and
   # expose it as plain "sh" so shebangs and `exec sh` use it.
   ln -sf "$(command -v "${FM_TEST_SH:-sh}")" "$SANDBOX/shbin/sh"
   FIXTURES=$SANDBOX/fixtures
   cp -r "$REPO/tests/fixtures/bin" "$FIXTURES"
-  # jq is the one real local tool fm reads discovery JSON with; it only
-  # ever sees fixture text on stdin. Fail early if the system has none.
-  command -v jq >/dev/null 2>&1 || { echo "jq is required to run discovery tests" >&2; return 1; }
-  PATH=$SANDBOX/shbin:$FIXTURES:/usr/bin:/bin
+  # System tools come after the fakes, never from the caller's PATH: the
+  # standard directories, plus the filtered Termux tools on a Termux device.
+  SANDBOX_SYSTEM_PATH=/usr/bin:/bin
+  if [ -n "$TERMUX_SYSTEM_BIN" ]; then
+    SANDBOX_SYSTEM_PATH=$(termux_tool_dir):$SANDBOX_SYSTEM_PATH || return 1
+  fi
+  PATH=$SANDBOX/shbin:$FIXTURES:$SANDBOX_SYSTEM_PATH
   export PATH
+  # jq is the one real local tool fm reads discovery JSON with; it only
+  # ever sees fixture text on stdin. Fail early if the sandbox has none.
+  command -v jq >/dev/null 2>&1 || { echo "jq is required to run discovery tests" >&2; return 1; }
   export FM_PEER=$REPO/tests/fixtures/port-peer.py
   FM=$REPO/bin/fm
   export FM
@@ -75,9 +144,11 @@ setup_bootstrap() {
     ln -s "$(command -v "$tool")" "$BOOTSTRAP_PATH/$tool"
   done
   ln -s "$SANDBOX/shbin/sh" "$BOOTSTRAP_PATH/sh"
-  for tool in uname dpkg pkg chsh termux-reload-settings; do
+  for tool in uname dpkg pkg chsh termux-reload-settings git; do
     ln -s "$FIXTURES/$tool" "$BOOTSTRAP_PATH/$tool"
   done
+  # bats' installer is a bash script; the fake one is plain sh.
+  ln -s "$SANDBOX/shbin/sh" "$BOOTSTRAP_PATH/bash"
   for tool in apt apt-get ssh scp sftp ssh-keygen herdr twingate termux-setup-storage service; do
     # shellcheck disable=SC2016 # literal script, expanded only when invoked
     printf '%s\n' '#!/bin/sh' 'echo "FORBIDDEN ${0##*/} $*" >>"${FAKE_LOG:?}"; exit 99' >"$BOOTSTRAP_PATH/$tool"
@@ -110,13 +181,18 @@ hide_fixture() {
   for name in "$@"; do rm -f "${FIXTURES:?}/${name:?}"; done
 }
 
-# hide_system_tool NAME: rebuild PATH so the system copy of NAME (found in
-# /usr/bin or /bin) is gone while every other system tool stays, to exercise the
-# "dependency missing" path of a tool the sandbox otherwise gets from the system.
+# hide_system_tool NAME: rebuild PATH so the system copy of NAME (found in the
+# sandbox's system directories) is gone while every other system tool stays, to
+# exercise the "dependency missing" path of a tool the sandbox otherwise gets
+# from the system.
 hide_system_tool() {
+  local -a system_dirs
   hidden_dir=$SANDBOX/path-without-$1
   mkdir -p "$hidden_dir"
-  for dir in /usr/bin /bin; do
+  IFS=: read -r -a system_dirs <<<"$SANDBOX_SYSTEM_PATH"
+  for dir in "${system_dirs[@]}"; do
+    # Termux has no /usr/bin; never link an unmatched glob.
+    [ -d "$dir" ] || continue
     for tool in "$dir"/*; do
       tool_name=${tool##*/}
       [ "$tool_name" = "$1" ] || [ -e "$hidden_dir/$tool_name" ] || ln -s "$tool" "$hidden_dir/$tool_name"

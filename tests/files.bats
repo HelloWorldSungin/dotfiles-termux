@@ -32,7 +32,8 @@ make_shot() {
 
 intercept_publication() {
   cc -shared -fPIC -o "$SANDBOX/renameat2.so" "$REPO/tests/fixtures/renameat2.c" -ldl
-  export LD_PRELOAD=$SANDBOX/renameat2.so
+  LD_PRELOAD=$(fault_preload "$SANDBOX/renameat2.so")
+  export LD_PRELOAD
 }
 
 picker_result() {
@@ -924,7 +925,7 @@ PYRACE
       esac
       (
         cd "$dir"
-        LD_PRELOAD=$SANDBOX/write-error.so FAKE_WRITE_ROOT=$HOME FAKE_WRITE_ERROR=$error FAKE_FILE_MODE=local-write-error run "$FM" pull "$UP/photo.jpg" "${args[@]}"
+        LD_PRELOAD=$(fault_preload "$SANDBOX/write-error.so") FAKE_WRITE_ROOT=$HOME FAKE_WRITE_ERROR=$error FAKE_FILE_MODE=local-write-error run "$FM" pull "$UP/photo.jpg" "${args[@]}"
         [ "$status" -eq 1 ]
         [[ $output == *"could not write download to local staging"* ]]
         [ "$(cat "$FAKE_STATE/remote-status")" -eq 0 ]
@@ -945,7 +946,7 @@ PYRACE
   cc -shared -fPIC -o "$SANDBOX/write-error.so" "$REPO/tests/fixtures/write-error.c" -ldl
   printf 'complete photo payload' >"$UP/photo.jpg"
   for error in space quota; do
-    LD_PRELOAD=$SANDBOX/write-error.so FAKE_WRITE_ROOT=$HOME FAKE_WRITE_ERROR=$error FAKE_FILE_MODE=local-write-error run "$FM" share "$UP/photo.jpg" "$HOME"
+    LD_PRELOAD=$(fault_preload "$SANDBOX/write-error.so") FAKE_WRITE_ROOT=$HOME FAKE_WRITE_ERROR=$error FAKE_FILE_MODE=local-write-error run "$FM" share "$UP/photo.jpg" "$HOME"
     [ "$status" -eq 1 ]
     [ "$(cat "$FAKE_STATE/remote-status")" -eq 0 ]
     [ ! -e "$HOME/photo.jpg" ]

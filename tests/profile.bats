@@ -709,8 +709,14 @@ PY
   [ -z "$(find "$PREFIX/tmp" -mindepth 1)" ]
   unset PREFIX FAKE_ANDROID
   profile status
-  [ "$status" -eq 0 ]
-  [[ $output == *"state: absent"* ]]
+  if [ -d /tmp ] && [ -w /tmp ]; then
+    [ "$status" -eq 0 ]
+    [[ $output == *"state: absent"* ]]
+  else
+    # No usable /tmp (Android): the /tmp fallback must refuse, never guess.
+    [ "$status" -eq 1 ]
+    [[ $output == *"cannot create a temporary directory"* ]]
+  fi
   export TMPDIR=$SANDBOX/tmp
   profile status
   [ "$status" -eq 0 ]

@@ -453,7 +453,10 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
 
 @test "tunnel state works under a state root containing spaces" {
   write_config
-  export XDG_STATE_HOME="${SANDBOX#"$REPO"/}/state with space"
+  # Relative to the sandbox so the control socket fits the 90-byte limit even
+  # under a long temporary root such as Termux's $PREFIX/tmp.
+  cd "$SANDBOX"
+  export XDG_STATE_HOME="state with space"
   run "$FM" port add lavish 7431 7431
   [ "$status" -eq 0 ]
   [ -e "$XDG_STATE_HOME/fm/ports/lavish/c" ]
@@ -629,7 +632,10 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   printf 'untouched\n' >"$sentinel/marker"
   (
     export XDG_STATE_HOME=$sentinel
-    export BATS_TEST_TMPDIR=$SANDBOX/nested
+    # A short nested root (bats removes it): the nested sandbox's own state
+    # path must fit the socket limit under a long temporary root (Termux).
+    BATS_TEST_TMPDIR=$(mktemp -d "$BATS_RUN_TMPDIR/n.XXX") || exit
+    export BATS_TEST_TMPDIR
     setup_sandbox || exit
     write_config
     "$FM" port add lavish 7431 7431 || exit
@@ -740,7 +746,9 @@ PY
 @test "environment expansion paths cannot inspect adopt or stop another tunnel" {
   write_config
   export FAKE_PORT_PEER=1 FM_STATE=owned
-  route_base=${SANDBOX#"$REPO"/}/r
+  # Relative to the sandbox so the socket fits under a long temporary root.
+  cd "$SANDBOX"
+  route_base=r
   export XDG_STATE_HOME=$route_base/owned/.local/state
   "$FM" port add lavish 7431 7431
   original_pid=$(cat "$(state_root)/lavish/pid")

@@ -2,7 +2,7 @@
 # bootstrap.sh - one-time, idempotent device setup for Android/Termux.
 #
 # Run it by hand on the device, from a checkout of this repository:
-#     sh bootstrap.sh [--dry-run]
+#     sh bootstrap.sh [--dry-run] [--dev]
 #
 # What it does (and nothing else):
 #   1. installs zsh, openssh, termux-api, jq, python from stock Termux repositories
@@ -14,6 +14,10 @@
 #      a profile chosen with `fm profile apply` lives in that same block and is
 #      left alone here
 #   5. creates ~/.config/fm/config from config/fm.conf.example if it is absent
+#   6. only with --dev: also installs shellcheck, git, make and clang from the
+#      same repositories, and bats-core (not packaged for Termux) from its
+#      upstream Git tag, verified against a pinned commit, into ~/.local, so
+#      `make check` can run on the device
 #
 # What it never does: install Android apps, create or copy SSH keys, edit
 # ~/.ssh, touch any host, open ports, or run outside Termux.
@@ -27,6 +31,12 @@ BEGIN_MARK='# >>> dotfiles-termux >>>'
 END_MARK='# <<< dotfiles-termux <<<'
 BACKUP_SUFFIX='.dotfiles-termux.bak'
 PACKAGES='zsh openssh termux-api jq python'
+# --dev only: what `make check` needs. bats-core has no Termux package, so it
+# comes from a pinned upstream tag whose commit must match before installing.
+DEV_PACKAGES='shellcheck git make clang'
+BATS_REPO=https://github.com/bats-core/bats-core.git
+BATS_TAG=v1.10.0
+BATS_COMMIT=f7defb94362f2053a3e73d13086a167448ea9133
 
 EX_OK=0
 EX_FAIL=1
@@ -34,15 +44,18 @@ EX_USAGE=2
 EX_NOT_TERMUX=3
 
 dry_run=0
+dev=0
 work=
 skipped=0
 shell_failed=0
 
 usage() {
   cat <<'USAGE'
-usage: sh bootstrap.sh [--dry-run]
+usage: sh bootstrap.sh [--dry-run] [--dev]
 
 Termux-only device setup. --dry-run prints what would change and changes nothing.
+--dev also installs the check tools (shellcheck, git, make, clang, and bats
+from its pinned upstream tag into ~/.local) so `make check` runs on the device.
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not running inside Termux (nothing was touched).
 USAGE
 }
@@ -93,14 +106,16 @@ fingerprint() {
 }
 
 step_packages() {
+  wanted=$PACKAGES
+  [ "$dev" -eq 0 ] || wanted="$PACKAGES $DEV_PACKAGES"
   set --
-  for pkg_name in $PACKAGES; do
+  for pkg_name in $wanted; do
     if ! dpkg -s "$pkg_name" 2>/dev/null | grep -q '^Status: install ok installed'; then
       set -- "$@" "$pkg_name"
     fi
   done
   if [ $# -eq 0 ]; then
-    note "packages already installed: $PACKAGES"
+    note "packages already installed: $wanted"
     return 0
   fi
   act "installing packages: $*" pkg install -y "$@" || die "$EX_FAIL" "pkg install failed"
@@ -114,6 +129,39 @@ step_python() {
   python3 -I -c 'import sys; sys.exit(0 if sys.version_info.major == 3 else 1)' >/dev/null 2>&1 ||
     die "$EX_FAIL" "python3 is missing or unusable after package setup; repair the Termux python package and PATH, then rerun sh bootstrap.sh"
   note "python3 is ready"
+}
+
+# step_bats: --dev only. Installs bats-core from BATS_TAG into ~/.local after
+# checking the tag resolves to BATS_COMMIT. An existing ~/.local/bin/bats is
+# kept: reported when it is the pinned version, otherwise left alone.
+step_bats() {
+  [ "$dev" -eq 1 ] || return 0
+  bats_bin=$HOME/.local/bin/bats
+  if [ -e "$bats_bin" ] || [ -L "$bats_bin" ]; then
+    if [ "$("$bats_bin" --version 2>/dev/null)" = "Bats ${BATS_TAG#v}" ]; then
+      note "bats ${BATS_TAG#v} is already installed at $bats_bin"
+    else
+      warn "$bats_bin exists and is not Bats ${BATS_TAG#v}; leaving it alone"
+      skipped=$((skipped + 1))
+    fi
+    return 0
+  fi
+  if [ "$dry_run" -eq 1 ]; then
+    say "[dry-run] would install bats $BATS_TAG (commit $BATS_COMMIT) from $BATS_REPO into $HOME/.local"
+    return 0
+  fi
+  command -v git >/dev/null 2>&1 || die "$EX_FAIL" "git is missing after package setup; bats was not installed"
+  command -v bash >/dev/null 2>&1 || die "$EX_FAIL" "bash is missing; bats was not installed"
+  say "fetching bats $BATS_TAG from $BATS_REPO"
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$BATS_TAG" "$BATS_REPO" "$work/bats-core" ||
+    die "$EX_FAIL" "could not fetch bats $BATS_TAG; nothing was installed"
+  bats_head=$(git -C "$work/bats-core" rev-parse HEAD) ||
+    die "$EX_FAIL" "could not read the fetched bats commit; nothing was installed"
+  [ "$bats_head" = "$BATS_COMMIT" ] ||
+    die "$EX_FAIL" "bats $BATS_TAG resolved to commit $bats_head, expected $BATS_COMMIT; nothing was installed"
+  bash "$work/bats-core/install.sh" "$HOME/.local" >/dev/null ||
+    die "$EX_FAIL" "installing bats into $HOME/.local failed"
+  say "installed bats ${BATS_TAG#v} at $bats_bin"
 }
 
 step_login_shell() {
@@ -325,11 +373,16 @@ Manual steps this script cannot do (see README.md and docs/tracer.md):
     (docs/profiles.md; the add-ons they need are installed by hand).
   - Run the on-device tracer in docs/tracer.md and record the results.
 NEXT
+  if [ "$dev" -eq 1 ]; then
+    # shellcheck disable=SC2016 # literal command for the user to type
+    printf '  - Run the source checks: PATH="$HOME/.local/bin:$PATH" make check\n'
+  fi
 }
 
 for arg in "$@"; do
   case $arg in
     --dry-run) dry_run=1 ;;
+    --dev) dev=1 ;;
     -h | --help) usage; exit "$EX_OK" ;;
     *) usage >&2; exit "$EX_USAGE" ;;
   esac
@@ -353,6 +406,7 @@ trap 'exit 130' INT TERM
 [ "$dry_run" -eq 0 ] || say "[dry-run] no changes will be made"
 step_packages
 step_python
+step_bats
 step_login_shell
 step_zshrc
 step_properties
