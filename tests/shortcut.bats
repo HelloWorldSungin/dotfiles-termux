@@ -40,7 +40,7 @@ widget() {
 @test "list shows every shortcut with its capability and install state" {
   sc list
   [ "$status" -eq 0 ]
-  for id in status attach clip-show tunnel-list tunnel-add tunnel-delete note; do
+  for id in status attach clip-show tunnel-list tunnel-add tunnel-delete lavish-open lavish-close note; do
     [[ $output == *"$id "* ]]
   done
   [[ $output == *"tunnel-list"*"needs fm port"* ]]
@@ -210,6 +210,33 @@ widget() {
 
 # --- tunnel shortcuts: capability gate and composition --------------------
 
+@test "the Lavish shortcuts compose exactly fm port add lavish 14387 4387 and delete lavish" {
+  make_root "$ROOT" port
+  sc install lavish-open
+  [ "$status" -eq 0 ]
+  sc install lavish-close
+  [ "$status" -eq 0 ]
+  widget lavish-open
+  [ "$status" -eq 0 ]
+  [ "$output" = 'fake fm port: add lavish 14387 4387' ]
+  widget lavish-close
+  [ "$status" -eq 0 ]
+  [ "$output" = 'fake fm port: delete lavish' ]
+  [ "$(ssh_calls)" -eq 0 ]
+}
+
+@test "the Lavish shortcuts are refused while fm port is not installed" {
+  for id in lavish-open lavish-close; do
+    sc install "$id"
+    [ "$status" -eq 6 ]
+    sc run "$id"
+    [ "$status" -eq 6 ]
+    [[ $output == *"nothing was run"* ]]
+  done
+  [ ! -e "$SC" ]
+  [ "$(count_calls 'fm-port')" -eq 0 ]
+}
+
 @test "tunnel shortcuts are refused while fm port is not installed, with nothing run" {
   # A decoy fm-port on PATH must never be what a shortcut falls through to.
   printf '#!/bin/sh\necho "decoy fm-port $*" >>"$FAKE_LOG"\n' >"$FIXTURES/fm-port"
@@ -292,7 +319,7 @@ widget() {
 
 @test "option-like, empty or surplus tunnel arguments never reach fm port" {
   make_root "$ROOT" port
-  for args in "tunnel-add -x 1 2" "tunnel-add a -1 2" "tunnel-add a 1 --2" "tunnel-add '' 1 2" "tunnel-add a 1" "tunnel-add a 1 2 3" "tunnel-delete -f" "tunnel-delete a b" "tunnel-list x" "status x" "clip-show x" "note x"; do
+  for args in "tunnel-add -x 1 2" "tunnel-add a -1 2" "tunnel-add a 1 --2" "tunnel-add '' 1 2" "tunnel-add a 1" "tunnel-add a 1 2 3" "tunnel-delete -f" "tunnel-delete a b" "tunnel-list x" "status x" "clip-show x" "lavish-open x" "lavish-close lavish" "note x"; do
     eval "set -- $args"
     sc run "$@"
     [ "$status" -eq 2 ] || { echo "accepted: $args"; return 1; }

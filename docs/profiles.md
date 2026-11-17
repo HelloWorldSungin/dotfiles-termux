@@ -55,6 +55,8 @@ The preset lives in the same marked block `bootstrap.sh` uses in `~/.termux/term
 | `tunnel-list` | `fm port list` | `fm port` |
 | `tunnel-add` | `fm port add NAME LOCAL_PORT REMOTE_PORT`, asking for the three values on a terminal | `fm port` |
 | `tunnel-delete` | `fm port delete NAME`, asking for the name on a terminal | `fm port` |
+| `lavish-open` | `fm port add lavish 14387 4387` (host Lavish at `http://127.0.0.1:14387` in Chrome) | `fm port` |
+| `lavish-close` | `fm port delete lavish` | `fm port` |
 | `note` (`fm-note`) | `fm note --upload`: dictate, keep locally, upload to `FM_UPLOAD_DIR` | `fm note` (and the Termux:API app) |
 
 - **Capability gate.** A shortcut is available only when its `libexec/fm-<command>` file exists in the checkout (never a `PATH` lookup). `install` refuses an unavailable one, and an already-installed script refuses at run time with exit `6` before anything runs.
