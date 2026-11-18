@@ -1,0 +1,293 @@
+# shellcheck shell=sh
+# fm boot: an attended boot-time handoff through Termux:Boot.
+#
+#   fm boot status            is the boot script installed?
+#   fm boot install           write ~/.termux/boot/fm-boot (explicit; nothing else creates it)
+#   fm boot remove            remove it again (only if fm wrote it and nobody edited it)
+#   fm boot notify            what the boot script runs: post one notification, nothing else
+#   fm boot connect           what the notification's Connect button runs
+#
+# Attendance is structural. Termux:Boot runs its scripts after the first unlock,
+# when a recent-unlock Keystore window would already be open, so the boot script
+# itself must never use a credential: `notify` never calls ssh, termux-keystore,
+# termux-fingerprint or termux-wake-lock, starts no tunnel and no loop. Only a tap
+# on Connect runs `connect`: a fingerprint presence check (a confirmation against
+# a stray tap, not a security boundary), then `fm status`, then the Lavish tunnel
+# (`fm port add lavish 14387 4387`). The notification is replaced with the outcome
+# and a Retry button. Nothing retries by itself and no wake lock is taken.
+#
+# Ownership follows fm shortcut: the script is ours only when its second line
+# carries our marker and a checksum of the rest; anything else in the way is
+# refused (exit 7), never replaced or removed.
+
+set -u
+. "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
+
+B_MARK='# dotfiles-termux boot: fm-boot '
+B_NOTIFY_ID=fm-boot
+# The one fixed tunnel Connect opens: name, device port, host port.
+B_LAVISH_NAME=lavish B_LAVISH_LOCAL=14387 B_LAVISH_REMOTE=4387
+B_UNLOCK_TEXT='lock and unlock the phone, then retry'
+
+b_usage() {
+  cat <<'USAGE'
+usage: fm boot status
+       fm boot install
+       fm boot remove
+       fm boot notify
+       fm boot connect
+
+Attended boot handoff. install writes one Termux:Boot script that only posts a
+notification after the phone boots; nothing connects until you tap Connect,
+which asks for your fingerprint, runs fm status, then opens the Lavish tunnel.
+install and remove only touch the script this command wrote and you did not
+edit (exit 7 otherwise). See docs/interfaces.md#fm-boot.
+USAGE
+}
+
+b_quote() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+b_tmp=
+trap 'rm -f "${b_tmp:-}"' EXIT
+trap 'exit 130' INT TERM
+
+b_dir() { printf '%s/.termux/boot' "${HOME:?HOME is not set}"; }
+b_path() { printf '%s/fm-boot' "$(b_dir)"; }
+
+b_sum() {
+  cksum | {
+    read -r b_crc b_size _
+    printf '%s %s' "$b_crc" "$b_size"
+  }
+}
+
+# b_body: every line of the boot script except the marker line.
+b_body() {
+  printf '#!%s/bin/sh\n' "$PREFIX"
+  printf '# Managed by fm boot; remove it with: fm boot remove\n'
+  printf '# Posts one notification. It never connects or uses a credential.\n'
+  printf 'PREFIX=%s exec %s %s boot notify\n' "$(b_quote "$PREFIX")" "$(b_quote "$PREFIX/bin/sh")" "$(b_quote "$FM_ROOT/bin/fm")"
+}
+
+b_render() {
+  b_b=$(b_body)
+  b_crc=$(printf '%s\n' "$b_b" | b_sum)
+  printf '%s\n' "$b_b" | sed -n 1p
+  printf '%s%s\n' "$B_MARK" "$b_crc"
+  printf '%s\n' "$b_b" | sed 1d
+}
+
+# b_state: sets b_st to missing | installed | stale | edited | foreign
+# (the same meanings as fm shortcut's states).
+b_state() {
+  b_p=$(b_path)
+  if [ -L "$b_p" ]; then b_st=foreign; return 0; fi
+  if [ ! -e "$b_p" ]; then b_st=missing; return 0; fi
+  if [ ! -f "$b_p" ] || [ ! -r "$b_p" ]; then b_st=foreign; return 0; fi
+  b_m=$(sed -n 2p "$b_p")
+  case $b_m in
+    "$B_MARK"*)
+      b_rec=${b_m#"$B_MARK"}
+      b_have=$(sed 2d "$b_p" | b_sum)
+      if [ "$b_rec" != "$b_have" ]; then b_st=edited; return 0; fi
+      if [ "$(cat "$b_p")" = "$(b_render)" ]; then b_st=installed; else b_st=stale; fi ;;
+    '# dotfiles-termux boot:'*) b_st=edited ;;
+    *) b_st=foreign ;;
+  esac
+}
+
+b_need_termux() {
+  fm_is_termux || fm_die "$FM_E_UNSUPPORTED" "fm boot only runs inside Termux on Android (nothing was changed)"
+  case $PREFIX in
+    *[[:space:]]*) fm_die "$FM_E_UNSUPPORTED" "PREFIX contains whitespace and cannot be used in a script interpreter line (nothing was changed)" ;;
+  esac
+}
+
+# b_check_dirs: ~/.termux and ~/.termux/boot must be plain directories (or absent).
+b_check_dirs() {
+  for b_d in "$HOME/.termux" "$(b_dir)"; do
+    if [ -L "$b_d" ]; then
+      fm_die "$FM_E_REFUSED" "$b_d is a symlink; fm will not write through it. Nothing was changed"
+    fi
+    if [ -e "$b_d" ] && [ ! -d "$b_d" ]; then
+      fm_die "$FM_E_REFUSED" "$b_d exists and is not a directory. Nothing was changed"
+    fi
+  done
+}
+
+b_do_status() {
+  b_d=$(b_dir)
+  if [ -L "$b_d" ] || { [ -e "$b_d" ] && [ ! -d "$b_d" ]; }; then
+    b_st=blocked
+  else
+    b_state
+  fi
+  printf 'boot script %s: %s\n' "$(b_path)" "$b_st"
+  case $b_st in
+    installed) printf 'after the next boot (and first unlock) Termux:Boot posts the Connect notification\n' ;;
+    missing) printf 'nothing runs at boot; enable it with: fm boot install\n' ;;
+    blocked) printf 'fm: %s is a symlink or not a directory; install and remove will refuse\n' "$b_d" >&2 ;;
+  esac
+}
+
+b_do_install() {
+  b_need_termux
+  b_check_dirs
+  b_state
+  case $b_st in
+    foreign) fm_die "$FM_E_REFUSED" "$(b_path) exists and was not written by fm boot; fm will not replace it. Nothing was changed" ;;
+    edited) fm_die "$FM_E_REFUSED" "$(b_path) was edited after fm wrote it; fm will not discard your edit. Move or delete it, then retry. Nothing was changed" ;;
+    installed)
+      printf 'fm boot: fm-boot is already installed\n'
+      return 0 ;;
+  esac
+  for b_d in "$HOME/.termux" "$(b_dir)"; do
+    if [ ! -d "$b_d" ]; then
+      (umask 077 && mkdir "$b_d") || fm_die "$FM_E_FAIL" "cannot create $b_d"
+    fi
+  done
+  b_tmp=$(umask 077 && mktemp "$(b_dir)/.fm-boot.XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temporary file in $(b_dir)"
+  if b_render >"$b_tmp" && chmod 700 "$b_tmp" && mv "$b_tmp" "$(b_path)"; then
+    b_tmp=
+    if [ "$b_st" = stale ]; then b_verb=refreshed; else b_verb=installed; fi
+    printf 'fm boot: %s %s\n' "$b_verb" "$(b_path)"
+    printf 'fm boot: after the next boot it only posts a notification; tap Connect to connect. Undo with: fm boot remove\n'
+  else
+    fm_die "$FM_E_FAIL" "could not write $(b_path)"
+  fi
+}
+
+b_do_remove() {
+  b_need_termux
+  b_check_dirs
+  b_state
+  case $b_st in
+    foreign) fm_die "$FM_E_REFUSED" "$(b_path) was not written by fm boot; fm will not remove it. Nothing was changed" ;;
+    edited) fm_die "$FM_E_REFUSED" "$(b_path) was edited after fm wrote it; fm will not remove your edit. Delete it yourself. Nothing was changed" ;;
+    missing)
+      printf 'fm boot: fm-boot is not installed\n'
+      return 0 ;;
+  esac
+  rm -f "$(b_path)" || fm_die "$FM_E_FAIL" "could not remove $(b_path)"
+  printf 'fm boot: removed %s\n' "$(b_path)"
+}
+
+# Notification actions run through `sh -c` in a fresh environment without the
+# shell's PATH, so they name absolute paths and put Termux's bin first.
+b_action_connect() {
+  # shellcheck disable=SC2016 # "$PATH" is literal text for the action's shell
+  printf 'PREFIX=%s PATH=%s:"$PATH" exec %s %s boot connect' \
+    "$(b_quote "$PREFIX")" "$(b_quote "$PREFIX/bin")" "$(b_quote "$PREFIX/bin/sh")" "$(b_quote "$FM_ROOT/bin/fm")"
+}
+
+b_action_dismiss() {
+  printf 'exec %s %s' "$(b_quote "$PREFIX/bin/termux-notification-remove")" "$B_NOTIFY_ID"
+}
+
+# b_post TITLE CONTENT [retry]: post or replace the one fm boot notification,
+# with Connect (or Retry) and Dismiss buttons.
+b_post() {
+  if [ "${3:-}" = retry ]; then b_btn=Retry; else b_btn=Connect; fi
+  termux-notification --id "$B_NOTIFY_ID" --title "$1" --content "$2" \
+    --button1 "$b_btn" --button1-action "$(b_action_connect)" \
+    --button2 Dismiss --button2-action "$(b_action_dismiss)"
+}
+
+# b_done TITLE CONTENT: post a final notification without a Retry button.
+b_done() {
+  termux-notification --id "$B_NOTIFY_ID" --title "$1" --content "$2" \
+    --button1 Dismiss --button1-action "$(b_action_dismiss)"
+}
+
+# notify and connect run from Termux:Boot and notification actions, whose
+# environment is not a login shell's; the generated commands pass PREFIX.
+b_need_prefix() {
+  case ${PREFIX:-} in
+    */com.termux/files/usr) ;;
+    *) fm_die "$FM_E_UNSUPPORTED" "fm boot $1 needs Termux's PREFIX (it is run by Termux:Boot or the notification)" ;;
+  esac
+}
+
+b_do_notify() {
+  b_need_prefix notify
+  fm_require_cmd termux-notification "Termux: pkg install termux-api, and install the Termux:API app"
+  b_post 'CT110' 'Tap Connect when you are ready: fingerprint, then fm status and the Lavish tunnel. Nothing connects until you tap.' ||
+    fm_die "$FM_E_FAIL" "could not post the boot notification"
+  printf 'fm boot: posted the Connect notification; nothing was connected\n'
+}
+
+# b_fail CODE TITLE CONTENT: report on stdout, replace the notification with a
+# Retry button, exit CODE.
+b_fail() {
+  printf 'fm boot: %s: %s\n' "$2" "$3" >&2
+  b_post "$2" "$3" retry || printf 'fm: could not update the boot notification\n' >&2
+  exit "$1"
+}
+
+b_do_connect() {
+  b_need_prefix connect
+  fm_require_cmd termux-notification "Termux: pkg install termux-api, and install the Termux:API app"
+  fm_require_cmd termux-fingerprint "Termux: pkg install termux-api, and install the Termux:API app"
+  fm_require_cmd jq "Termux: pkg install jq"
+
+  # 1. Presence confirmation. A UI check against a stray tap only: the Keystore
+  # unlock window, not this answer, is what guards the key.
+  b_fp=$(fm_run_api termux-fingerprint -t 'Connect to CT110' -d 'fm status, then the Lavish tunnel' -c Cancel 2>/dev/null)
+  b_fp_rc=$?
+  if [ "$b_fp_rc" -eq 124 ]; then
+    b_fail "$FM_E_DEP" 'CT110: not connected' 'The fingerprint prompt timed out; nothing was connected.'
+  fi
+  if ! printf '%s' "$b_fp" | jq -e -s 'length == 1 and (.[0] | type == "object") and .[0].auth_result == "AUTH_RESULT_SUCCESS"' >/dev/null 2>&1; then
+    b_fail "$FM_E_FAIL" 'CT110: not connected' 'Fingerprint not confirmed; nothing was connected.'
+  fi
+
+  # 2. The route and session, through fm itself (same route contract).
+  b_out=$(sh "$FM_ROOT/bin/fm" status 2>&1)
+  b_rc=$?
+  printf '%s\n' "$b_out"
+  case $b_rc in
+    0) ;;
+    "$FM_E_CONNECT")
+      case $b_out in
+        *"$B_UNLOCK_TEXT"*) b_fail "$b_rc" 'CT110: unlock needed' 'The device key needs a recent unlock: lock and unlock the phone, then tap Retry.' ;;
+        *) b_fail "$b_rc" 'CT110 unreachable' 'Is Twingate connected? Then tap Retry.' ;;
+      esac ;;
+    "$FM_E_REMOTE") b_fail "$b_rc" 'CT110: session not running' 'The Herdr session is not running; fm never starts one. Tap Retry once it runs.' ;;
+    *) b_fail "$b_rc" 'CT110: status failed' "fm status exited $b_rc; see fm status in Termux." ;;
+  esac
+
+  # 3. The Lavish tunnel, reported separately from the successful status.
+  if [ ! -f "$FM_ROOT/libexec/fm-port" ]; then
+    b_done 'CT110 connected' 'Session running. This checkout has no fm port, so no Lavish tunnel was opened.' || true
+    exit 0
+  fi
+  b_out=$(sh "$FM_ROOT/bin/fm" port add "$B_LAVISH_NAME" "$B_LAVISH_LOCAL" "$B_LAVISH_REMOTE" 2>&1)
+  b_rc=$?
+  printf '%s\n' "$b_out"
+  if [ "$b_rc" -ne 0 ]; then
+    b_first=$(printf '%s\n' "$b_out" | sed -n 1p)
+    b_fail "$b_rc" 'CT110 running, Lavish not opened' "fm port add exited $b_rc: $b_first"
+  fi
+  b_done 'CT110 connected' "Session running. Lavish: http://127.0.0.1:$B_LAVISH_LOCAL (close with: fm port delete $B_LAVISH_NAME)" ||
+    printf 'fm: could not update the boot notification\n' >&2
+  exit 0
+}
+
+[ $# -ge 1 ] || { b_usage >&2; exit "$FM_E_USAGE"; }
+b_cmd=$1
+shift
+case $b_cmd in
+  status | install | remove | notify | connect)
+    [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "fm boot $b_cmd takes no arguments"
+    case $b_cmd in
+      status) b_do_status ;;
+      install) b_do_install ;;
+      remove) b_do_remove ;;
+      notify) b_do_notify ;;
+      connect) b_do_connect ;;
+    esac ;;
+  help | -h | --help) b_usage ;;
+  *) b_usage >&2; fm_die "$FM_E_USAGE" "unknown boot command '$b_cmd'" ;;
+esac

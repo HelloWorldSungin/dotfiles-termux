@@ -22,7 +22,7 @@ A new command is a new `libexec/fm-<name>` file whose name matches `[a-z-]+`. Re
 - Never start, create, stop or restart a Herdr session or server. `fm_session_check` is read-only status and cannot authorize a launch-or-attach command; the only attach command fm ever sends is `attach-existing` with an explicit session name and instance id (see below). `herdr session attach` and a bare `herdr` launch can both start a session and are never sent by fm.
 - No reverse SSH. The only listeners fm ever creates are `fm port`'s explicit loopback forwards (bind `127.0.0.1` only); no other slice adds a listener, and fm owns no daemon beyond the SSH master processes it can positively attribute and stop (see `fm port`).
 - Tests extend `tests/fixtures/bin/ssh` (fake) and add a bats file. A slice's tests must run with no network and no real credentials.
-- Local configuration that fm writes (`fm profile`, `fm shortcut`) is owned, not assumed: fm touches only the marked block or the script it can prove it wrote and that nobody edited, refuses (exit 7, nothing changed) rather than override an unmanaged setting or file, offers no force option, and has no restore or snapshot command. Writers refuse outside Termux (exit 6).
+- Local configuration that fm writes (`fm profile`, `fm shortcut`, `fm boot`) is owned, not assumed: fm touches only the marked block or the script it can prove it wrote and that nobody edited, refuses (exit 7, nothing changed) rather than override an unmanaged setting or file, offers no force option, and has no restore or snapshot command. Writers refuse outside Termux (exit 6).
 - A shortcut composes only fm commands whose `libexec/fm-<name>` file exists in the checkout. It never calls `ssh` itself, never starts or creates a session, and refuses (exit 6, nothing run) when its command is missing. A new fm command that should get a shortcut adds one entry to `fm shortcut` and tests for both the available and the missing case; a command that is not in the checkout is never guessed at.
 
 ## Configuration keys
@@ -61,6 +61,29 @@ Optional, and off unless the device config sets `FM_KEY_KEYSTORE_ALIAS`. The dev
 - **No signals, no scans.** fm never kills by pid (a recorded pid may be reused) and never pgrep/pkill/port-scans. `delete` stops a master only after `ssh -O check` confirmed a live master whose reported pid matches the recorded one; a mismatch, a missing record or an unrecognized answer is refused with nothing touched. A missing socket or an explicit connection-refused response permits stale-state removal. Other failed checks preserve state as uncertain. After an exit request, removal requires a check confirming the master is down. A startup with an unrecognized or unavailable master preserves recovery state; a PID-recording failure stops the just-verified master before removing state, or keeps state if cleanup is uncertain. A local port held by anything else is a reported failure, never a takeover.
 - **Conflicts and reconnect.** `add` refuses every existing live tunnel because its complete original route cannot be verified; explicitly `fm port delete NAME` before adding the desired route, even when ports match. It refuses a local port already bound by another live fm tunnel and reconnects over its own confirmed dead state. Add/delete transactions hold an exclusive directory lock at `fm/ports/.lock` from inspection through cleanup; concurrent mutations fail without touching tunnel state. After an interrupted transaction, inspect it before manually removing a leftover lock. New control paths must be at most 90 bytes, leaving room for OpenSSH's dot and 16-character creation suffix within Linux's 107-byte pathname limit; use a shorter `XDG_STATE_HOME` if refused. Resolved state paths containing `%` or `$`, or starting with `~`, are refused by add, list and delete before accessing state or transport because OpenSSH expands control paths. This applies to both `XDG_STATE_HOME` and the fallback under `HOME`. Directory scans ignore entries whose names do not satisfy the tunnel-name grammar.
 - **Exit codes.** 0 success; 1 a state conflict (any existing live tunnel, transaction lock conflict, port already tunneled by fm, unowned/unrecognized master, state that cannot be created or recorded); 2 usage, validation, missing config/route, unknown NAME on delete, unreadable state; 4 ssh failed to establish the tunnel (including a bind refused by an existing listener); 5 ssh not installed.
+
+## fm boot
+
+`fm boot status|install|remove|notify|connect` is the attended boot handoff through Termux:Boot. Nothing installs it implicitly, and bootstrap never creates `~/.termux/boot`. Design: `docs/design-biometric-boot.md` (design PR #13).
+
+- **Install and remove.** `install` writes exactly one script, `~/.termux/boot/fm-boot`. It is mode 0700, its directories are created mode 700, and its last line is `PREFIX='…' exec '$PREFIX/bin/sh' '<checkout>/bin/fm' boot notify`. Ownership follows `fm shortcut`: marker plus checksum on line 2, and `stale` scripts from another checkout are refreshed. Edited or foreign files, symlinks, and a symlinked or non-directory `~/.termux` or `~/.termux/boot` are refused (exit 7, nothing changed). Install and remove refuse outside Termux, or with a whitespace `PREFIX` (exit 6). `status` only reads.
+- **The boot run never uses a credential.** `notify` posts one notification (id `fm-boot`) with **Connect** and **Dismiss** buttons. It makes no `ssh`, `termux-keystore`, `termux-fingerprint` or `termux-wake-lock` call, and starts no tunnel, retry or loop. Termux:Boot runs after the first unlock, when a Keystore unlock window may already be open, so attendance rests on this, and the tests enforce it.
+- **Connect** (`fm boot connect`, the button's action):
+  1. `termux-fingerprint`. Anything but exactly one JSON object with `auth_result` `AUTH_RESULT_SUCCESS` stops with nothing connected (exit 1; timeout exit 5). This is a presence confirmation against a stray tap, not a security boundary.
+  2. `fm status`.
+  3. `fm port add lavish 14387 4387`, if the checkout has `fm port`.
+  
+  The notification is replaced with the outcome:
+  - connected, with the Lavish URL;
+  - unreachable, so check Twingate (exit 4);
+  - unlock needed (exit 4, when status reports the askpass helper's unlock hint);
+  - session not running (exit 3);
+  - Lavish not opened, reported separately with `fm port add`'s exit code.
+  
+  Failures carry a **Retry** button that runs Connect again, and only when tapped. No wake lock is taken; a tunnel Android drops shows `down` in `fm port list`.
+- **Notification actions** run `sh -c` in a fresh environment, so they name absolute paths and set `PREFIX` and `PATH="$PREFIX/bin:$PATH"` themselves. `notify` and `connect` refuse without a Termux `PREFIX` (exit 6), and need the Termux:API commands they use (exit 5).
+- **Disable:** Dismiss the notification, `fm boot remove`, or disable the Termux:Boot app. Close an opened tunnel with `fm port delete lavish`.
+- Tests: `tests/boot.bats`, which runs the installed script and "taps" the recorded button actions against fake ssh, `termux-notification` and `termux-fingerprint`. Real Termux:Boot delivery, lock-screen taps and the Android notification UI are NOT RUN.
 
 ## Exit codes
 

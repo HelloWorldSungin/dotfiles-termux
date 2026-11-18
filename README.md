@@ -85,6 +85,7 @@ fm config   print the resolved configuration (no network)
 fm port     add|list|delete loopback-only SSH tunnels to host dev ports
 fm profile  list|show|status|apply|reset an explicit Termux preset (Fold cover, DeX, tablet)
 fm shortcut list|install|remove|run Termux:Widget shortcuts for fm actions
+fm boot     status|install|remove the attended boot notification; Connect runs status + Lavish
 ```
 
 Configuration is `KEY=VALUE` lines, parsed (never sourced). See the [configuration reference](docs/interfaces.md#configuration-keys) for per-command requirements, environment overrides and validation, and the [exit-code reference](docs/interfaces.md#exit-codes) for command outcomes.
@@ -98,6 +99,10 @@ Configuration is `KEY=VALUE` lines, parsed (never sourced). See the [configurati
 ### Device profiles and shortcuts
 
 `fm profile apply fold-cover|fold-dex|tablet` selects a documented Termux preset on purpose; nothing detects hardware or applies one for you. It writes only the marked block in `~/.termux/termux.properties`, refuses to override an option you set yourself or to discard an edit you made inside the block, and `fm profile reset` takes the block out again. `fm shortcut install ID` writes Termux:Widget scripts that run `fm status`, `fm attach` (exact-instance only, with unsupported hosts refused), `fm clip get`, and the `fm port` tunnel commands; a shortcut whose fm command is missing refuses. Ctrl+C and Ctrl+V stay the terminal's literal keys, and Android clipboard actions are separate. Presets, ownership rules, attended prerequisites and the per-device checklist: [docs/profiles.md](docs/profiles.md).
+
+### Attended boot (`fm boot`; real device behavior NOT RUN)
+
+`fm boot install` writes one owned Termux:Boot script, `~/.termux/boot/fm-boot`, and nothing else ever creates it. After the phone boots and you unlock it, the script only posts a **Connect / Dismiss** notification. It never connects or uses a credential. Tapping **Connect** asks for your fingerprint (a presence check, not a security boundary), runs `fm status`, then opens the Lavish tunnel (`http://127.0.0.1:14387`). The notification then shows the outcome, with **Retry** on failure, for example when Twingate is not connected yet. Nothing retries by itself and no wake lock is taken. `fm boot remove` takes the script out. Installing Termux:Boot and enabling the script on the device are yours to do. See [the boot reference](docs/interfaces.md#fm-boot).
 
 ### Attach safety boundary
 
