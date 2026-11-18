@@ -30,6 +30,7 @@
 # OpenSSH would; a refused or failed answer is an authentication failure (255).
 if [ -n "${SSH_ASKPASS_REQUIRE:-}${SSH_ASKPASS:-}" ]; then
   printf 'askpass-env|%s|%s\n' "${SSH_ASKPASS:-}" "${SSH_ASKPASS_REQUIRE:-}" >>"$FAKE_LOG"
+  printf 'askpass-preload|%s\n' "${LD_PRELOAD:-}" >>"$FAKE_LOG"
 fi
 # A control request (-O) talks to an existing master and never authenticates,
 # so only connecting calls ask.

@@ -55,6 +55,8 @@ Through Termux:API, the strongest property available is **"the phone was unlocke
 
 `termux-fingerprint` alone is a **presence confirmation**, not a security boundary. Any process running as the Termux user can skip the call or ignore its answer.
 
+A successful scan does have one real effect (spike S8): like a screen unlock, it sends the Keystore an authentication token from the fingerprint hardware, so it reopens the key's unlock window. `fm-askpass` uses this: when the window has closed, it shows a fingerprint dialog and signs once more (see [the askpass helper](#the-askpass-helper-bin-fm-askpass)). The security property stays the same, "a strong biometric or an unlock within the last N seconds", and the hardware enforces it, not the dialog's answer.
+
 ## Threat model
 
 Termux and Termux:API share one Android user id, so anything running in Termux can ask Termux:API to sign.
@@ -108,6 +110,7 @@ OpenSSH runs `$SSH_ASKPASS PROMPT` when `SSH_ASKPASS_REQUIRE=force`. In that mod
 - It **refuses every other prompt**, including host-key `yes/no`, a different key path and keyboard-interactive or password prompts. It exits nonzero with no output, so ssh fails rather than accepting a new host key or sending anything.
 - It writes nothing to disk. The signature is piped directly into the hash, uses no temp files, and is never logged.
 - When the unlock window has expired (`UserNotAuthenticatedException`), or Termux:API is missing or times out, it prints `fm: unlock the phone, then retry` to stderr and exits nonzero. ssh then fails authentication, and fm keeps its existing exit mapping.
+- **Fingerprint retry (added after spike S8):** before giving up on a refused signature, it shows one `termux-fingerprint` dialog (60 s) and, on `AUTH_RESULT_SUCCESS`, signs once more. A cancelled, failed or timed-out scan keeps the refusal and starts the cooldown, so a retry burst shows one dialog. Without `termux-fingerprint` or `jq`, it refuses as before.
 
 ### Where it plugs in
 
@@ -214,6 +217,7 @@ Re-encrypting in place (`ssh-keygen -p`) avoids the host change, but the old une
 | S5 (**passed**) | Twingate disconnected, tap Connect | Exit 4 path and notification text |
 | S6 (optional) | `pkg install tergent` and a throwaway keystore key; `ssh-keygen -D` | Whether option C1 is viable here |
 | S7 | After the real key switch, run the Herdr wrapper | Herdr's ssh inherits `SSH_ASKPASS` and connects |
+| S8 (**passed**) | With the real `-u 300` key and the window closed: sign, `termux-fingerprint`, sign | Whether a fingerprint scan reopens the window without a lock and unlock |
 
 Then rerun the existing device checks that use the route (tracer E1, H1-H5; profiles S1, S2, S4) with the new key.
 
@@ -236,6 +240,8 @@ Then rerun the existing device checks that use the route (tracer E1, H1-H5; prof
 **Finding: refused signatures post error notifications.** Each refused `sign` makes Termux:API post the error notification above. A connection attempted outside the window therefore shows one such notification. Something that retries, like the 3 s spike loop or a reconnecting Herdr, piles them up. The mitigations, decided 2026-11-18:
 1. You turn off **Termux → Settings → Termux → Debugging → Logging → "Plugin Error Notifications"**. Termux:API checks this Termux preference (`plugin_error_notifications_enabled`, default on) before posting. Errors are still logged. It silences error notifications from every Termux plugin, not only the keystore.
 2. `fm-askpass` gets a short cooldown: right after a refusal it refuses again without calling the Keystore, so a burst of retries makes at most one request.
+
+**S8 passed: a fingerprint scan reopens the window.** With the real key `fm-ct110` (`-u 300`) and the phone left unlocked and idle for more than 300 s, a sign returned 0 bytes. Then `termux-fingerprint` returned `AUTH_RESULT_SUCCESS`, and a sign 1 s later returned the full 384 bytes. No lock or unlock happened in between. One caveat: a first attempt started from a detached background job never showed its dialog and timed out after 60 s. Run from a foreground terminal, the dialog appeared. fm commands, widgets and boot Connect (S5) run where the dialog shows.
 
 ## Approval checklist
 

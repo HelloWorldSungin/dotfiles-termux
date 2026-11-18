@@ -22,6 +22,13 @@
 # FM_ASKPASS_COOLDOWN seconds, refuses again without asking the Keystore.
 # A successful signature removes the record.
 #
+# Fingerprint retry: when the Keystore refuses (the unlock window has closed),
+# the helper shows a termux-fingerprint dialog and, on success, signs once more.
+# A strong-biometric scan reopens the Keystore key's unlock window just as a
+# screen unlock does (spike S8), so no lock and unlock is needed. Without
+# termux-fingerprint or jq, or when the scan is cancelled, fails or times out,
+# the refusal stands and starts the cooldown, so a retry burst shows one dialog.
+#
 # Exit: 0 passphrase printed; 1 refused prompt or Keystore refusal;
 # 2 usage or configuration; 5 termux-keystore or a hash tool missing.
 
@@ -47,6 +54,7 @@ export FM_ROOT
 FM_ASKPASS_CHALLENGE_VERSION=v1
 FM_ASKPASS_MIN_SIG_HEX=512 # a 2048-bit RSA signature is 256 bytes
 FM_ASKPASS_COOLDOWN=10
+FM_ASKPASS_FINGERPRINT_TIMEOUT=60
 
 [ $# -eq 1 ] || fm_die "$FM_E_USAGE" "fm-askpass is run by ssh with exactly one prompt argument"
 # A passphrase must never land on a screen: ssh reads askpass through a pipe.
@@ -71,13 +79,14 @@ fm_unlock_hint="the Android Keystore did not sign: lock and unlock the phone, th
 fm_cool_dir=${XDG_STATE_HOME:-$HOME/.local/state}/fm
 fm_cool_file=$fm_cool_dir/askpass-refused
 
-# fm_cool_refuse: remember a Keystore refusal (best effort; never a symlink).
+# fm_cool_refuse [REASON]: remember a Keystore refusal (best effort; never a
+# symlink) and exit with the unlock hint.
 fm_cool_refuse() {
   if [ ! -L "$fm_cool_dir" ] && [ ! -L "$fm_cool_file" ] &&
     (umask 077 && mkdir -p "$fm_cool_dir") 2>/dev/null; then
     (umask 077 && date +%s >"$fm_cool_file") 2>/dev/null || :
   fi
-  fm_die 1 "$fm_unlock_hint"
+  fm_die 1 "${1:+$1; }$fm_unlock_hint"
 }
 
 if [ -f "$fm_cool_file" ] && [ ! -L "$fm_cool_file" ]; then
@@ -92,20 +101,48 @@ if [ -f "$fm_cool_file" ] && [ ! -L "$fm_cool_file" ]; then
     fi
   fi
 fi
-# Keystore requests are quick; a long wait means Termux:API is not answering.
-if command -v timeout >/dev/null 2>&1; then
-  fm_sig=$(printf 'fm-ssh-passphrase-%s:%s' "$FM_ASKPASS_CHALLENGE_VERSION" "$fm_route_key" |
-    timeout 30 termux-keystore sign "$fm_route_keystore" SHA256withRSA | od -An -v -tx1 | tr -d ' \n')
-else
-  fm_sig=$(printf 'fm-ssh-passphrase-%s:%s' "$FM_ASKPASS_CHALLENGE_VERSION" "$fm_route_key" |
-    termux-keystore sign "$fm_route_keystore" SHA256withRSA | od -An -v -tx1 | tr -d ' \n')
+# fm_sign: ask the Keystore for the signature; set fm_sig and succeed only for
+# a full-length hex signature. An expired unlock window makes Termux:API print
+# an error and return no signature, so the pipeline's status (od's) is ignored.
+fm_sign() {
+  # Keystore requests are quick; a long wait means Termux:API is not answering.
+  if command -v timeout >/dev/null 2>&1; then
+    fm_sig=$(printf 'fm-ssh-passphrase-%s:%s' "$FM_ASKPASS_CHALLENGE_VERSION" "$fm_route_key" |
+      timeout 30 termux-keystore sign "$fm_route_keystore" SHA256withRSA | od -An -v -tx1 | tr -d ' \n')
+  else
+    fm_sig=$(printf 'fm-ssh-passphrase-%s:%s' "$FM_ASKPASS_CHALLENGE_VERSION" "$fm_route_key" |
+      termux-keystore sign "$fm_route_keystore" SHA256withRSA | od -An -v -tx1 | tr -d ' \n')
+  fi
+  case $fm_sig in
+    *[!0-9a-f]*) return 1 ;;
+  esac
+  [ "${#fm_sig}" -ge "$FM_ASKPASS_MIN_SIG_HEX" ]
+}
+
+# fm_fingerprint: show the fingerprint dialog; succeed only for exactly one
+# AUTH_RESULT_SUCCESS answer. Missing tools mean no dialog (the old behavior).
+fm_fingerprint() {
+  command -v termux-fingerprint >/dev/null 2>&1 || return 2
+  command -v jq >/dev/null 2>&1 || return 2
+  if command -v timeout >/dev/null 2>&1; then
+    fm_fp=$(timeout "$FM_ASKPASS_FINGERPRINT_TIMEOUT" termux-fingerprint -t 'fm: unlock the device key' \
+      -d 'SSH to the host needs the device key' -c Cancel </dev/null 2>/dev/null)
+  else
+    fm_fp=$(termux-fingerprint -t 'fm: unlock the device key' \
+      -d 'SSH to the host needs the device key' -c Cancel </dev/null 2>/dev/null)
+  fi
+  printf '%s' "$fm_fp" |
+    jq -e -s 'length == 1 and (.[0] | type == "object") and .[0].auth_result == "AUTH_RESULT_SUCCESS"' >/dev/null 2>&1
+}
+
+if ! fm_sign; then
+  fm_fingerprint
+  case $? in
+    0) fm_sign || fm_cool_refuse "the fingerprint was accepted but the Android Keystore still did not sign" ;;
+    2) fm_cool_refuse ;;
+    *) fm_cool_refuse "fingerprint not confirmed" ;;
+  esac
 fi
-# The pipeline's status is od's; judge the signature itself. An expired unlock
-# window makes Termux:API print an error and return no signature.
-case $fm_sig in
-  *[!0-9a-f]*) fm_cool_refuse ;;
-esac
-[ "${#fm_sig}" -ge "$FM_ASKPASS_MIN_SIG_HEX" ] || fm_cool_refuse
 [ -L "$fm_cool_file" ] || rm -f "$fm_cool_file"
 
 fm_pass=$(printf '%s' "$fm_sig" | sha256sum | cut -d ' ' -f 1)
