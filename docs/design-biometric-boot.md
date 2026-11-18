@@ -216,10 +216,10 @@ Re-encrypting in place (`ssh-keygen -p`) avoids the host change, but the old une
 | S4 (**passed**) | Install a harmless boot script that only posts a notification; reboot; remove it | Termux:Boot delivery on Android 17 |
 | S5 (**passed**) | Twingate disconnected, tap Connect | Exit 4 path and notification text |
 | S6 (optional) | `pkg install tergent` and a throwaway keystore key; `ssh-keygen -D` | Whether option C1 is viable here |
-| S7 | After the real key switch, run the Herdr wrapper | Herdr's ssh inherits `SSH_ASKPASS` and connects |
+| S7 (**passed**) | After the real key switch, run the Herdr wrapper | Herdr's ssh inherits `SSH_ASKPASS` and connects |
 | S8 (**passed**) | With the real `-u 300` key and the window closed: sign, `termux-fingerprint`, sign | Whether a fingerprint scan reopens the window without a lock and unlock |
 
-Then rerun the existing device checks that use the route (tracer E1, H1-H5; profiles S1, S2, S4) with the new key.
+Then rerun the existing device checks that use the route (tracer E1, H1-H5; profiles S1, S2, S4) with the new key. The checks rerun so far are listed under [Key switch results](#key-switch-results-2026-11-18-and-19).
 
 ### Spike results (observed on the Galaxy Fold SM-F971U1, Android 17, Termux:API 0.53.0, 2026-11-18)
 
@@ -241,7 +241,27 @@ Then rerun the existing device checks that use the route (tracer E1, H1-H5; prof
 1. You turn off **Termux → Settings → Termux → Debugging → Logging → "Plugin Error Notifications"**. Termux:API checks this Termux preference (`plugin_error_notifications_enabled`, default on) before posting. Errors are still logged. It silences error notifications from every Termux plugin, not only the keystore.
 2. `fm-askpass` gets a short cooldown: right after a refusal it refuses again without calling the Keystore, so a burst of retries makes at most one request.
 
-**S8 passed: a fingerprint scan reopens the window.** With the real key `fm-ct110` (`-u 300`) and the phone left unlocked and idle for more than 300 s, a sign returned 0 bytes. Then `termux-fingerprint` returned `AUTH_RESULT_SUCCESS`, and a sign 1 s later returned the full 384 bytes. No lock or unlock happened in between. One caveat: a first attempt started from a detached background job never showed its dialog and timed out after 60 s. Run from a foreground terminal, the dialog appeared. fm commands, widgets and boot Connect (S5) run where the dialog shows.
+**S8 passed: a fingerprint scan reopens the window.** With the real key `fm-ct110` (`-u 300`) and the phone left unlocked and idle for more than 300 s, a sign returned 0 bytes. Then `termux-fingerprint` returned `AUTH_RESULT_SUCCESS`, and a sign 1 s later returned the full 384 bytes. No lock or unlock happened in between. One caveat: a first attempt started from a detached background job never showed its dialog and timed out after 60 s. Run from a foreground terminal, the dialog appeared. fm commands, widgets and boot Connect (S5) run where the dialog shows. `fm-askpass` now uses this: on a refused signature it shows the fingerprint dialog once and retries the signature (#20).
+
+**S7 passed.** The `herdr-ct110` widget exports `SSH_ASKPASS` and `SSH_ASKPASS_REQUIRE=force`, and Herdr's ssh inherited them: it attached to CT110's Herdr session with the new key. The widget also needs termux-exec's `LD_PRELOAD` (see below); the script is in [new-device.md](new-device.md#5-herdr-client-optional).
+
+### Key switch results (2026-11-18 and 19)
+
+The switch followed [Enrollment, rotation and rollback](#enrollment-rotation-and-rollback). Only hash prefixes, sizes and exit codes were recorded.
+
+1. **Keystore key:** alias `fm-ct110`, RSA 3072, `-u 300`; `list` showed `inside_secure_hardware` and `enforced_by_secure_hardware` both true.
+2. **New device key:** ED25519, encrypted with the v1-derived passphrase, comment `fm-ct110-ks`, mode 600. It opens with the derived passphrase and not with an empty one. The passphrase was never printed or stored.
+3. **CT110 append:** done by Firstmate on CT110 from a prompt file uploaded with `fm push`. `authorized_keys` went from 6 to 7 lines; the new line appears once and its hash prefix matched the phone's `.pub`.
+4. **Temporary config:** `fm status` and `fm port add lavish 14387 4387` (HTTP 200) worked with the new key. More than 300 s after an unlock, `fm status` showed the fingerprint dialog, and a scan connected.
+5. **Real config:** switched to the new key and alias. The `fm-status`, `fm-lavish-open` and `fm-lavish-close` widgets and boot Connect's status step all worked.
+6. **Herdr:** S7 above.
+7. **Retire the old key:** Firstmate removed the old line (7 to 6 lines). With the old key, CT110 now answers `Permission denied (publickey,password)`; with the new key, `fm status` connected after a fingerprint scan. The old key files were then deleted on the phone. Recovery from now on is through Proxmox or Terminus, which has its own key.
+
+**Finding: notification actions and widgets can run without termux-exec.** Boot Connect first failed with "Permission denied": ssh could not start `fm-askpass`, whose `#!/usr/bin/env sh` line needs termux-exec's `LD_PRELOAD`, and the notification action's environment did not have it. `fm_ssh_run` now adds the preload when `/usr/bin/env` is missing and `LD_PRELOAD` is empty (#20). Personal scripts such as `herdr-ct110` need the same one-line guard.
+
+**Known gap:** boot Connect reports "Lavish not opened" when a Lavish tunnel is already running, because `fm port add` refuses a duplicate name. The tunnel itself is fine. Not fixed yet.
+
+**Not yet rerun with the new key:** tracer H1-H5 as a set, and profiles S1, S2 and S4.
 
 ## Approval checklist
 
@@ -253,18 +273,18 @@ Each line is a separate approval, in this order. None is part of the docs PR.
 - [x] Implementation PR 2: `fm boot` plus tests (#15). Source only.
 - [x] Device spike S1-S2: generate and then **delete** a throwaway Keystore key (2026-11-18, [results](#spike-results-observed-on-the-galaxy-fold-sm-f971u1-android-17-termuxapi-0530-2026-11-18)).
 - [x] Device spike S3-S4 (2026-11-18): one harmless notification, and one harmless `~/.termux/boot` script installed then removed (with a reboot).
-- [ ] Generate the real Keystore key and the new encrypted device key on the phone.
-- [ ] **CT110:** append the new public key to `authorized_keys`, keeping the old line.
-- [ ] Switch the fm config; optionally update your `~/.ssh/config` for Herdr.
+- [x] Generate the real Keystore key and the new encrypted device key on the phone (2026-11-18).
+- [x] **CT110:** append the new public key to `authorized_keys`, keeping the old line (2026-11-18).
+- [x] Switch the fm config; optionally update your `~/.ssh/config` for Herdr (both 2026-11-18).
 - [x] `fm boot install` (activates the boot script), 2026-11-18; kept installed.
-- [ ] **CT110:** remove the old key's line, then delete the old key file on the phone (after confirming another way into CT110).
+- [x] **CT110:** remove the old key's line, then delete the old key file on the phone (after confirming another way into CT110), 2026-11-19.
 
 ## Decisions
 
 Recorded on 2026-11-18, from your answers:
 
 1. **Mechanism:** option A, the Keystore-derived passphrase with the fm askpass helper. tergent stays an optional, unscheduled spike (S6).
-2. **Unlock window N:** 300 seconds. Open connections outlive it; a reconnect after it needs a lock and unlock first.
+2. **Unlock window N:** 300 seconds. Open connections outlive it; a reconnect after it needs a lock and unlock first. Since #20, a fingerprint scan in the dialog `fm-askpass` shows does the same (S8).
 3. **Key:** rotate to a new key (two separately approved CT110 `authorized_keys` changes), not re-encrypt in place.
 4. **Boot scope:** Connect runs `fm status` and then opens the Lavish tunnel.
 5. **Presence confirmation:** yes, a `termux-fingerprint` prompt before Connect (UX only, not security).
