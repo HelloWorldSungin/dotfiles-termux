@@ -149,7 +149,7 @@ fm_port_stop() {
 # ClearAllForwardings is explicitly "no" on purpose: "yes" would also
 # clear the -L passed on this very command line.
 fm_port_ssh_start() {
-  command ssh -F none -T -f -N \
+  fm_ssh_run -F none -T -f -N \
     -o ClearAllForwardings=no \
     -o GatewayPorts=no \
     -o ExitOnForwardFailure=yes \

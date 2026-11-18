@@ -58,7 +58,7 @@ fm_unquote() {
 fm_load_config() {
   fm_cfg=$(fm_config_path) || exit "$?"
   fm_f_host='' fm_f_session='' fm_f_herdr='' fm_f_upload=''
-  fm_route_hostname='' fm_route_user='' fm_route_key=''
+  fm_route_hostname='' fm_route_user='' fm_route_key='' fm_route_keystore=''
   if [ -e "$fm_cfg" ]; then
     if [ ! -f "$fm_cfg" ] || [ ! -r "$fm_cfg" ]; then
       fm_die "$FM_E_USAGE" "config is not a readable file: $fm_cfg"
@@ -79,6 +79,7 @@ fm_load_config() {
         FM_HOSTNAME) fm_route_hostname=$fm_val ;;
         FM_SSH_USER) fm_route_user=$fm_val ;;
         FM_KEY_NAME) fm_route_key=$fm_val ;;
+        FM_KEY_KEYSTORE_ALIAS) fm_route_keystore=$fm_val ;;
         FM_SESSION) fm_f_session=$fm_val ;;
         FM_HERDR_BIN) fm_f_herdr=$fm_val ;;
         FM_UPLOAD_DIR) fm_f_upload=$fm_val ;;
@@ -86,8 +87,8 @@ fm_load_config() {
       esac
     done <"$fm_cfg"
   fi
-  if [ "${FM_HOSTNAME+x}" ] || [ "${FM_SSH_USER+x}" ] || [ "${FM_KEY_NAME+x}" ]; then
-    fm_die "$FM_E_USAGE" "FM_HOSTNAME, FM_SSH_USER and FM_KEY_NAME must be set in the device config file, not the environment"
+  if [ "${FM_HOSTNAME+x}" ] || [ "${FM_SSH_USER+x}" ] || [ "${FM_KEY_NAME+x}" ] || [ "${FM_KEY_KEYSTORE_ALIAS+x}" ]; then
+    fm_die "$FM_E_USAGE" "FM_HOSTNAME, FM_SSH_USER, FM_KEY_NAME and FM_KEY_KEYSTORE_ALIAS must be set in the device config file, not the environment"
   fi
   FM_HOST=${FM_HOST-$fm_f_host}
   FM_SESSION=${FM_SESSION-$fm_f_session}
@@ -119,6 +120,12 @@ fm_validate_config() {
     case $fm_route_key in
       [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*)
         fm_die "$FM_E_USAGE" "FM_KEY_NAME must be a key filename under ~/.ssh" ;;
+    esac
+  fi
+  if [ -n "$fm_route_keystore" ]; then
+    case $fm_route_keystore in
+      [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*)
+        fm_die "$FM_E_USAGE" "FM_KEY_KEYSTORE_ALIAS must be a Keystore alias (letters, digits, . _ -, starting with a letter or digit)" ;;
     esac
   fi
   if [ -n "$FM_SESSION" ]; then
@@ -173,6 +180,26 @@ fm_require_route() {
   if [ ! -f "$HOME/.ssh/$fm_route_key" ] || [ ! -r "$HOME/.ssh/$fm_route_key" ]; then
     fm_die "$FM_E_USAGE" "configured device key file is missing or unreadable: $HOME/.ssh/$fm_route_key"
   fi
+  if [ -n "$fm_route_keystore" ]; then
+    # OpenSSH shows at most 100 bytes of the key path in its passphrase
+    # prompt ("%.100s"); fm-askpass matches the whole path, never a prefix.
+    fm_kp="$HOME/.ssh/$fm_route_key"
+    [ "$(printf '%s' "$fm_kp" | LC_ALL=C wc -c | tr -d ' ')" -le 100 ] ||
+      fm_die "$FM_E_USAGE" "device key path is longer than the 100 bytes OpenSSH shows in its passphrase prompt; use a shorter FM_KEY_NAME"
+    fm_require_cmd termux-keystore "FM_KEY_KEYSTORE_ALIAS needs the Termux:API app and package (pkg install termux-api)"
+  fi
+}
+
+# fm_ssh_run SSH_ARG...: run ssh. With FM_KEY_KEYSTORE_ALIAS set, the
+# passphrase of the encrypted device key comes from fm's own askpass helper
+# (bin/fm-askpass), which answers only that key's passphrase prompt. Only the
+# environment changes; the ssh arguments are identical either way.
+fm_ssh_run() {
+  if [ -n "${fm_route_keystore:-}" ]; then
+    SSH_ASKPASS="${FM_ROOT:?}/bin/fm-askpass" SSH_ASKPASS_REQUIRE=force command ssh "$@"
+  else
+    command ssh "$@"
+  fi
 }
 
 # fm_ssh REMOTE_WORD...
@@ -198,7 +225,7 @@ fm_ssh_with() {
   fm_tty=$1
   shift
   fm_require_route
-  command ssh -F none "$fm_tty" \
+  fm_ssh_run -F none "$fm_tty" \
     -o ClearAllForwardings=yes \
     -o CanonicalizeHostname=no \
     -o ConnectTimeout=10 \

@@ -25,6 +25,30 @@
   for a in "$@"; do printf '|%s' "$a"; done
   printf '\n'
 } >>"${FAKE_LOG:?}"
+# Askpass: fm sets SSH_ASKPASS only for an encrypted device key. Record the
+# environment, and with FAKE_ASKPASS=passphrase|hostkey ask the helper the way
+# OpenSSH would; a refused or failed answer is an authentication failure (255).
+if [ -n "${SSH_ASKPASS_REQUIRE:-}${SSH_ASKPASS:-}" ]; then
+  printf 'askpass-env|%s|%s\n' "${SSH_ASKPASS:-}" "${SSH_ASKPASS_REQUIRE:-}" >>"$FAKE_LOG"
+fi
+if [ -n "${FAKE_ASKPASS:-}" ]; then
+  fake_key=
+  fake_prev=
+  for a in "$@"; do
+    [ "$fake_prev" != -i ] || fake_key=$a
+    fake_prev=$a
+  done
+  case $FAKE_ASKPASS in
+    passphrase) fake_prompt="Enter passphrase for key '$fake_key': " ;;
+    hostkey) fake_prompt="Are you sure you want to continue connecting (yes/no/[fingerprint])? " ;;
+    *) echo "fake ssh: bad FAKE_ASKPASS" >&2; exit 96 ;;
+  esac
+  if ! fake_answer=$("${SSH_ASKPASS:?fake ssh: no SSH_ASKPASS}" "$fake_prompt"); then
+    echo "device@fake: Permission denied (publickey)." >&2
+    exit 255
+  fi
+  printf '%s\n' "$fake_answer" >"$FAKE_STATE/askpass-answer"
+fi
 ssh_effective=$("${REAL_SSH_BIN:?}" -G "$@") || exit 97
 printf '%s\n' "$ssh_effective" >"${FAKE_STATE:?}/ssh-effective"
 fake_proxy=''
