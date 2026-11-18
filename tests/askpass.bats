@@ -2,6 +2,7 @@
 
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 # shellcheck disable=SC2016 # hostile values are deliberately unexpanded
+# shellcheck disable=SC2154 # $stderr is set by bats run --separate-stderr
 # Unlock-gated device key: FM_KEY_KEYSTORE_ALIAS and bin/fm-askpass, against a
 # fake termux-keystore and fake ssh. No real Keystore, key or host is used.
 load helpers
