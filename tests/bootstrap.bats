@@ -1059,3 +1059,111 @@ PROBE
   [ "$status" -eq 0 ]
   [[ $output == *preserved* ]]
 }
+
+# --- --claude: Claude Code through claude-code-termux --------------------------
+
+CLAUDE_DEB_PIN=a618ace7514771f2d6e07df92d4180041d0c516f2e4766981e705cb6992c9863
+CLAUDE_INSTALL_PIN=fe31165565ec0c0bfefdbc2ac3503056cab570c282f74eefc4a3f70f32b858e9
+CLAUDE_DEB_URL=https://github.com/gtbuchanan/claude-code-termux/releases/download/v2026.11.85/claude-code-termux_2026.11.85_aarch64.deb
+
+# A private checkout whose claude pins are the fake payloads' checksums, so the
+# real download/verify/install path runs against the fake curl.
+claude_checkout() {
+  make_root "$SANDBOX/checkout"
+  deb_sum=$(printf '%s\n' "${FAKE_CURL_DEB_PAYLOAD:-fake claude deb}" | sha256sum | cut -d' ' -f1)
+  FAKE_LOG=$SANDBOX/payload.log "$FIXTURES/curl" -o "$SANDBOX/install.payload" https://x.test/install.sh
+  inst_sum=$(sha256sum <"$SANDBOX/install.payload" | cut -d' ' -f1)
+  sed -e "s/^CLAUDE_DEB_SHA256=.*/CLAUDE_DEB_SHA256=$deb_sum/" \
+    -e "s/^CLAUDE_INSTALL_SHA256=.*/CLAUDE_INSTALL_SHA256=$inst_sum/" \
+    "$REPO/bootstrap.sh" >"$SANDBOX/checkout/bootstrap.sh"
+  BOOT=$SANDBOX/checkout/bootstrap.sh
+}
+
+@test "the claude pins are the reviewed claude-code-termux v2026.11.85 release" {
+  grep -qx 'CLAUDE_TERMUX_VERSION=v2026.11.85' "$REPO/bootstrap.sh"
+  grep -qx "CLAUDE_DEB_URL=$CLAUDE_DEB_URL" "$REPO/bootstrap.sh"
+  grep -qx "CLAUDE_DEB_SHA256=$CLAUDE_DEB_PIN" "$REPO/bootstrap.sh"
+  grep -qx 'CLAUDE_INSTALL_URL=https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/5fa0f98cec40e17db4e7c3635647f74988850c95/install.sh' "$REPO/bootstrap.sh"
+  grep -qx "CLAUDE_INSTALL_SHA256=$CLAUDE_INSTALL_PIN" "$REPO/bootstrap.sh"
+}
+
+@test "without --claude nothing about Claude Code runs" {
+  make_termux
+  boot
+  [ "$status" -eq 0 ]
+  refute grep -E '^(curl|claude-install) ' "$FAKE_LOG"
+  [[ $output != *claude-code-termux* ]]
+}
+
+@test "--claude verifies both pinned files, then runs the installer on the verified .deb" {
+  make_termux
+  claude_checkout
+  FAKE_ARCH=aarch64 boot --claude
+  [ "$status" -eq 0 ]
+  [ "$(count_calls '^pkg install -y zsh openssh termux-api jq python curl bash$')" -eq 1 ]
+  [ "$(count_calls "^curl -fsSL --proto =https --tlsv1.2 -o .* $CLAUDE_DEB_URL\$")" -eq 1 ]
+  [ "$(count_calls '^curl -fsSL --proto =https --tlsv1.2 -o .* https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/5fa0f98cec40e17db4e7c3635647f74988850c95/install.sh$')" -eq 1 ]
+  grep -qE '^claude-install .*/claude-code-termux_2026\.11\.85_aarch64\.deb fake claude deb$' "$FAKE_LOG"
+  [[ $output == *"installed claude-code-termux v2026.11.85; run claude to sign in"* ]]
+  [[ $output == *"claude-code-termux-update"* ]]
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "--claude refuses a .deb or install.sh whose checksum is not the pin, before running anything" {
+  make_termux
+  claude_checkout
+  FAKE_ARCH=aarch64 FAKE_CURL_DEB_PAYLOAD='tampered deb' boot --claude
+  [ "$status" -eq 1 ]
+  [[ $output == *"claude-code-termux v2026.11.85 has sha256 "*"; nothing was installed"* ]]
+  refute grep '^claude-install' "$FAKE_LOG"
+  reset_fakes
+  # shellcheck disable=SC2016 # the fake installer expands $FAKE_LOG itself
+  FAKE_ARCH=aarch64 FAKE_CURL_INSTALL_PAYLOAD='echo tampered-installer >>"$FAKE_LOG"' boot --claude
+  [ "$status" -eq 1 ]
+  [[ $output == *"the claude-code-termux install.sh has sha256 "*"; nothing was installed"* ]]
+  refute grep -E '^(claude-install|tampered-installer)' "$FAKE_LOG"
+  [ -z "$(ls -A "$TMPDIR")" ]
+}
+
+@test "--claude reports a failed download or installer and stops" {
+  make_termux
+  claude_checkout
+  FAKE_ARCH=aarch64 FAKE_CURL_FAIL=1 boot --claude
+  [ "$status" -eq 1 ]
+  [[ $output == *"could not download claude-code-termux v2026.11.85; nothing was installed"* ]]
+  export FAKE_CURL_INSTALL_PAYLOAD='exit 3'
+  claude_checkout
+  reset_fakes
+  FAKE_ARCH=aarch64 boot --claude
+  [ "$status" -eq 1 ]
+  [[ $output == *"the claude-code-termux installer failed"* ]]
+}
+
+@test "--claude leaves an installed claude-code-termux alone and skips other devices" {
+  make_termux
+  claude_checkout
+  FAKE_ARCH=aarch64 FAKE_PREINSTALLED='claude-code-termux' boot --claude
+  [ "$status" -eq 0 ]
+  [[ $output == *"claude-code-termux is already installed; update it with claude-code-termux-update"* ]]
+  [ "$(count_calls '^curl ')" -eq 0 ]
+  reset_fakes
+  FAKE_ARCH=x86_64 boot --claude
+  [ "$status" -eq 0 ]
+  [[ $output == *"is for aarch64, this device is x86_64; Claude Code was not installed"* ]]
+  [ "$(count_calls '^curl ')" -eq 0 ]
+  reset_fakes
+  FAKE_ARCH=aarch64 TERMUX_VERSION=googleplay.2026.11.01 boot --claude
+  [ "$status" -eq 0 ]
+  [[ $output == *"Google Play build of Termux cannot run Claude Code"* ]]
+  [ "$(count_calls '^curl ')" -eq 0 ]
+}
+
+@test "--claude --dry-run plans the install and changes nothing" {
+  make_termux
+  FAKE_ARCH=aarch64 boot --dry-run --claude
+  [ "$status" -eq 0 ]
+  [[ $output == *"[dry-run] would: installing packages: zsh openssh termux-api jq python curl bash"* ]]
+  [[ $output == *"[dry-run] would install claude-code-termux v2026.11.85 (deb sha256 $CLAUDE_DEB_PIN, install.sh sha256 $CLAUDE_INSTALL_PIN); it enables the glibc-repo package source"* ]]
+  [ ! -s "$FAKE_LOG" ]
+  [ -z "$(home_listing)" ]
+}

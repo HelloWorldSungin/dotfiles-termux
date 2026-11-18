@@ -2,7 +2,7 @@
 # bootstrap.sh - one-time, idempotent device setup for Android/Termux.
 #
 # Run it by hand on the device, from a checkout of this repository:
-#     sh bootstrap.sh [--dry-run] [--dev] [--herdr]
+#     sh bootstrap.sh [--dry-run] [--dev] [--herdr] [--claude]
 #
 # What it does (and nothing else):
 #   1. installs zsh, openssh, termux-api, jq, python from stock Termux repositories
@@ -22,6 +22,13 @@
 #      repositories, the official Herdr aarch64 binary (not packaged for
 #      Termux) from its pinned release into ~/.local/bin after a SHA-256
 #      check, and config/starship.toml as ~/.config/starship.toml if absent
+#   8. only with --claude: installs Claude Code through the pinned
+#      claude-code-termux release (a launcher package that downloads
+#      Anthropic's linux-arm64 build and patches it for Termux's glibc). Both
+#      its .deb and its install.sh are SHA-256 checked before anything runs.
+#      This is the one step that changes package sources: the installer adds
+#      Termux's glibc repository (the glibc-repo package) and the package
+#      merges two keys into ~/.claude/settings.json.
 #
 # What it never does: install Android apps, create or copy SSH keys, edit
 # ~/.ssh, touch any host, open ports, or run outside Termux.
@@ -48,6 +55,16 @@ HERDR_PACKAGES='starship curl'
 HERDR_VERSION=v0.9.5
 HERDR_URL=https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64
 HERDR_SHA256=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
+# --claude only: Claude Code through gtbuchanan/claude-code-termux. Its release
+# .deb and the install.sh from the release's tag commit are pinned by SHA-256
+# (this release ran Claude Code on the Galaxy Fold, 2026-11-18). Update the
+# version, both URLs and both checksums together after reviewing a release.
+CLAUDE_PACKAGES='curl bash'
+CLAUDE_TERMUX_VERSION=v2026.11.85
+CLAUDE_DEB_URL=https://github.com/gtbuchanan/claude-code-termux/releases/download/v2026.11.85/claude-code-termux_2026.11.85_aarch64.deb
+CLAUDE_DEB_SHA256=a618ace7514771f2d6e07df92d4180041d0c516f2e4766981e705cb6992c9863
+CLAUDE_INSTALL_URL=https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/5fa0f98cec40e17db4e7c3635647f74988850c95/install.sh
+CLAUDE_INSTALL_SHA256=fe31165565ec0c0bfefdbc2ac3503056cab570c282f74eefc4a3f70f32b858e9
 
 EX_OK=0
 EX_FAIL=1
@@ -57,19 +74,22 @@ EX_NOT_TERMUX=3
 dry_run=0
 dev=0
 herdr=0
+claude=0
 work=
 skipped=0
 shell_failed=0
 
 usage() {
   cat <<'USAGE'
-usage: sh bootstrap.sh [--dry-run] [--dev] [--herdr]
+usage: sh bootstrap.sh [--dry-run] [--dev] [--herdr] [--claude]
 
 Termux-only device setup. --dry-run prints what would change and changes nothing.
 --dev also installs the check tools (shellcheck, git, make, clang, and bats
 from its pinned upstream tag into ~/.local) so `make check` runs on the device.
 --herdr also installs starship, curl, the pinned Herdr client into ~/.local/bin
 (SHA-256 checked) and a starship config if you have none.
+--claude also installs Claude Code through the pinned claude-code-termux
+release (SHA-256 checked). It enables Termux's glibc package repository.
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not running inside Termux (nothing was touched).
 USAGE
 }
@@ -123,6 +143,7 @@ step_packages() {
   wanted=$PACKAGES
   [ "$dev" -eq 0 ] || wanted="$wanted $DEV_PACKAGES"
   [ "$herdr" -eq 0 ] || wanted="$wanted $HERDR_PACKAGES"
+  [ "$claude" -eq 0 ] || wanted="$wanted $CLAUDE_PACKAGES"
   set --
   for pkg_name in $wanted; do
     if ! dpkg -s "$pkg_name" 2>/dev/null | grep -q '^Status: install ok installed'; then
@@ -221,6 +242,52 @@ step_herdr() {
     rm -f "$herdr_tmp"
     die "$EX_FAIL" "installing herdr into $herdr_bin failed"
   fi
+}
+
+# fetch_pinned URL FILE SHA256 WHAT: download URL into FILE over HTTPS and
+# succeed only when its SHA-256 is SHA256.
+fetch_pinned() {
+  say "fetching $4 from $1"
+  curl -fsSL --proto '=https' --tlsv1.2 -o "$2" "$1" ||
+    die "$EX_FAIL" "could not download $4; nothing was installed"
+  fetched_sum=$(sha256sum <"$2" | cut -d' ' -f1) ||
+    die "$EX_FAIL" "could not checksum $4; nothing was installed"
+  [ "$fetched_sum" = "$3" ] ||
+    die "$EX_FAIL" "$4 has sha256 $fetched_sum, expected $3; nothing was installed"
+}
+
+# step_claude: --claude only. Installs the pinned claude-code-termux release
+# when both its .deb and its install.sh match their pins; an installed
+# claude-code-termux package is left alone (update it with
+# claude-code-termux-update).
+step_claude() {
+  [ "$claude" -eq 1 ] || return 0
+  if dpkg -s claude-code-termux 2>/dev/null | grep -q '^Status: install ok installed'; then
+    note "claude-code-termux is already installed; update it with claude-code-termux-update"
+    return 0
+  fi
+  claude_arch=$(uname -m 2>/dev/null)
+  if [ "$claude_arch" != aarch64 ]; then
+    warn "claude-code-termux $CLAUDE_TERMUX_VERSION is for aarch64, this device is ${claude_arch:-unknown}; Claude Code was not installed"
+    return 0
+  fi
+  case ${TERMUX_VERSION:-} in
+    googleplay.*)
+      warn "the Google Play build of Termux cannot run Claude Code; install Termux from F-Droid or GitHub. Claude Code was not installed"
+      return 0 ;;
+  esac
+  if [ "$dry_run" -eq 1 ]; then
+    say "[dry-run] would install claude-code-termux $CLAUDE_TERMUX_VERSION (deb sha256 $CLAUDE_DEB_SHA256, install.sh sha256 $CLAUDE_INSTALL_SHA256); it enables the glibc-repo package source"
+    return 0
+  fi
+  command -v curl >/dev/null 2>&1 || die "$EX_FAIL" "curl is missing after package setup; Claude Code was not installed"
+  claude_deb=$work/${CLAUDE_DEB_URL##*/}
+  fetch_pinned "$CLAUDE_DEB_URL" "$claude_deb" "$CLAUDE_DEB_SHA256" "claude-code-termux $CLAUDE_TERMUX_VERSION"
+  fetch_pinned "$CLAUDE_INSTALL_URL" "$work/claude-install.sh" "$CLAUDE_INSTALL_SHA256" "the claude-code-termux install.sh"
+  say "installing claude-code-termux $CLAUDE_TERMUX_VERSION (adds the glibc-repo package source; downloads Claude Code from Anthropic)"
+  CLAUDE_CODE_DEB=$claude_deb bash "$work/claude-install.sh" ||
+    die "$EX_FAIL" "the claude-code-termux installer failed; see its output above"
+  say "installed claude-code-termux $CLAUDE_TERMUX_VERSION; run claude to sign in"
 }
 
 # step_starship_config: --herdr only. Copies config/starship.toml when no
@@ -463,6 +530,13 @@ NEXT
     install, update, restart or hand off the server.
 HERDR
   fi
+  if [ "$claude" -eq 1 ]; then
+    cat <<'CLAUDE'
+  - Run claude and sign in. Update it with claude-code-termux-update, never
+    Claude Code's own updater (the package sets autoUpdates to false). For a
+    new device, follow docs/new-device.md.
+CLAUDE
+  fi
 }
 
 for arg in "$@"; do
@@ -470,6 +544,7 @@ for arg in "$@"; do
     --dry-run) dry_run=1 ;;
     --dev) dev=1 ;;
     --herdr) herdr=1 ;;
+    --claude) claude=1 ;;
     -h | --help) usage; exit "$EX_OK" ;;
     *) usage >&2; exit "$EX_USAGE" ;;
   esac
@@ -495,6 +570,7 @@ step_packages
 step_python
 step_bats
 step_herdr
+step_claude
 step_starship_config
 step_login_shell
 step_zshrc

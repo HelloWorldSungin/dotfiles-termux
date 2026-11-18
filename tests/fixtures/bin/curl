@@ -1,14 +1,29 @@
 #!/bin/sh
-# Fake curl for bootstrap --herdr: records the call and writes FAKE_CURL_PAYLOAD
-# (default "fake herdr binary") to the -o target. No network.
+# Fake curl for bootstrap --herdr and --claude: records the call and writes a
+# payload to the -o target. No network. A URL ending in .deb gets
+# FAKE_CURL_DEB_PAYLOAD, one ending in install.sh gets FAKE_CURL_INSTALL_PAYLOAD
+# (default: a script that logs the .deb it was given), anything else gets
+# FAKE_CURL_PAYLOAD (default "fake herdr binary").
 echo "curl $*" >>"${FAKE_LOG:?}"
 [ "${FAKE_CURL_FAIL:-}" != 1 ] || exit 22
 out=
+url=
 while [ $# -gt 0 ]; do
   case $1 in
     -o) out=$2; shift 2 ;;
-    *) shift ;;
+    *) url=$1; shift ;;
   esac
 done
 [ -n "$out" ] || exit 99
-printf '%s\n' "${FAKE_CURL_PAYLOAD:-fake herdr binary}" >"$out"
+case $url in
+  *.deb) printf '%s\n' "${FAKE_CURL_DEB_PAYLOAD:-fake claude deb}" >"$out" ;;
+  */install.sh)
+    if [ -n "${FAKE_CURL_INSTALL_PAYLOAD:-}" ]; then
+      printf '%s\n' "$FAKE_CURL_INSTALL_PAYLOAD" >"$out"
+    else
+      # shellcheck disable=SC2016 # expanded when the fake installer runs
+      printf '%s\n' '[ -f "$CLAUDE_CODE_DEB" ] || exit 97' \
+        'echo "claude-install $CLAUDE_CODE_DEB $(cat "$CLAUDE_CODE_DEB")" >>"$FAKE_LOG"' >"$out"
+    fi ;;
+  *) printf '%s\n' "${FAKE_CURL_PAYLOAD:-fake herdr binary}" >"$out" ;;
+esac
