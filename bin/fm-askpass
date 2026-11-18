@@ -1,0 +1,85 @@
+#!/usr/bin/env sh
+# fm-askpass - OpenSSH askpass helper for an encrypted device key.
+#
+# fm sets SSH_ASKPASS to this file (with SSH_ASKPASS_REQUIRE=force) only when
+# the device config sets FM_KEY_KEYSTORE_ALIAS. ssh runs it with one argument,
+# the prompt. It answers exactly one prompt, the passphrase prompt for the
+# configured device key, and refuses every other one (host-key confirmation,
+# other keys, passwords) with no output, so ssh fails instead of guessing.
+#
+# The passphrase is derived, never stored:
+#   signature  = termux-keystore sign ALIAS SHA256withRSA <<< "fm-ssh-passphrase-v1:KEY_NAME"
+#   passphrase = hex SHA-256 of the lowercase hex encoding of signature
+# RSA PKCS#1 v1.5 signatures are deterministic, so the same Keystore key always
+# gives the same passphrase. The Keystore key only signs within its unlock
+# window, so the passphrase exists only shortly after the phone is unlocked.
+# Nothing is written to disk: the signature lives only in this process.
+#
+# Exit: 0 passphrase printed; 1 refused prompt or Keystore refusal;
+# 2 usage or configuration; 5 termux-keystore or a hash tool missing.
+
+set -u
+
+fm_self=$0
+while [ -L "$fm_self" ]; do
+  fm_link=$(readlink "$fm_self") || break
+  case $fm_link in
+    /*) fm_self=$fm_link ;;
+    *) fm_self=$(dirname "$fm_self")/$fm_link ;;
+  esac
+done
+FM_ROOT=$(cd -P "$(dirname "$fm_self")/.." >/dev/null 2>&1 && pwd -P) || {
+  echo "fm: cannot resolve install directory" >&2
+  exit 1
+}
+export FM_ROOT
+. "$FM_ROOT/lib/fm-common.sh"
+
+# Wire format version of the derivation. A change means a new version and an
+# explicit re-encryption of the key, never a silent change.
+FM_ASKPASS_CHALLENGE_VERSION=v1
+FM_ASKPASS_MIN_SIG_HEX=512 # a 2048-bit RSA signature is 256 bytes
+
+[ $# -eq 1 ] || fm_die "$FM_E_USAGE" "fm-askpass is run by ssh with exactly one prompt argument"
+# A passphrase must never land on a screen: ssh reads askpass through a pipe.
+[ ! -t 1 ] || fm_die "$FM_E_USAGE" "fm-askpass prints a secret and refuses to write to a terminal"
+
+fm_load_config
+[ -n "$fm_route_keystore" ] || fm_die "$FM_E_USAGE" "FM_KEY_KEYSTORE_ALIAS is not set in the device config file"
+[ -n "$fm_route_key" ] || fm_die "$FM_E_USAGE" "FM_KEY_NAME is not set in the device config file"
+[ -n "${HOME:-}" ] || fm_die "$FM_E_USAGE" "HOME is not set; cannot identify the device key"
+
+fm_expected="Enter passphrase for key '$HOME/.ssh/$fm_route_key': "
+if [ "$1" != "$fm_expected" ]; then
+  fm_die 1 "fm-askpass refused an ssh prompt that is not the device key passphrase (host keys, other keys and passwords are never answered)"
+fi
+
+fm_require_cmd termux-keystore "Termux: pkg install termux-api, and install the Termux:API app"
+fm_require_cmd od "Termux: pkg install coreutils"
+fm_require_cmd sha256sum "Termux: pkg install coreutils"
+
+fm_unlock_hint="the Android Keystore did not sign: lock and unlock the phone, then retry"
+# Keystore requests are quick; a long wait means Termux:API is not answering.
+if command -v timeout >/dev/null 2>&1; then
+  fm_sig=$(printf 'fm-ssh-passphrase-%s:%s' "$FM_ASKPASS_CHALLENGE_VERSION" "$fm_route_key" |
+    timeout 30 termux-keystore sign "$fm_route_keystore" SHA256withRSA | od -An -v -tx1 | tr -d ' \n')
+else
+  fm_sig=$(printf 'fm-ssh-passphrase-%s:%s' "$FM_ASKPASS_CHALLENGE_VERSION" "$fm_route_key" |
+    termux-keystore sign "$fm_route_keystore" SHA256withRSA | od -An -v -tx1 | tr -d ' \n')
+fi
+# The pipeline's status is od's; judge the signature itself. An expired unlock
+# window makes Termux:API print an error and return no signature.
+case $fm_sig in
+  *[!0-9a-f]*) fm_die 1 "$fm_unlock_hint" ;;
+esac
+[ "${#fm_sig}" -ge "$FM_ASKPASS_MIN_SIG_HEX" ] || fm_die 1 "$fm_unlock_hint"
+
+fm_pass=$(printf '%s' "$fm_sig" | sha256sum | cut -d ' ' -f 1)
+case $fm_pass in
+  ???????????????????????????????????????????????????????????????? ) ;;
+  *) fm_die 1 "could not hash the Keystore signature" ;;
+esac
+case $fm_pass in
+  *[!0-9a-f]*) fm_die 1 "could not hash the Keystore signature" ;;
+esac
+printf '%s\n' "$fm_pass"

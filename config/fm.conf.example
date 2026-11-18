@@ -16,6 +16,12 @@
 #FM_SSH_USER=
 #FM_KEY_NAME=
 
+# Optional, file-only. Alias of the RSA Android Keystore key that unlocks an
+# encrypted device key: fm derives the key's passphrase from a Keystore
+# signature, which works only shortly after you unlock the phone. Leave unset
+# for an unencrypted key. See docs/interfaces.md#unlock-gated-device-key.
+#FM_KEY_KEYSTORE_ALIAS=
+
 # Name of the EXISTING Herdr session to attach to; "default" is Herdr's default
 # session. Required for fm status and attach. See README.md#attach-safety-boundary for attach prerequisites.
 #FM_SESSION=
