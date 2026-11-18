@@ -29,6 +29,7 @@ expected_pass() {
 
 ssh_lines() { grep '^ssh|' "$FAKE_LOG"; }
 keystore_calls() { count_calls '^termux-keystore[|]'; }
+fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
 
 # --- configuration --------------------------------------------------------
 
@@ -155,6 +156,7 @@ keystore_calls() { count_calls '^termux-keystore[|]'; }
   run --separate-stderr "$ASKPASS" "$PROMPT"
   [ "$output" = "$first" ]
   grep -qxF 'termux-keystore|sign|fm-device|SHA256withRSA' "$FAKE_LOG"
+  [ "$(fingerprint_calls)" -eq 0 ]
 }
 
 @test "the helper refuses every other prompt with empty stdout and no Keystore call" {
@@ -178,7 +180,7 @@ keystore_calls() { count_calls '^termux-keystore[|]'; }
   run --separate-stderr "$ASKPASS" "$PROMPT" extra
   [ "$status" -eq 2 ]
   [ -z "$output" ]
-  refute grep '^termux-keystore' "$FAKE_LOG"
+  refute grep -E '^termux-(keystore|fingerprint)' "$FAKE_LOG"
 }
 
 @test "Keystore refusals, failures, truncation and timeouts give the unlock hint and no passphrase" {
@@ -198,7 +200,7 @@ keystore_calls() { count_calls '^termux-keystore[|]'; }
 
 @test "after a Keystore refusal the helper waits out a 10 s cooldown before asking again" {
   keystore_config
-  run --separate-stderr env FAKE_KEYSTORE=expired "$ASKPASS" "$PROMPT"
+  run --separate-stderr env FAKE_KEYSTORE=expired FAKE_FINGERPRINT=failure "$ASKPASS" "$PROMPT"
   [ "$status" -eq 1 ]
   [ "$(keystore_calls)" -eq 1 ]
   [[ $(cat "$COOL") =~ ^[0-9]+$ ]]
@@ -213,6 +215,7 @@ keystore_calls() { count_calls '^termux-keystore[|]'; }
     [[ $stderr == *"refused "*"s ago"* && $stderr == *"lock and unlock the phone"* ]]
   done
   [ "$(keystore_calls)" -eq 1 ]
+  [ "$(fingerprint_calls)" -eq 1 ]
   # Once the cooldown has passed, the Keystore is asked again; success clears it.
   echo $(($(date +%s) - 11)) >"$COOL"
   run --separate-stderr "$ASKPASS" "$PROMPT"
@@ -274,6 +277,106 @@ keystore_calls() { count_calls '^termux-keystore[|]'; }
   [ "$(home_listing; find "$TMPDIR" -mindepth 1 | sort)" = "$(printf '%s\n' "$before" | grep -v "^$XDG_STATE_HOME" || true)" ]
   [ "$(find "$XDG_STATE_HOME" -type f)" = "$COOL" ]
   [[ $(cat "$COOL") =~ ^[0-9]+$ ]]
+}
+
+# --- fingerprint retry ----------------------------------------------------
+
+@test "a closed window is reopened by a fingerprint scan: one dialog, a second signature, the passphrase" {
+  keystore_config
+  run --separate-stderr env FAKE_KEYSTORE=locked "$ASKPASS" "$PROMPT"
+  [ "$status" -eq 0 ]
+  # Counted before expected_pass, which asks the fake Keystore itself.
+  [ "$(keystore_calls)" -eq 2 ]
+  [ "$(fingerprint_calls)" -eq 1 ]
+  grep -qF 'termux-fingerprint|-t|fm: unlock the device key|' "$FAKE_LOG"
+  [ ! -e "$COOL" ]
+  [ "$output" = "$(expected_pass)" ]
+}
+
+@test "fm status through the fake ssh connects after the fingerprint retry" {
+  keystore_config
+  export FAKE_ASKPASS=passphrase FAKE_KEYSTORE=locked
+  run "$FM" status
+  [ "$status" -eq 0 ]
+  [ "$(cat "$FAKE_STATE/askpass-answer")" = "$(expected_pass)" ]
+  [ "$(fingerprint_calls)" -eq 1 ]
+}
+
+@test "a failed, unknown, malformed or timed-out scan keeps the refusal and starts the cooldown" {
+  keystore_config
+  for fp in failure error garbage timeout; do
+    rm -f "$COOL"
+    reset_fakes
+    run --separate-stderr env FAKE_KEYSTORE=locked FAKE_FINGERPRINT=$fp "$ASKPASS" "$PROMPT"
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ $stderr == *"fingerprint not confirmed"* && $stderr == *"lock and unlock the phone, then retry"* ]]
+    [ "$(keystore_calls)" -eq 1 ]
+    [ -s "$COOL" ]
+  done
+  # Inside the cooldown neither the Keystore nor the dialog is asked again.
+  reset_fakes
+  run --separate-stderr env FAKE_KEYSTORE=locked "$ASKPASS" "$PROMPT"
+  [ "$status" -eq 1 ]
+  [ "$(keystore_calls)" -eq 0 ]
+  [ "$(fingerprint_calls)" -eq 0 ]
+}
+
+@test "an accepted scan the Keystore still refuses gives the unlock hint" {
+  keystore_config
+  run --separate-stderr env FAKE_KEYSTORE=expired "$ASKPASS" "$PROMPT"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ $stderr == *"still did not sign"* && $stderr == *"lock and unlock the phone, then retry"* ]]
+  [ "$(keystore_calls)" -eq 2 ]
+  [ -s "$COOL" ]
+}
+
+@test "without termux-fingerprint the helper refuses as before, with one Keystore call" {
+  keystore_config
+  hide_fixture termux-fingerprint
+  run --separate-stderr env FAKE_KEYSTORE=locked "$ASKPASS" "$PROMPT"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ $stderr == *"lock and unlock the phone, then retry"* && $stderr != *fingerprint* ]]
+  [ "$(keystore_calls)" -eq 1 ]
+  [ -s "$COOL" ]
+}
+
+# --- fresh environments (notification actions) ----------------------------
+
+# preload_stand_in: a real shared library that is safe to preload here, placed
+# where termux-exec lives under a sandbox PREFIX.
+preload_stand_in() {
+  lib=${SANDBOX_LD_PRELOAD%%:*}
+  [ -n "$lib" ] || lib=$(ldd "$(command -v sh)" 2>/dev/null | awk '/libc[.]so/{print $3; exit}')
+  [ -f "$lib" ] || skip "no shared library to stand in for termux-exec"
+  mkdir -p "$SANDBOX/prefix/lib"
+  cp "$lib" "$SANDBOX/prefix/lib/libtermux-exec-ld-preload.so"
+}
+
+@test "without /usr/bin/env and LD_PRELOAD, ssh gets termux-exec so it can start the helper" {
+  preload_stand_in
+  keystore_config
+  export FAKE_ASKPASS=passphrase
+  run env -u LD_PRELOAD PREFIX="$SANDBOX/prefix" FM_TEST_ENV_BIN="$SANDBOX/no-env" sh "$FM" status
+  [ "$status" -eq 0 ]
+  grep -qxF "askpass-preload|$SANDBOX/prefix/lib/libtermux-exec-ld-preload.so" "$FAKE_LOG"
+  [ "$(cat "$FAKE_STATE/askpass-answer")" = "$(expected_pass)" ]
+}
+
+@test "an existing LD_PRELOAD is kept, and nothing is added without the alias" {
+  preload_stand_in
+  mine=$SANDBOX/prefix/lib/libtermux-exec-ld-preload.so
+  keystore_config
+  run env LD_PRELOAD="$mine" PREFIX="$SANDBOX/prefix" FM_TEST_ENV_BIN="$SANDBOX/no-env" sh "$FM" status
+  [ "$status" -eq 0 ]
+  grep -qxF "askpass-preload|$mine" "$FAKE_LOG"
+  reset_fakes
+  write_config
+  run env -u LD_PRELOAD PREFIX="$SANDBOX/prefix" FM_TEST_ENV_BIN="$SANDBOX/no-env" sh "$FM" status
+  [ "$status" -eq 0 ]
+  refute grep '^askpass-' "$FAKE_LOG"
 }
 
 @test "a real ssh-keygen key encrypted with the derived passphrase opens with it, and only with it" {

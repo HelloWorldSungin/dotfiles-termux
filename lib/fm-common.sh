@@ -196,10 +196,35 @@ fm_require_route() {
 # environment changes; the ssh arguments are identical either way.
 fm_ssh_run() {
   if [ -n "${fm_route_keystore:-}" ]; then
-    SSH_ASKPASS="${FM_ROOT:?}/bin/fm-askpass" SSH_ASKPASS_REQUIRE=force command ssh "$@"
+    fm_askpass_preload
+    if [ -n "$fm_preload" ]; then
+      LD_PRELOAD=$fm_preload SSH_ASKPASS="${FM_ROOT:?}/bin/fm-askpass" SSH_ASKPASS_REQUIRE=force command ssh "$@"
+    else
+      SSH_ASKPASS="${FM_ROOT:?}/bin/fm-askpass" SSH_ASKPASS_REQUIRE=force command ssh "$@"
+    fi
   else
     command ssh "$@"
   fi
+}
+
+# fm_askpass_preload: set fm_preload to the termux-exec library when ssh could
+# not otherwise start fm-askpass. Its "#!/usr/bin/env sh" line works on Android
+# only through termux-exec (LD_PRELOAD), which a Termux shell has but a
+# notification action or other fresh environment does not; without it ssh
+# fails with "exec(fm-askpass): No such file or directory". An existing
+# LD_PRELOAD is left alone, and nothing is added where /usr/bin/env exists.
+# FM_TEST_ENV_BIN stands in for /usr/bin/env in tests.
+fm_askpass_preload() {
+  fm_preload=
+  [ -z "${LD_PRELOAD:-}" ] || return 0
+  [ ! -x "${FM_TEST_ENV_BIN:-/usr/bin/env}" ] || return 0
+  [ -n "${PREFIX:-}" ] || return 0
+  for fm_lib in libtermux-exec-ld-preload.so libtermux-exec.so; do
+    if [ -f "$PREFIX/lib/$fm_lib" ]; then
+      fm_preload=$PREFIX/lib/$fm_lib
+      return 0
+    fi
+  done
 }
 
 # fm_ssh REMOTE_WORD...
