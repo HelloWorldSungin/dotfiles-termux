@@ -1,0 +1,16 @@
+#!/bin/sh
+# Fake termux-fingerprint. Records argv in $FAKE_LOG. FAKE_FINGERPRINT picks
+# the answer: success (default) | failure | error | garbage | timeout.
+{
+  printf 'termux-fingerprint'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+} >>"${FAKE_LOG:?}"
+case ${FAKE_FINGERPRINT:-success} in
+  success) printf '{"errors":[],"failed_attempts":0,"auth_result":"AUTH_RESULT_SUCCESS"}\n' ;;
+  failure) printf '{"errors":[],"failed_attempts":3,"auth_result":"AUTH_RESULT_FAILURE"}\n' ;;
+  error) printf '{"errors":["ERROR_NO_ENROLLED_FINGERPRINTS"],"failed_attempts":0,"auth_result":"AUTH_RESULT_UNKNOWN"}\n' ;;
+  garbage) printf '{"auth_result":"AUTH_RESULT_SUCCESS"}{"auth_result":"AUTH_RESULT_FAILURE"}\n' ;;
+  timeout) exit 124 ;;
+  *) echo "fake termux-fingerprint: bad FAKE_FINGERPRINT" >&2; exit 96 ;;
+esac

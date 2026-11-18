@@ -37,6 +37,7 @@ commands:
   port      add|list|delete loopback-only SSH tunnels to host dev ports
   profile   list, apply, inspect or reset an explicit Termux preset (Fold cover, DeX, tablet)
   shortcut  list, install, remove or run Termux:Widget shortcuts for fm actions
+  boot      install or remove the attended boot notification (Termux:Boot); connect on tap
   help      show this help
 
 Config: ${XDG_CONFIG_HOME:-~/.config}/fm/config (override with FM_CONFIG).

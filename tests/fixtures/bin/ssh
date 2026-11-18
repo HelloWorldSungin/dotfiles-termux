@@ -31,7 +31,13 @@
 if [ -n "${SSH_ASKPASS_REQUIRE:-}${SSH_ASKPASS:-}" ]; then
   printf 'askpass-env|%s|%s\n' "${SSH_ASKPASS:-}" "${SSH_ASKPASS_REQUIRE:-}" >>"$FAKE_LOG"
 fi
-if [ -n "${FAKE_ASKPASS:-}" ]; then
+# A control request (-O) talks to an existing master and never authenticates,
+# so only connecting calls ask.
+fake_is_control=0
+for a in "$@"; do
+  [ "$a" != -O ] || fake_is_control=1
+done
+if [ -n "${FAKE_ASKPASS:-}" ] && [ "$fake_is_control" -eq 0 ]; then
   fake_key=
   fake_prev=
   for a in "$@"; do

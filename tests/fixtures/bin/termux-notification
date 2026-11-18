@@ -1,0 +1,20 @@
+#!/bin/sh
+# Fake termux-notification. Records argv in $FAKE_LOG (one line, fields joined
+# by |) and the actions in $FAKE_STATE/notification-* so a test can "tap" a
+# button. FAKE_NOTIFY_FAIL=1 makes the request fail.
+{
+  printf 'termux-notification'
+  for a in "$@"; do printf '|%s' "$a"; done
+  printf '\n'
+} >>"${FAKE_LOG:?}"
+[ "${FAKE_NOTIFY_FAIL:-}" != 1 ] || exit 1
+rm -f "${FAKE_STATE:?}"/notification-*
+while [ $# -gt 0 ]; do
+  case $1 in
+    --id | --title | --content | --button1 | --button2 | --button1-action | --button2-action)
+      [ $# -ge 2 ] || exit 1
+      printf '%s' "$2" >"$FAKE_STATE/notification-${1#--}"
+      shift 2 ;;
+    *) echo "fake termux-notification: unexpected option $1" >&2; exit 98 ;;
+  esac
+done
