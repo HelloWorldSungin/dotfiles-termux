@@ -84,7 +84,7 @@ Optional, and off unless the device config sets `FM_KEY_KEYSTORE_ALIAS`. The dev
   Failures carry a **Retry** button that runs Connect again, and only when tapped. No wake lock is taken; a tunnel Android drops shows `down` in `fm port list`.
 - **Notification actions** run `sh -c` in a fresh environment, so they name absolute paths and set `PREFIX` and `PATH="$PREFIX/bin:$PATH"` themselves. `notify` and `connect` refuse without a Termux `PREFIX` (exit 6), and need the Termux:API commands they use (exit 5).
 - **Disable:** Dismiss the notification, `fm boot remove`, or disable the Termux:Boot app. Close an opened tunnel with `fm port delete lavish`.
-- Tests: `tests/boot.bats`, which runs the installed script and "taps" the recorded button actions against fake ssh, `termux-notification` and `termux-fingerprint`. Real Termux:Boot delivery, lock-screen taps and the Android notification UI are NOT RUN.
+- Tests: `tests/boot.bats`, which runs the installed script and "taps" the recorded button actions against fake ssh, `termux-notification` and `termux-fingerprint`. On the Fold (2026-11-18), Termux:Boot delivery, the notification, Connect, Retry, the Twingate-off path and lock-screen taps all behaved as described. Termux:Boot ran about 2 minutes after boot, and only after it had been opened once. A lock-screen tap cannot pass the fingerprint step until you unlock. Results: `docs/design-biometric-boot.md`.
 
 ## Exit codes
 
