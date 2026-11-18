@@ -29,7 +29,10 @@ sh bootstrap.sh --dry-run   # prints the plan, changes nothing
 sh bootstrap.sh
 sh bootstrap.sh --dev       # optional: also install the tools `make check` needs
 sh bootstrap.sh --herdr     # optional: also install the Herdr client and starship prompt
+sh bootstrap.sh --claude    # optional: also install Claude Code (pinned claude-code-termux)
 ```
+
+Setting up a new device from scratch, including Claude Code and the unlock-gated key: follow [docs/new-device.md](docs/new-device.md). It ends with a prompt you can paste into Claude Code on the new device.
 
 `bootstrap.sh` refuses to run anywhere except Termux (it checks `uname -o` is Android and `$PREFIX` is `.../com.termux/files/usr`), and does so before any change. It is safe to re-run: a second run changes nothing. It:
 
@@ -40,6 +43,13 @@ sh bootstrap.sh --herdr     # optional: also install the Herdr client and starsh
 - creates `~/.config/fm/config` from [config/fm.conf.example](config/fm.conf.example) only if absent (mode 600);
 - only with `--dev`: also installs `shellcheck`, `git`, `make` and `clang` the same way, and [bats-core](https://github.com/bats-core/bats-core) v1.10.0 (the version Ubuntu 24.04 CI uses) into `~/.local`. bats has no Termux package, so `--dev` is the one step that fetches from GitHub: it clones the `v1.10.0` tag and installs only if it resolves to the pinned commit `f7defb94362f2053a3e73d13086a167448ea9133`. An existing `~/.local/bin/bats` is never replaced. Run the checks afterward with `PATH="$HOME/.local/bin:$PATH" make check`;
 - only with `--herdr`: also installs `starship` and `curl` the same way, and the official static [Herdr](https://github.com/herdrdev/herdr) `herdr-linux-aarch64` v0.9.5 client into `~/.local/bin/herdr`. Herdr has no Termux package, so it is downloaded over HTTPS from the pinned release URL and installed only if its SHA-256 matches the pin in `bootstrap.sh`. Other architectures are skipped with a warning, and an existing `~/.local/bin/herdr` is never replaced. It also copies [config/starship.toml](config/starship.toml), a one-line plain-text prompt, to `~/.config/starship.toml` if no config exists there. The managed zsh config adds `~/.local/bin` to `PATH` when it exists and starts starship only when both starship and its config are present; prompt only, with no key bindings or terminal-mode changes.
+- only with `--claude`: also installs `curl` and `bash` the same way, then Claude Code through the community package [gtbuchanan/claude-code-termux](https://github.com/gtbuchanan/claude-code-termux), pinned to release v2026.11.85, the one running on the Galaxy Fold.
+  - Anthropic ships Claude Code only as glibc Linux builds, so `npm i -g @anthropic-ai/claude-code` does not run on Termux. The package downloads Anthropic's `linux-arm64` build and patches its ELF interpreter for Termux's glibc loader.
+  - The release `.deb` and the `install.sh` from the release's tag commit must both match their SHA-256 pins in `bootstrap.sh` before anything runs. The installer then runs with `CLAUDE_CODE_DEB` set to the verified `.deb`.
+  - **This is the one bootstrap step that changes package sources:** the installer adds Termux's glibc repository (the `glibc-repo` package).
+  - The package merges `env.LD_PRELOAD` (termux-exec for Claude's subprocesses) and `autoUpdates: false` into `~/.claude/settings.json`.
+  - An installed `claude-code-termux` package is left alone. Update it with `claude-code-termux-update`, never with Claude Code's own updater.
+  - Non-aarch64 devices and the Google Play build of Termux are skipped with a warning.
 
 Existing files are preserved: only the marked block is replaced or removed, the first change to a file saves `<file>.dotfiles-termux.bak` (never overwritten later), a symlinked target is skipped with a warning, and damaged markers are left alone. For properties, bootstrap replaces or removes only an intact legacy bootstrap block; other existing blocks are left untouched (see [profile ownership rules](docs/profiles.md#ownership-rules)). An unmanaged `extra-keys` setting prevents adding the bootstrap layout or causes that intact legacy block to be removed. If `~/.termux/termux.properties` does not exist but `~/.config/termux/termux.properties` does, bootstrap skips the properties step with a warning, because Termux reads only the first of the two files and a new first file would hide the second. Restart Termux after the first run so the login shell and properties apply.
 
