@@ -207,8 +207,8 @@ Re-encrypting in place (`ssh-keygen -p`) avoids the host change, but the old une
 
 | ID | Action | What it settles |
 | --- | --- | --- |
-| S1 | `termux-keystore generate fm-spike -a RSA -s 3072 -u 60`; `list`; sign the same challenge twice and compare hashes only; lock 60+ s and sign again; `delete fm-spike` | Hardware enforcement on this phone, RSA determinism, expiry behavior and error text |
-| S2 | With the spike key, unlock by fingerprint (not PIN) and sign | A fingerprint unlock opens the window |
+| S1 (**passed**) | `termux-keystore generate fm-spike -a RSA -s 3072 -u 60`; `list`; sign the same challenge twice and compare hashes only; lock 60+ s and sign again; `delete fm-spike` | Hardware enforcement on this phone, RSA determinism, expiry behavior and error text |
+| S2 (**passed**) | With the spike key, unlock by fingerprint (not PIN) and sign | A fingerprint unlock opens the window |
 | S3 | Post a harmless notification whose action runs `termux-toast ok`; tap it from the lock screen | Lock-screen action behavior |
 | S4 | Install a harmless boot script that only posts a notification; reboot; remove it | Termux:Boot delivery on Android 17 |
 | S5 | Twingate disconnected, tap Connect | Exit 4 path and notification text |
@@ -216,6 +216,20 @@ Re-encrypting in place (`ssh-keygen -p`) avoids the host change, but the old une
 | S7 | After the real key switch, run the Herdr wrapper | Herdr's ssh inherits `SSH_ASKPASS` and connects |
 
 Then rerun the existing device checks that use the route (tracer E1, H1-H5; profiles S1, S2, S4) with the new key.
+
+### Spike results (observed on the Galaxy Fold SM-F971U1, Android 17, Termux:API 0.53.0, 2026-11-18)
+
+**S1 and S2 passed.** The throwaway key `fm-spike` was created and then deleted; `termux-keystore list` is `[]` again. Only signature sizes and hash prefixes were recorded, never a signature.
+
+- **Hardware enforcement:** `list` reported `inside_secure_hardware: true` and `user_authentication.enforced_by_secure_hardware: true`, with `validity_duration_seconds: 60`.
+- **Closed window:** with the last unlock older than 60 s, `sign` printed nothing on stdout and nothing on stderr, and exited 0. Termux:API posted a "Termux:API Error / Error in ResultReturner" notification carrying `android.security.keystore.UserNotAuthenticatedException: User not authenticated`. `fm-askpass` treats exactly that empty result as "unlock needed".
+- **Fingerprint unlock (S2):** after a lock and a **fingerprint** unlock, signing worked at once.
+- **Determinism:** every signature inside the window was identical (384 bytes, one SHA-256 across 18 signatures over about 60 s). The v1 derivation is reproducible.
+- **Expiry:** signing was refused again 61 s after the first success, with the screen still on and the phone in use. The window counts from the unlock, not from screen activity.
+
+**Finding: refused signatures post error notifications.** Each refused `sign` makes Termux:API post the error notification above. A connection attempted outside the window therefore shows one such notification. Something that retries, like the 3 s spike loop or a reconnecting Herdr, piles them up. The mitigations, decided 2026-11-18:
+1. You turn off **Termux → Settings → Termux → Debugging → Logging → "Plugin Error Notifications"**. Termux:API checks this Termux preference (`plugin_error_notifications_enabled`, default on) before posting. Errors are still logged. It silences error notifications from every Termux plugin, not only the keystore.
+2. `fm-askpass` gets a short cooldown: right after a refusal it refuses again without calling the Keystore, so a burst of retries makes at most one request.
 
 ## Approval checklist
 
@@ -225,7 +239,7 @@ Each line is a separate approval, in this order. None is part of the docs PR.
 - [x] Approve this design (option A, boot shape), 2026-11-18.
 - [x] Implementation PR 1: `fm-askpass` and `FM_KEY_KEYSTORE_ALIAS` plus tests (#14). Source only.
 - [x] Implementation PR 2: `fm boot` plus tests (#15). Source only.
-- [ ] Device spike S1-S2: generate and then **delete** a throwaway Keystore key.
+- [x] Device spike S1-S2: generate and then **delete** a throwaway Keystore key (2026-11-18, [results](#spike-results-observed-on-the-galaxy-fold-sm-f971u1-android-17-termuxapi-0530-2026-11-18)).
 - [ ] Device spike S3-S4: one harmless notification, and one harmless `~/.termux/boot` script installed then removed (with a reboot).
 - [ ] Generate the real Keystore key and the new encrypted device key on the phone.
 - [ ] **CT110:** append the new public key to `authorized_keys`, keeping the old line.

@@ -97,7 +97,7 @@ Run on the real device, one preset at a time; record what you observed (not what
 | **P4** `KEYBOARD` key hides the on-screen keyboard (`fold-cover`); the row fits the width, also after folding and unfolding | NOT RUN | n/a | n/a |
 | **P5** with the hardware keyboard attached, the on-screen keyboard stays hidden when Termux starts (`hide-soft-keyboard-on-startup`); single row usable with mouse and keyboard | n/a | NOT RUN | n/a |
 | **P6** `DEL` and `BKSP` keys present and working (`tablet`) | n/a | n/a | NOT RUN |
-| **P8** `fold`: ☰ opens and closes the session list; `PASTE` pastes the Android clipboard; swipe up on `PASTE` gives `/`, on `UP` gives `PGUP`, on `DOWN` gives `PGDN` | NOT RUN | NOT RUN | n/a |
+| **P8** `fold`: ☰ opens and closes the session list; `PASTE` pastes the Android clipboard; swipe up on `PASTE` gives `/`, on `UP` gives `PGUP`, on `DOWN` gives `PGDN` | PASS for ☰, `PASTE` and `/` (2026-11-18); `PGUP`/`PGDN` swipes not reported | NOT RUN | n/a |
 | **P7** reselect another preset, `fm profile reset`, rerun `sh bootstrap.sh`: your own settings (for example `bell-character`) survive each step; profile commands refuse edited blocks and conflicting options; bootstrap preserves nonlegacy blocks | NOT RUN | NOT RUN | NOT RUN |
 | **C1** Android paste into the terminal by long-press, Ctrl+Alt+V, Ctrl+Shift+V and mouse right-click: which work, and that none changes what Ctrl+V sends | NOT RUN | NOT RUN | NOT RUN |
 | **C2** `fm clip get` and the `clip-show` shortcut (Termux in the foreground, then from the widget) return the Android clipboard text; note any background restriction | NOT RUN | NOT RUN | NOT RUN |
