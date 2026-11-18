@@ -1,6 +1,6 @@
 # Design proposal: unlock-gated device key and attended boot tunnel
 
-**Status: PROPOSAL, not approved, nothing implemented.** This document designs the two remaining v1 requirements together because they depend on each other:
+**Status: PROPOSAL, not approved, nothing implemented.** Your design decisions were recorded on 2026-11-18 ([decisions](#decisions)); approving the design itself and every action in the checklist is still pending. This document designs the two remaining v1 requirements together because they depend on each other:
 
 1. **Unlock-gated key storage:** the phone's SSH identity for CT110 is usable only shortly after you unlock the phone (fingerprint or PIN), instead of sitting usable on disk.
 2. **Attended boot-time tunnel:** after the phone boots, the CT110 route (and optionally the Lavish tunnel) can come up, but only when you act. Nothing uses a credential unattended at boot.
@@ -98,7 +98,7 @@ passphrase = base64( SHA-256( signature ) )          # one line, never written t
 
 - **RSA only.** RSA PKCS#1 v1.5 signatures are deterministic, so the same key and challenge always give the same passphrase. ECDSA uses a random nonce and would give a different passphrase every time, so EC keys are refused. Spike S1 must confirm determinism on this phone's Keystore before anything depends on it.
 - **The challenge is versioned** (`v1`). A future derivation change uses a new version and a re-encryption step, never a silent change.
-- The Keystore key is generated with `termux-keystore generate ALIAS -a RSA -s 3072 -u N`. N is your decision (proposed: 300 seconds).
+- The Keystore key is generated with `termux-keystore generate ALIAS -a RSA -s 3072 -u N`. N is **300 seconds** (decided).
 
 ### The askpass helper (`libexec/fm-askpass`, proposed)
 
@@ -119,7 +119,15 @@ OpenSSH runs `$SSH_ASKPASS PROMPT` when `SSH_ASKPASS_REQUIRE=force`. In that mod
   - When it is unset, fm behaves exactly as today. That is the rollback.
   - When it is set, `fm_require_route` also requires local `termux-keystore` (exit 5 if missing).
   - It is added the usual way: the parser case, validation, `fm config` and `config/fm.conf.example`.
-- Your personal `herdr --remote ct110` reads `~/.ssh/config` and is not fm. It can reuse the helper by exporting the same two variables in a wrapper or the `herdr-ct110` widget script. fm never edits `~/.ssh/config`; that change is yours.
+- `SSH_ASKPASS` must name one executable file, so the helper ships as an executable shim `bin/fm-askpass` that runs `libexec/fm-askpass` with `sh`, like `bin/fm`.
+- **Herdr wrapper (decided: include).** Your personal `herdr --remote ct110` reads `~/.ssh/config` and is not fm. The implementation PR documents a wrapper for your `herdr-ct110` widget script:
+
+  ```sh
+  SSH_ASKPASS="$HOME/dotfiles-termux/bin/fm-askpass" SSH_ASKPASS_REQUIRE=force \
+    exec "$HOME/.local/bin/herdr" --remote ct110
+  ```
+
+  The helper answers only for the key named by `FM_KEY_NAME`, so your `ct110` entry's `IdentityFile` must point at that same key (with `IdentitiesOnly yes`, as the README already asks). Its host key must already be in `known_hosts`, because the helper refuses host-key prompts. Whether Herdr passes its environment through to the `ssh` it spawns is **unverified** (spike S7). fm never edits `~/.ssh/config` or your widget script; applying the wrapper is yours.
 
 ### Interaction with the route contract
 
@@ -132,8 +140,8 @@ The [rules every slice follows](interfaces.md#rules-every-slice-follows) stay as
 - **`fm boot install|remove|status`** writes or removes exactly one owned script, `~/.termux/boot/fm-boot`. It uses the same ownership rules as `fm shortcut`: marker plus checksum, refuse on an edited or foreign file (exit 7), refuse a symlinked directory, refuse outside Termux (exit 6), mode 0700. Nothing installs it implicitly. Bootstrap never creates `~/.termux/boot`.
 - **The boot script does one thing:** it posts a single notification with a fixed id: "CT110: tap Connect when you're ready", with buttons **Connect** and **Dismiss**. It never calls `ssh`, `termux-keystore`, `termux-fingerprint` or `termux-wake-lock`, and starts no tunnel and no loop.
 - **Connect** runs `fm boot connect` in the background:
-  1. Optional: `termux-fingerprint -t "Connect to CT110"` as a presence confirmation. Anything other than `AUTH_RESULT_SUCCESS` stops here and updates the notification. This is UX against a stray tap, not security.
-  2. `fm status`, then, if you chose it, `fm port add lavish 14387 4387`, the same as the `lavish-open` shortcut.
+  1. `termux-fingerprint -t "Connect to CT110"` as a presence confirmation (decided: included). Anything other than `AUTH_RESULT_SUCCESS` stops here and updates the notification. This is UX against a stray tap, not security.
+  2. `fm status`, then `fm port add lavish 14387 4387` (decided: both), the same as the `lavish-open` shortcut. A Lavish failure is reported separately from a successful status.
   3. It replaces the notification with the outcome:
      - "connected" (and the Lavish URL, if opened);
      - "CT110 unreachable: is Twingate connected?" with **Retry** (exit 4);
@@ -146,6 +154,9 @@ The [rules every slice follows](interfaces.md#rules-every-slice-follows) stay as
 `BOOT_COMPLETED` only arrives after you unlock the phone, so at the moment the boot script runs the Keystore window *would* be open. The attendance guarantee therefore cannot come from the Keystore. It comes from the boot script structurally making zero credential or network calls, and tests enforce that. The credential is used only after you tap Connect. If you tap more than N seconds after the last unlock, the askpass refusal path asks you to unlock and retry.
 
 ### Failure, retry, battery, cancel
+
+- **Open connections outlive the window.** The key is used only while a connection authenticates. An open `fm attach`, `herdr --remote` session or `fm port` tunnel keeps working after the 300 s window closes.
+- **Reconnecting after the window.** If Termux is closed by mistake, or the network drops, its ssh processes end. A new connection needs the key again. The window counts from your **last unlock**, not from how long the screen has been on. More than 300 s after the last unlock, lock and unlock the phone (power button, then fingerprint), then reconnect. The askpass refusal message says exactly this. Whether a `termux-fingerprint` success also reopens the window is unverified (spike S2); the design does not rely on it.
 
 - **No Twingate:** `fm status` exits 4. The notification says so and offers Retry. Nothing retries by itself: no backoff loop, no job scheduler, no background polling.
 - **Retry** is the same Connect action, run only when you tap it.
@@ -202,6 +213,7 @@ Re-encrypting in place (`ssh-keygen -p`) avoids the host change, but the old une
 | S4 | Install a harmless boot script that only posts a notification; reboot; remove it | Termux:Boot delivery on Android 17 |
 | S5 | Twingate disconnected, tap Connect | Exit 4 path and notification text |
 | S6 (optional) | `pkg install tergent` and a throwaway keystore key; `ssh-keygen -D` | Whether option C1 is viable here |
+| S7 | After the real key switch, run the Herdr wrapper | Herdr's ssh inherits `SSH_ASKPASS` and connects |
 
 Then rerun the existing device checks that use the route (tracer E1, H1-H5; profiles S1, S2, S4) with the new key.
 
@@ -209,7 +221,8 @@ Then rerun the existing device checks that use the route (tracer E1, H1-H5; prof
 
 Each line is a separate approval, in this order. None is part of the docs PR.
 
-- [ ] Approve this design (option A, boot shape) and answer the decisions below.
+- [x] Answer the [decisions](#decisions) (2026-11-18).
+- [ ] Approve this design (option A, boot shape).
 - [ ] Implementation PR 1: `fm-askpass` and `FM_KEY_KEYSTORE_ALIAS` plus tests. Source only.
 - [ ] Implementation PR 2: `fm boot` plus tests. Source only.
 - [ ] Device spike S1-S2: generate and then **delete** a throwaway Keystore key.
@@ -220,11 +233,13 @@ Each line is a separate approval, in this order. None is part of the docs PR.
 - [ ] `fm boot install` (activates the boot script).
 - [ ] **CT110:** remove the old key's line, then delete the old key file on the phone (after confirming another way into CT110).
 
-## Decisions for you
+## Decisions
 
-1. **Mechanism:** option A as recommended, or run the tergent spike (S6) first and prefer C1 if it works?
-2. **Unlock window N:** proposed 300 s. Shorter is safer but makes you unlock more often, for example to reconnect a dropped tunnel.
-3. **Key:** rotate to a new key (recommended, needs two CT110 changes) or re-encrypt the existing key in place (no host change, weaker)?
-4. **Boot scope:** Connect runs `fm status` only, or also opens the Lavish tunnel?
-5. **Presence confirmation:** include the `termux-fingerprint` step before Connect (UX only)?
-6. **Herdr:** should the design include a documented wrapper so your `herdr --remote ct110` uses the same helper?
+Recorded on 2026-11-18, from your answers:
+
+1. **Mechanism:** option A, the Keystore-derived passphrase with the fm askpass helper. tergent stays an optional, unscheduled spike (S6).
+2. **Unlock window N:** 300 seconds. Open connections outlive it; a reconnect after it needs a lock and unlock first.
+3. **Key:** rotate to a new key (two separately approved CT110 `authorized_keys` changes), not re-encrypt in place.
+4. **Boot scope:** Connect runs `fm status` and then opens the Lavish tunnel.
+5. **Presence confirmation:** yes, a `termux-fingerprint` prompt before Connect (UX only, not security).
+6. **Herdr:** yes, the implementation documents the wrapper above for your `herdr-ct110` script.
