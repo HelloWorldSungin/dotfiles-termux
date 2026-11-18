@@ -12,6 +12,7 @@ setup() {
   setup_sandbox
   ASKPASS=$REPO/bin/fm-askpass
   PROMPT="Enter passphrase for key '$HOME/.ssh/device-key': "
+  COOL=$XDG_STATE_HOME/fm/askpass-refused
 }
 
 keystore_config() {
@@ -27,6 +28,7 @@ expected_pass() {
 }
 
 ssh_lines() { grep '^ssh|' "$FAKE_LOG"; }
+keystore_calls() { count_calls '^termux-keystore[|]'; }
 
 # --- configuration --------------------------------------------------------
 
@@ -182,14 +184,62 @@ ssh_lines() { grep '^ssh|' "$FAKE_LOG"; }
 @test "Keystore refusals, failures, truncation and timeouts give the unlock hint and no passphrase" {
   keystore_config
   for mode in expired fail short; do
+    rm -f "$COOL"
     run --separate-stderr env FAKE_KEYSTORE=$mode "$ASKPASS" "$PROMPT"
     [ "$status" -eq 1 ]
     [ -z "$output" ]
     [[ $stderr == *"lock and unlock the phone, then retry"* ]]
   done
+  rm -f "$COOL"
   run --separate-stderr env FAKE_TIMEOUT=1 "$ASKPASS" "$PROMPT"
   [ "$status" -eq 1 ]
   [ -z "$output" ]
+}
+
+@test "after a Keystore refusal the helper waits out a 10 s cooldown before asking again" {
+  keystore_config
+  run --separate-stderr env FAKE_KEYSTORE=expired "$ASKPASS" "$PROMPT"
+  [ "$status" -eq 1 ]
+  [ "$(keystore_calls)" -eq 1 ]
+  [[ $(cat "$COOL") =~ ^[0-9]+$ ]]
+  [ "$(stat -c %a "$COOL")" = 600 ]
+  [ "$(stat -c %a "${COOL%/*}")" = 700 ]
+  # A burst of retries inside the cooldown never reaches the Keystore, so
+  # Termux:API posts no further error notifications.
+  for _ in 1 2 3; do
+    run --separate-stderr "$ASKPASS" "$PROMPT"
+    [ "$status" -eq 1 ]
+    [ -z "$output" ]
+    [[ $stderr == *"refused "*"s ago"* && $stderr == *"lock and unlock the phone"* ]]
+  done
+  [ "$(keystore_calls)" -eq 1 ]
+  # Once the cooldown has passed, the Keystore is asked again; success clears it.
+  echo $(($(date +%s) - 11)) >"$COOL"
+  run --separate-stderr "$ASKPASS" "$PROMPT"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(expected_pass)" ]
+  [ ! -e "$COOL" ]
+}
+
+@test "the cooldown ignores garbage and future times, never follows a symlink, and prompt refusals do not start it" {
+  keystore_config
+  run --separate-stderr "$ASKPASS" "Are you sure you want to continue connecting (yes/no/[fingerprint])? "
+  [ "$status" -eq 1 ]
+  [ ! -e "$COOL" ]
+  mkdir -p "${COOL%/*}"
+  for junk in 'abc' '' "$(($(date +%s) + 3600))"; do
+    printf '%s\n' "$junk" >"$COOL"
+    reset_fakes
+    run --separate-stderr "$ASKPASS" "$PROMPT"
+    [ "$status" -eq 0 ]
+    [ "$(keystore_calls)" -eq 1 ]
+  done
+  printf 'mine\n' >"$SANDBOX/target"
+  ln -s "$SANDBOX/target" "$COOL"
+  run --separate-stderr env FAKE_KEYSTORE=expired "$ASKPASS" "$PROMPT"
+  [ "$status" -eq 1 ]
+  [ "$(cat "$SANDBOX/target")" = mine ]
+  [ -L "$COOL" ]
 }
 
 @test "the helper refuses without the alias, with a missing Keystore command, and on a terminal" {
@@ -214,13 +264,16 @@ ssh_lines() { grep '^ssh|' "$FAKE_LOG"; }
   refute grep '^termux-keystore' "$FAKE_LOG"
 }
 
-@test "the helper writes nothing under HOME or TMPDIR" {
+@test "the helper writes nothing secret: no files on success, only the cooldown timestamp after a refusal" {
   keystore_config
-  before=$(home_listing; find "$TMPDIR" -mindepth 1 | sort)
+  before=$(home_listing; find "$TMPDIR" "$XDG_STATE_HOME" -mindepth 1 2>/dev/null | sort)
   run --separate-stderr "$ASKPASS" "$PROMPT"
   [ "$status" -eq 0 ]
+  [ "$(home_listing; find "$TMPDIR" "$XDG_STATE_HOME" -mindepth 1 2>/dev/null | sort)" = "$before" ]
   run --separate-stderr env FAKE_KEYSTORE=expired "$ASKPASS" "$PROMPT"
-  [ "$(home_listing; find "$TMPDIR" -mindepth 1 | sort)" = "$before" ]
+  [ "$(home_listing; find "$TMPDIR" -mindepth 1 | sort)" = "$(printf '%s\n' "$before" | grep -v "^$XDG_STATE_HOME" || true)" ]
+  [ "$(find "$XDG_STATE_HOME" -type f)" = "$COOL" ]
+  [[ $(cat "$COOL") =~ ^[0-9]+$ ]]
 }
 
 @test "a real ssh-keygen key encrypted with the derived passphrase opens with it, and only with it" {
