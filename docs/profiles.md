@@ -55,6 +55,8 @@ The preset lives in the same marked block `bootstrap.sh` uses in `~/.termux/term
 | `tunnel-list` | `fm port list` | `fm port` |
 | `tunnel-add` | `fm port add NAME LOCAL_PORT REMOTE_PORT`, asking for the three values on a terminal | `fm port` |
 | `tunnel-delete` | `fm port delete NAME`, asking for the name on a terminal | `fm port` |
+| `lavish-open` | `fm port add lavish 14387 4387` (host Lavish at `http://127.0.0.1:14387` in Chrome) | `fm port` |
+| `lavish-close` | `fm port delete lavish` | `fm port` |
 | `note` (`fm-note`) | `fm note --upload`: dictate, keep locally, upload to `FM_UPLOAD_DIR` | `fm note` (and the Termux:API app) |
 
 - **Capability gate.** A shortcut is available only when its `libexec/fm-<command>` file exists in the checkout (never a `PATH` lookup). `install` refuses an unavailable one, and an already-installed script refuses at run time with exit `6` before anything runs.
@@ -62,6 +64,7 @@ The preset lives in the same marked block `bootstrap.sh` uses in `~/.termux/term
 - **Tunnels use the landed `fm port` command.** The three tunnel shortcuts follow the [loopback tunnel interface](interfaces.md#fm-port-tunnels) delivered by [pull request 2](https://github.com/HelloWorldSungin/dotfiles-termux/pull/2). Real device behavior remains NOT RUN.
 - **No file or photo shortcuts.** Use the [files and photos commands](interfaces.md#files-and-photos-slice-b) directly. The `note` shortcut uploads only the note it just saved.
 - **Ownership.** A script is ours only if its second line carries our marker and a checksum of the rest. `install` and `remove` touch only such unmodified scripts. Another file, link or folder named `fm-<id>`, an edited script, and a symlinked `~/.shortcuts` are refused (exit `7`) and left alone. A `PREFIX` containing whitespace is unsupported (exit `6`). Other scripts, `tasks/` and `icons/` are never touched. Re-running `install` after moving the checkout refreshes the path.
+- **Output stays readable.** Termux:Widget closes its session as soon as a script exits. On a terminal, every shortcut except `attach` therefore ends with `[fm shortcut ID finished with exit N; press Enter to close]` and waits; the exit status is fm's own. Without a terminal it does not wait. Observed on the Galaxy Fold: before this, `fm-status` flashed a blank window.
 - Scripts are mode `0700` regular files in the foreground folder (`~/.shortcuts`, not `tasks/`), created with a `#!$PREFIX/bin/sh` line, as the Termux:Widget documentation asks.
 
 ## Clipboard: terminal keys and Android actions stay separate

@@ -15,10 +15,15 @@
 #   tunnel-list   fm port list          (only when this checkout has fm port)
 #   tunnel-add    fm port add NAME LOCAL_PORT REMOTE_PORT
 #   tunnel-delete fm port delete NAME
+#   lavish-open   fm port add lavish 14387 4387   (host Lavish on 127.0.0.1:14387)
+#   lavish-close  fm port delete lavish
 #   note          fm note --upload      (dictate, save locally, upload to FM_UPLOAD_DIR)
 # A shortcut whose fm command is not in this checkout is refused (exit 6) before
 # anything runs. Shortcuts never call ssh themselves, never start a session,
 # never fall back to another route: host access is only what fm already does.
+#
+# On a terminal every shortcut except attach waits for Enter before exiting,
+# so its output stays readable in the Termux:Widget session.
 #
 # Ownership: a script is ours only when its second line names the shortcut and
 # carries a checksum of the rest of the file. install/remove touch only such
@@ -28,7 +33,9 @@ set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
 
 MARK_PREFIX='# dotfiles-termux shortcut: '
-S_IDS='status attach clip-show tunnel-list tunnel-add tunnel-delete note'
+S_IDS='status attach clip-show tunnel-list tunnel-add tunnel-delete lavish-open lavish-close note'
+# The one fixed tunnel the Lavish shortcuts manage: name, device port, host port.
+S_LAVISH_NAME=lavish S_LAVISH_LOCAL=14387 S_LAVISH_REMOTE=4387
 
 s_usage() {
   cat <<'USAGE'
@@ -65,7 +72,7 @@ s_need() {
     status) printf 'status' ;;
     attach) printf 'attach' ;;
     clip-show) printf 'clip' ;;
-    tunnel-*) printf 'port' ;;
+    tunnel-* | lavish-*) printf 'port' ;;
     note) printf 'note' ;;
   esac
 }
@@ -78,6 +85,8 @@ s_desc() {
     tunnel-list) printf 'fm port list: list the loopback tunnels' ;;
     tunnel-add) printf 'fm port add: add a loopback tunnel (asks for name and ports)' ;;
     tunnel-delete) printf 'fm port delete: delete a tunnel (asks for its name)' ;;
+    lavish-open) printf 'fm port add lavish 14387 4387: open host Lavish at http://127.0.0.1:14387' ;;
+    lavish-close) printf 'fm port delete lavish: close the Lavish tunnel' ;;
     note) printf 'fm note --upload: dictate a note, keep it locally, upload it to FM_UPLOAD_DIR' ;;
   esac
 }
@@ -230,13 +239,15 @@ s_do_run() {
   s_known "$s_id" || fm_die "$FM_E_USAGE" "unknown shortcut '$s_id' (see: fm shortcut list)"
   s_available "$s_id" || fm_die "$FM_E_UNSUPPORTED" "shortcut $s_id unavailable: this checkout has no 'fm $(s_need "$s_id")' command; nothing was run"
   case $s_id in
-    status | attach | clip-show | tunnel-list | note)
+    status | attach | clip-show | tunnel-list | lavish-open | lavish-close | note)
       [ $# -eq 0 ] || fm_die "$FM_E_USAGE" "shortcut $s_id takes no arguments"
       case $s_id in
         status) set -- status ;;
         attach) set -- attach ;;
         clip-show) set -- clip get ;;
         tunnel-list) set -- port list ;;
+        lavish-open) set -- port add "$S_LAVISH_NAME" "$S_LAVISH_LOCAL" "$S_LAVISH_REMOTE" ;;
+        lavish-close) set -- port delete "$S_LAVISH_NAME" ;;
         note) set -- note --upload ;;
       esac ;;
     tunnel-add)
@@ -262,7 +273,19 @@ s_do_run() {
       s_arg_ok "$1" || fm_die "$FM_E_USAGE" "tunnel-delete: empty or option-like value refused"
       set -- port delete "$1" ;;
   esac
-  exec sh "$FM_ROOT/bin/fm" "$@"
+  # Termux:Widget closes the session as soon as the script exits, so a quick
+  # command's output vanishes before it can be read (seen on a Galaxy Fold).
+  # On a terminal, wait for Enter after everything except attach, which is
+  # interactive and ends on the user's own detach. Without a terminal (tests,
+  # pipes, background tasks) behave exactly as before.
+  if [ "$s_id" = attach ] || [ ! -t 0 ] || [ ! -t 1 ]; then
+    exec sh "$FM_ROOT/bin/fm" "$@"
+  fi
+  sh "$FM_ROOT/bin/fm" "$@"
+  s_rc=$?
+  printf '\n[fm shortcut %s finished with exit %s; press Enter to close]' "$s_id" "$s_rc"
+  IFS= read -r _ || :
+  exit "$s_rc"
 }
 
 [ $# -ge 1 ] || { s_usage >&2; exit "$FM_E_USAGE"; }
