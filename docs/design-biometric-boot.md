@@ -162,7 +162,7 @@ The [rules every slice follows](interfaces.md#rules-every-slice-follows) stay as
 - **Retry** is the same Connect action, run only when you tap it.
 - **Wake lock:** none by default. Android Doze may suspend or kill a long-lived tunnel master. `fm port list` then shows `down`, and Retry or `lavish-open` brings it back. Holding `termux-wake-lock` while a tunnel is open is a possible later option. It costs battery and needs your decision.
 - **Cancel or disable:** Dismiss the notification. `fm boot remove` deletes the script, or you can delete it by hand or disable the Termux:Boot app. A connected tunnel closes with `fm port delete lavish` or the `lavish-close` shortcut, as today.
-- **Unverified (spike S3):** whether tapping a notification button on the lock screen runs the action immediately or asks for unlock first. Either is safe, because the askpass refusal path covers a closed window.
+- **Lock screen (spikes S3 and S5, observed):** a notification button's action runs straight from the lock screen without an unlock. Connect still cannot connect from there, because its first step, the fingerprint prompt, does not appear over the lock screen. It appears only after you unlock, and nothing connects before it succeeds. Unlocking slower than its 10 s timeout gives "not connected" with Retry. After the key switch, the 300 s Keystore window is a second gate.
 
 ## Enrollment, rotation and rollback
 
@@ -209,9 +209,9 @@ Re-encrypting in place (`ssh-keygen -p`) avoids the host change, but the old une
 | --- | --- | --- |
 | S1 (**passed**) | `termux-keystore generate fm-spike -a RSA -s 3072 -u 60`; `list`; sign the same challenge twice and compare hashes only; lock 60+ s and sign again; `delete fm-spike` | Hardware enforcement on this phone, RSA determinism, expiry behavior and error text |
 | S2 (**passed**) | With the spike key, unlock by fingerprint (not PIN) and sign | A fingerprint unlock opens the window |
-| S3 | Post a harmless notification whose action runs `termux-toast ok`; tap it from the lock screen | Lock-screen action behavior |
-| S4 | Install a harmless boot script that only posts a notification; reboot; remove it | Termux:Boot delivery on Android 17 |
-| S5 | Twingate disconnected, tap Connect | Exit 4 path and notification text |
+| S3 (**passed**) | Post a harmless notification whose action runs `termux-toast ok`; tap it from the lock screen | Lock-screen action behavior |
+| S4 (**passed**) | Install a harmless boot script that only posts a notification; reboot; remove it | Termux:Boot delivery on Android 17 |
+| S5 (**passed**) | Twingate disconnected, tap Connect | Exit 4 path and notification text |
 | S6 (optional) | `pkg install tergent` and a throwaway keystore key; `ssh-keygen -D` | Whether option C1 is viable here |
 | S7 | After the real key switch, run the Herdr wrapper | Herdr's ssh inherits `SSH_ASKPASS` and connects |
 
@@ -227,6 +227,12 @@ Then rerun the existing device checks that use the route (tracer E1, H1-H5; prof
 - **Determinism:** every signature inside the window was identical (384 bytes, one SHA-256 across 18 signatures over about 60 s). The v1 derivation is reproducible.
 - **Expiry:** signing was refused again 61 s after the first success, with the screen still on and the phone in use. The window counts from the unlock, not from screen activity.
 
+**S3 passed.** A test notification's button, tapped on the **locked** phone, ran its action (a toast and a timestamp) with no unlock.
+
+**S4 passed, with a delay.** With `fm boot install` in place, Termux:Boot was opened once and the phone rebooted. A first reboot right after installing did nothing, because Termux:Boot had never been opened: Android keeps a never-opened app in its stopped state and sends it no boot broadcast. After that, Termux:Boot ran `fm-boot` on its own, with no app opened, about 2 minutes after boot. In the logs, boot was at about 22:38:58, `com.termux.boot` started at 22:41:01, and the notification was posted at 22:41:03. On an earlier boot, Termux was opened about 1 minute after boot and Termux:Boot ran 12 s later. Whether opening Termux makes it run sooner is unknown. Samsung delays `BOOT_COMPLETED` for third-party apps, so expect the notification a minute or two after you unlock. There is still only one notification (id `fm-boot`), which changes from "Tap Connect" to the outcome.
+
+**S5 passed, including Connect tapped from the lock screen.** With Twingate off, Connect was tapped on the locked phone. The fingerprint prompt did not appear until after the unlock. After the fingerprint, the notification said CT110 is unreachable and asked whether Twingate is connected, and offered Retry. With Twingate on, Retry plus the fingerprint gave "CT110 connected" and opened Lavish (`fm port list`: `lavish ... running`).
+
 **Finding: refused signatures post error notifications.** Each refused `sign` makes Termux:API post the error notification above. A connection attempted outside the window therefore shows one such notification. Something that retries, like the 3 s spike loop or a reconnecting Herdr, piles them up. The mitigations, decided 2026-11-18:
 1. You turn off **Termux → Settings → Termux → Debugging → Logging → "Plugin Error Notifications"**. Termux:API checks this Termux preference (`plugin_error_notifications_enabled`, default on) before posting. Errors are still logged. It silences error notifications from every Termux plugin, not only the keystore.
 2. `fm-askpass` gets a short cooldown: right after a refusal it refuses again without calling the Keystore, so a burst of retries makes at most one request.
@@ -240,11 +246,11 @@ Each line is a separate approval, in this order. None is part of the docs PR.
 - [x] Implementation PR 1: `fm-askpass` and `FM_KEY_KEYSTORE_ALIAS` plus tests (#14). Source only.
 - [x] Implementation PR 2: `fm boot` plus tests (#15). Source only.
 - [x] Device spike S1-S2: generate and then **delete** a throwaway Keystore key (2026-11-18, [results](#spike-results-observed-on-the-galaxy-fold-sm-f971u1-android-17-termuxapi-0530-2026-11-18)).
-- [ ] Device spike S3-S4: one harmless notification, and one harmless `~/.termux/boot` script installed then removed (with a reboot).
+- [x] Device spike S3-S4 (2026-11-18): one harmless notification, and one harmless `~/.termux/boot` script installed then removed (with a reboot).
 - [ ] Generate the real Keystore key and the new encrypted device key on the phone.
 - [ ] **CT110:** append the new public key to `authorized_keys`, keeping the old line.
 - [ ] Switch the fm config; optionally update your `~/.ssh/config` for Herdr.
-- [ ] `fm boot install` (activates the boot script).
+- [x] `fm boot install` (activates the boot script), 2026-11-18; kept installed.
 - [ ] **CT110:** remove the old key's line, then delete the old key file on the phone (after confirming another way into CT110).
 
 ## Decisions
