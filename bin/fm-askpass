@@ -13,7 +13,14 @@
 # RSA PKCS#1 v1.5 signatures are deterministic, so the same Keystore key always
 # gives the same passphrase. The Keystore key only signs within its unlock
 # window, so the passphrase exists only shortly after the phone is unlocked.
-# Nothing is written to disk: the signature lives only in this process.
+# Nothing secret is written to disk: the signature lives only in this process.
+#
+# Cooldown: every refused Keystore signature makes Termux:API post an error
+# notification, so a burst of retries (a reconnect loop) would pile them up.
+# After a refusal the helper records the time (a timestamp, nothing else) in
+# ${XDG_STATE_HOME:-~/.local/state}/fm/askpass-refused and, for the next
+# FM_ASKPASS_COOLDOWN seconds, refuses again without asking the Keystore.
+# A successful signature removes the record.
 #
 # Exit: 0 passphrase printed; 1 refused prompt or Keystore refusal;
 # 2 usage or configuration; 5 termux-keystore or a hash tool missing.
@@ -39,6 +46,7 @@ export FM_ROOT
 # explicit re-encryption of the key, never a silent change.
 FM_ASKPASS_CHALLENGE_VERSION=v1
 FM_ASKPASS_MIN_SIG_HEX=512 # a 2048-bit RSA signature is 256 bytes
+FM_ASKPASS_COOLDOWN=10
 
 [ $# -eq 1 ] || fm_die "$FM_E_USAGE" "fm-askpass is run by ssh with exactly one prompt argument"
 # A passphrase must never land on a screen: ssh reads askpass through a pipe.
@@ -59,6 +67,31 @@ fm_require_cmd od "Termux: pkg install coreutils"
 fm_require_cmd sha256sum "Termux: pkg install coreutils"
 
 fm_unlock_hint="the Android Keystore did not sign: lock and unlock the phone, then retry"
+
+fm_cool_dir=${XDG_STATE_HOME:-$HOME/.local/state}/fm
+fm_cool_file=$fm_cool_dir/askpass-refused
+
+# fm_cool_refuse: remember a Keystore refusal (best effort; never a symlink).
+fm_cool_refuse() {
+  if [ ! -L "$fm_cool_dir" ] && [ ! -L "$fm_cool_file" ] &&
+    (umask 077 && mkdir -p "$fm_cool_dir") 2>/dev/null; then
+    (umask 077 && date +%s >"$fm_cool_file") 2>/dev/null || :
+  fi
+  fm_die 1 "$fm_unlock_hint"
+}
+
+if [ -f "$fm_cool_file" ] && [ ! -L "$fm_cool_file" ]; then
+  fm_cool_then=$(sed -n 1p "$fm_cool_file" 2>/dev/null)
+  case $fm_cool_then in
+    '' | *[!0-9]*) fm_cool_then= ;;
+  esac
+  if [ -n "$fm_cool_then" ]; then
+    fm_cool_age=$(($(date +%s) - fm_cool_then))
+    if [ "$fm_cool_age" -ge 0 ] && [ "$fm_cool_age" -lt "$FM_ASKPASS_COOLDOWN" ]; then
+      fm_die 1 "the Android Keystore refused ${fm_cool_age}s ago; lock and unlock the phone, then retry in a few seconds (not asking again yet, to avoid another Termux:API error notification)"
+    fi
+  fi
+fi
 # Keystore requests are quick; a long wait means Termux:API is not answering.
 if command -v timeout >/dev/null 2>&1; then
   fm_sig=$(printf 'fm-ssh-passphrase-%s:%s' "$FM_ASKPASS_CHALLENGE_VERSION" "$fm_route_key" |
@@ -70,9 +103,10 @@ fi
 # The pipeline's status is od's; judge the signature itself. An expired unlock
 # window makes Termux:API print an error and return no signature.
 case $fm_sig in
-  *[!0-9a-f]*) fm_die 1 "$fm_unlock_hint" ;;
+  *[!0-9a-f]*) fm_cool_refuse ;;
 esac
-[ "${#fm_sig}" -ge "$FM_ASKPASS_MIN_SIG_HEX" ] || fm_die 1 "$fm_unlock_hint"
+[ "${#fm_sig}" -ge "$FM_ASKPASS_MIN_SIG_HEX" ] || fm_cool_refuse
+[ -L "$fm_cool_file" ] || rm -f "$fm_cool_file"
 
 fm_pass=$(printf '%s' "$fm_sig" | sha256sum | cut -d ' ' -f 1)
 case $fm_pass in

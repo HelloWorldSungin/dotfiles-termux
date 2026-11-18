@@ -218,8 +218,10 @@ tap() {
   [ "$(note title)" = 'CT110: unlock needed' ]
   [ "$(note button1)" = Retry ]
   [ "$(count_calls '[|]-L[|]')" -eq 0 ]
-  # Unlocking (the Keystore signs again) and tapping Retry connects.
+  # Unlocking (the Keystore signs again) and tapping Retry once the askpass
+  # cooldown has passed connects.
   export FAKE_KEYSTORE=ok
+  echo $(($(date +%s) - 11)) >"$XDG_STATE_HOME/fm/askpass-refused"
   tap button1
   [ "$status" -eq 0 ]
   [ "$(note title)" = 'CT110 connected' ]
