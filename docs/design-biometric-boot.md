@@ -1,6 +1,6 @@
 # Design proposal: unlock-gated device key and attended boot tunnel
 
-**Status: PROPOSAL, not approved, nothing implemented.** Your design decisions were recorded on 2026-11-18 ([decisions](#decisions)); approving the design itself and every action in the checklist is still pending. This document designs the two remaining v1 requirements together because they depend on each other:
+**Status: APPROVED 2026-11-18. Source implemented, device steps NOT RUN.** The unlock-gated key is in PR #14 and the attended boot handoff in PR #15. Your decisions are recorded under [decisions](#decisions). Every device and host action in the [approval checklist](#approval-checklist) still needs its own approval. This document designs the two remaining v1 requirements together because they depend on each other:
 
 1. **Unlock-gated key storage:** the phone's SSH identity for CT110 is usable only shortly after you unlock the phone (fingerprint or PIN), instead of sitting usable on disk.
 2. **Attended boot-time tunnel:** after the phone boots, the CT110 route (and optionally the Lavish tunnel) can come up, but only when you act. Nothing uses a credential unattended at boot.
@@ -222,9 +222,9 @@ Then rerun the existing device checks that use the route (tracer E1, H1-H5; prof
 Each line is a separate approval, in this order. None is part of the docs PR.
 
 - [x] Answer the [decisions](#decisions) (2026-11-18).
-- [ ] Approve this design (option A, boot shape).
-- [ ] Implementation PR 1: `fm-askpass` and `FM_KEY_KEYSTORE_ALIAS` plus tests. Source only.
-- [ ] Implementation PR 2: `fm boot` plus tests. Source only.
+- [x] Approve this design (option A, boot shape), 2026-11-18.
+- [x] Implementation PR 1: `fm-askpass` and `FM_KEY_KEYSTORE_ALIAS` plus tests (#14). Source only.
+- [x] Implementation PR 2: `fm boot` plus tests (#15). Source only.
 - [ ] Device spike S1-S2: generate and then **delete** a throwaway Keystore key.
 - [ ] Device spike S3-S4: one harmless notification, and one harmless `~/.termux/boot` script installed then removed (with a reboot).
 - [ ] Generate the real Keystore key and the new encrypted device key on the phone.
