@@ -93,14 +93,14 @@ Why A over C1: both rely on the same Keystore unlock window. C1 additionally kee
 ```
 challenge  = "fm-ssh-passphrase-v1:" + FM_KEY_NAME
 signature  = termux-keystore sign FM_KEY_KEYSTORE_ALIAS SHA256withRSA   < challenge
-passphrase = base64( SHA-256( signature ) )          # one line, never written to disk
+passphrase = hex( SHA-256( lowercase-hex( signature ) ) )   # one line, never written to disk
 ```
 
 - **RSA only.** RSA PKCS#1 v1.5 signatures are deterministic, so the same key and challenge always give the same passphrase. ECDSA uses a random nonce and would give a different passphrase every time, so EC keys are refused. Spike S1 must confirm determinism on this phone's Keystore before anything depends on it.
 - **The challenge is versioned** (`v1`). A future derivation change uses a new version and a re-encryption step, never a silent change.
 - The Keystore key is generated with `termux-keystore generate ALIAS -a RSA -s 3072 -u N`. N is **300 seconds** (decided).
 
-### The askpass helper (`libexec/fm-askpass`, proposed)
+### The askpass helper (`bin/fm-askpass`)
 
 OpenSSH runs `$SSH_ASKPASS PROMPT` when `SSH_ASKPASS_REQUIRE=force`. In that mode it also routes **host-key confirmation** and other prompts through askpass, so the helper must be narrow:
 
@@ -119,7 +119,7 @@ OpenSSH runs `$SSH_ASKPASS PROMPT` when `SSH_ASKPASS_REQUIRE=force`. In that mod
   - When it is unset, fm behaves exactly as today. That is the rollback.
   - When it is set, `fm_require_route` also requires local `termux-keystore` (exit 5 if missing).
   - It is added the usual way: the parser case, validation, `fm config` and `config/fm.conf.example`.
-- `SSH_ASKPASS` must name one executable file, so the helper ships as an executable shim `bin/fm-askpass` that runs `libexec/fm-askpass` with `sh`, like `bin/fm`.
+- `SSH_ASKPASS` must name one executable file, so the helper is the standalone executable `bin/fm-askpass`. It is deliberately not an `fm` subcommand, so `fm askpass` cannot print the passphrase, and it refuses to write to a terminal.
 - **Herdr wrapper (decided: include).** Your personal `herdr --remote ct110` reads `~/.ssh/config` and is not fm. The implementation PR documents a wrapper for your `herdr-ct110` widget script:
 
   ```sh
