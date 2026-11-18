@@ -14,6 +14,7 @@
 | Name | For | Sets |
 | --- | --- | --- |
 | `fold-cover` | Galaxy Z Fold cover screen or phone use (touch, on-screen keyboard) | two rows of six larger keys; `KEYBOARD` hides the on-screen keyboard; arrow keys carry `PGUP`, `HOME`, `PGDN`, `END` as swipe-up popups |
+| `fold` | Galaxy Z Fold, cover or unfolded, keeping Termux's stock two rows | the stock layout with `PASTE` (swipe up for `/`) where `/` was and `DRAWER` (☰, opens the session list) where `PGUP` was; `PGUP` moves to a swipe-up popup on `UP`, and `PGDN` also sits on `DOWN`. It exists because the Fold's left-edge back gesture takes the swipe that normally opens the session list. You reported the stock layout fine on the cover screen, unfolded and in DeX (2026-11-18); `fold` changes only these keys |
 | `fold-dex` | Fold in Samsung DeX with a hardware keyboard and mouse | one compact row of ten keys (same popups); `hide-soft-keyboard-on-startup = true` |
 | `tablet` | Xiaomi Pad 8 Pro or another large tablet, optional keyboard and mouse | the stock two rows widened to eight keys with `DEL` and `BKSP` |
 
@@ -96,6 +97,7 @@ Run on the real device, one preset at a time; record what you observed (not what
 | **P4** `KEYBOARD` key hides the on-screen keyboard (`fold-cover`); the row fits the width, also after folding and unfolding | NOT RUN | n/a | n/a |
 | **P5** with the hardware keyboard attached, the on-screen keyboard stays hidden when Termux starts (`hide-soft-keyboard-on-startup`); single row usable with mouse and keyboard | n/a | NOT RUN | n/a |
 | **P6** `DEL` and `BKSP` keys present and working (`tablet`) | n/a | n/a | NOT RUN |
+| **P8** `fold`: ☰ opens and closes the session list; `PASTE` pastes the Android clipboard; swipe up on `PASTE` gives `/`, on `UP` gives `PGUP`, on `DOWN` gives `PGDN` | NOT RUN | NOT RUN | n/a |
 | **P7** reselect another preset, `fm profile reset`, rerun `sh bootstrap.sh`: your own settings (for example `bell-character`) survive each step; profile commands refuse edited blocks and conflicting options; bootstrap preserves nonlegacy blocks | NOT RUN | NOT RUN | NOT RUN |
 | **C1** Android paste into the terminal by long-press, Ctrl+Alt+V, Ctrl+Shift+V and mouse right-click: which work, and that none changes what Ctrl+V sends | NOT RUN | NOT RUN | NOT RUN |
 | **C2** `fm clip get` and the `clip-show` shortcut (Termux in the foreground, then from the widget) return the Android clipboard text; note any background restriction | NOT RUN | NOT RUN | NOT RUN |
