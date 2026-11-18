@@ -15,6 +15,8 @@ COVER_2='-^| / LEFT^HOME DOWN^PGDN RIGHT^END BKSP'
 DEX_1='ESC TAB CTRL ALT -^| / LEFT^HOME DOWN^PGDN UP^PGUP RIGHT^END'
 TABLET_1='ESC / -^| HOME UP END PGUP DEL'
 TABLET_2='TAB CTRL ALT LEFT DOWN RIGHT PGDN BKSP'
+FOLD_1='ESC PASTE^/ -^| HOME UP^PGUP END DRAWER'
+FOLD_2='TAB CTRL ALT LEFT DOWN^PGDN RIGHT PGDN'
 DEFAULT_1='ESC / -^| HOME UP END PGUP'
 DEFAULT_2='TAB CTRL ALT LEFT DOWN RIGHT PGDN'
 
@@ -51,6 +53,7 @@ assert_layout() {
     fold-cover) [ "$output" = "$COVER_1"$'\n'"$COVER_2" ] ;;
     fold-dex) [ "$output" = "$DEX_1" ] ;;
     tablet) [ "$output" = "$TABLET_1"$'\n'"$TABLET_2" ] ;;
+    fold) [ "$output" = "$FOLD_1"$'\n'"$FOLD_2" ] ;;
     default) [ "$output" = "$DEFAULT_1"$'\n'"$DEFAULT_2" ] ;;
     *) return 1 ;;
   esac
@@ -61,10 +64,10 @@ assert_layout() {
 @test "list names every preset; show prints the exact block without writing anything" {
   profile list
   [ "$status" -eq 0 ]
-  for name in fold-cover fold-dex tablet; do
+  for name in fold-cover fold-dex fold tablet; do
     [[ $output == *"$name "* ]]
   done
-  [ "${#lines[@]}" -eq 3 ]
+  [ "${#lines[@]}" -eq 4 ]
   [[ $output == *"Galaxy Z Fold cover"* && $output == *"DeX"* && $output == *"Xiaomi Pad 8 Pro"* ]]
   profile show fold-dex
   [ "$status" -eq 0 ]
@@ -120,7 +123,7 @@ assert_layout() {
 # --- what each preset configures ----------------------------------------
 
 @test "each preset renders the layout it documents, through the Termux settings model" {
-  for name in fold-cover fold-dex tablet; do
+  for name in fold-cover fold-dex fold tablet; do
     rm -rf "$HOME/.termux"
     reset_fakes
     profile apply "$name"
@@ -145,7 +148,7 @@ assert_layout() {
 }
 
 @test "no preset can change what Ctrl+C or Ctrl+V sends" {
-  for name in fold-cover fold-dex tablet; do
+  for name in fold-cover fold-dex fold tablet; do
     rm -rf "$HOME/.termux"
     profile apply "$name"
     [ "$status" -eq 0 ]
@@ -682,7 +685,7 @@ PY
       [ "$status" -eq 7 ]
       [[ $output == *"state: conflict"* && $output == *"line 2 sets ${setting%%=*}"* ]]
       if [ "${setting%%=*}" = extra-keys ]; then
-        for name in fold-cover fold-dex tablet; do
+        for name in fold-cover fold-dex fold tablet; do
           profile apply "$name"
           [ "$status" -eq 7 ]
         done
@@ -794,7 +797,7 @@ FIXTURE
   mkdir -p "$HOME/.termux"
   printf 'terminal-margin-horizontal=\\\n  6\n! comment\\\n# comment\\\nnote=path\\\\\n' >"$PROPS"
   cp "$PROPS" "$SANDBOX/original"
-  for name in fold-cover fold-dex tablet; do
+  for name in fold-cover fold-dex fold tablet; do
     profile apply "$name"
     [ "$status" -eq 0 ]
     assert_layout "$name" loose
@@ -914,7 +917,7 @@ FAULT
 @test "bootstrap preserves edited profiles regardless of header placement or spelling" {
   boot
   [ "$status" -eq 0 ]
-  for name in fold-cover fold-dex tablet; do
+  for name in fold-cover fold-dex fold tablet; do
     : >"$PROPS"
     profile apply "$name"
     [ "$status" -eq 0 ]
@@ -1170,7 +1173,7 @@ FIXTURE
       printf '%s' "$suffix" >"$SANDBOX/suffix"
       cat "$SANDBOX/suffix" >>"$PROPS"
       suffix_size=$(wc -c <"$SANDBOX/suffix")
-      for name in fold-cover fold-dex tablet; do
+      for name in fold-cover fold-dex fold tablet; do
         profile apply "$name"
         [ "$status" -eq 0 ]
         assert_layout "$name"

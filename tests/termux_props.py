@@ -64,7 +64,7 @@ SPECIAL_KEYS = {"CTRL", "ALT", "FN", "SHIFT"}
 NAMED_KEYS = SPECIAL_KEYS | {
     "SCROLL", "SPACE", "ESC", "TAB", "HOME", "END", "PGUP", "PGDN", "INS", "DEL",
     "BKSP", "UP", "LEFT", "RIGHT", "DOWN", "ENTER", "BACKSLASH", "QUOTE",
-    "APOSTROPHE", "KEYBOARD", "DRAWER",
+    "APOSTROPHE", "KEYBOARD", "DRAWER", "PASTE",
 } | {"F%d" % n for n in range(1, 13)}
 
 
