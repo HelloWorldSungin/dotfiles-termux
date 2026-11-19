@@ -29,7 +29,7 @@ After installing, do these once:
 
 ## 2. Claude Code and this repository
 
-Anthropic ships Claude Code only as glibc Linux binaries, so `npm i -g @anthropic-ai/claude-code` does not work on Termux ([claude-code#50270](https://github.com/anthropics/claude-code/issues/50270)). The Fold runs it through the community launcher package [gtbuchanan/claude-code-termux](https://github.com/gtbuchanan/claude-code-termux): release v2026.11.85, running Claude Code 2.1.326.
+Anthropic ships Claude Code only as glibc Linux binaries, so `npm i -g @anthropic-ai/claude-code` does not work on Termux ([claude-code#50270](https://github.com/anthropics/claude-code/issues/50270)). The Fold runs it through the community launcher package [gtbuchanan/claude-code-termux](https://github.com/gtbuchanan/claude-code-termux): release v2026.11.104, running Claude Code 2.1.326.
 
 The package does the following:
 - **The download:** it fetches Anthropic's official `linux-arm64` build, verifies its SHA-256, and points its ELF interpreter at Termux's glibc loader. Anthropic's binary is otherwise unchanged and is not redistributed.
