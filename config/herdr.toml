@@ -1,0 +1,8 @@
+onboarding = false
+
+[ui]
+# Collapsed sidebar presentation: "compact" keeps the narrow status rail, "hidden" uses zero width.
+sidebar_collapsed_mode = "hidden"
+
+[keys]
+zoom = ["prefix+z"]
