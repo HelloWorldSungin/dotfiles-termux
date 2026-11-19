@@ -894,10 +894,11 @@ herdr_checkout() {
   [ "$(count_calls '^curl ')" -eq 0 ]
   [ ! -e "$HOME/.local/bin/herdr" ]
   [ ! -e "$HOME/.config/starship.toml" ]
+  [ ! -e "$HOME/.config/herdr" ]
   [[ $output != *"herdr --remote"* ]]
 }
 
-@test "--herdr installs starship, curl, the verified herdr and the starship config" {
+@test "--herdr installs starship, curl, the verified herdr and both configs" {
   make_termux
   herdr_checkout
   FAKE_ARCH=aarch64 boot --herdr
@@ -909,6 +910,8 @@ herdr_checkout() {
   [ "$(cd "$HOME/.local/bin" && find . -mindepth 1 -printf '%f\n')" = herdr ]
   cmp "$REPO/config/starship.toml" "$HOME/.config/starship.toml"
   [ "$(stat -c %a "$HOME/.config/starship.toml")" = 600 ]
+  cmp "$REPO/config/herdr.toml" "$HOME/.config/herdr/config.toml"
+  [ "$(stat -c %a "$HOME/.config/herdr/config.toml")" = 600 ]
   [[ $output == *"installed herdr v0.9.5 at $HOME/.local/bin/herdr"* ]]
   [[ $output == *"~/.ssh/config, which this script never edits"* ]]
   [ ! -e "$HOME/.ssh" ]
@@ -927,7 +930,18 @@ herdr_checkout() {
   [ "$(count_calls '^(pkg|curl) ')" -eq 0 ]
   [[ $output == *"herdr v0.9.5 is already installed"* ]]
   [[ $output == *"starship.toml exists; leaving it untouched"* ]]
+  [[ $output == *"herdr/config.toml exists; leaving it untouched"* ]]
   [ "$(tree_sum "$HOME")" = "$before" ]
+}
+
+@test "--herdr writes the Herdr config to HERDR_CONFIG_PATH when it is set" {
+  make_termux
+  herdr_checkout
+  export HERDR_CONFIG_PATH=$SANDBOX/elsewhere/herdr.toml
+  FAKE_ARCH=aarch64 boot --herdr
+  [ "$status" -eq 0 ]
+  cmp "$REPO/config/herdr.toml" "$HERDR_CONFIG_PATH"
+  [ ! -e "$HOME/.config/herdr" ]
 }
 
 @test "--herdr refuses a download whose checksum is not the pin" {
@@ -960,18 +974,19 @@ herdr_checkout() {
   [ -f "$HOME/.config/starship.toml" ]
 }
 
-@test "--herdr leaves an existing herdr and starship config alone" {
+@test "--herdr leaves an existing herdr, starship and Herdr config alone" {
   make_termux
   herdr_checkout
-  mkdir -p "$HOME/.local/bin" "$HOME/.config"
+  mkdir -p "$HOME/.local/bin" "$HOME/.config/herdr"
   printf 'my own herdr\n' >"$HOME/.local/bin/herdr"
   printf '%s\n' 'format = "custom"' >"$HOME/.config/starship.toml"
-  before=$(tree_sum "$HOME/.local")$(cksum <"$HOME/.config/starship.toml")
+  printf '%s\n' 'onboarding = true' >"$HOME/.config/herdr/config.toml"
+  before=$(tree_sum "$HOME/.local")$(cksum <"$HOME/.config/starship.toml")$(cksum <"$HOME/.config/herdr/config.toml")
   FAKE_ARCH=aarch64 boot --herdr
   [ "$status" -eq 0 ]
   [[ $output == *"is not the pinned herdr v0.9.5; leaving it alone"* ]]
   [ "$(count_calls '^curl ')" -eq 0 ]
-  [ "$(tree_sum "$HOME/.local")$(cksum <"$HOME/.config/starship.toml")" = "$before" ]
+  [ "$(tree_sum "$HOME/.local")$(cksum <"$HOME/.config/starship.toml")$(cksum <"$HOME/.config/herdr/config.toml")" = "$before" ]
 }
 
 @test "--herdr --dry-run plans everything and changes nothing" {
@@ -981,6 +996,7 @@ herdr_checkout() {
   [[ $output == *"[dry-run] would: installing packages: zsh openssh termux-api jq python starship curl"* ]]
   [[ $output == *"[dry-run] would install herdr v0.9.5 (sha256 $HERDR_PIN) from https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64 into $HOME/.local/bin/herdr"* ]]
   [[ $output == *"[dry-run] would create $HOME/.config/starship.toml from config/starship.toml"* ]]
+  [[ $output == *"[dry-run] would create $HOME/.config/herdr/config.toml from config/herdr.toml"* ]]
   [ ! -s "$FAKE_LOG" ]
   [ -z "$(home_listing)" ]
 }

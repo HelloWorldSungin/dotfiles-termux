@@ -21,7 +21,8 @@
 #   7. only with --herdr: installs starship and curl from the same
 #      repositories, the official Herdr aarch64 binary (not packaged for
 #      Termux) from its pinned release into ~/.local/bin after a SHA-256
-#      check, and config/starship.toml as ~/.config/starship.toml if absent
+#      check, config/starship.toml as ~/.config/starship.toml if absent, and
+#      config/herdr.toml as ~/.config/herdr/config.toml if absent
 #   8. only with --claude: installs Claude Code through the pinned
 #      claude-code-termux release (a launcher package that downloads
 #      Anthropic's linux-arm64 build and patches it for Termux's glibc). Both
@@ -89,7 +90,7 @@ Termux-only device setup. --dry-run prints what would change and changes nothing
 --dev also installs the check tools (shellcheck, git, make, clang, and bats
 from its pinned upstream tag into ~/.local) so `make check` runs on the device.
 --herdr also installs starship, curl, the pinned Herdr client into ~/.local/bin
-(SHA-256 checked) and a starship config if you have none.
+(SHA-256 checked), and starship and Herdr configs if you have none.
 --claude also installs Claude Code through the pinned claude-code-termux
 release (SHA-256 checked). It enables Termux's glibc package repository.
 Exit codes: 0 ok, 1 failure, 2 usage, 3 not running inside Termux (nothing was touched).
@@ -292,22 +293,29 @@ step_claude() {
   say "installed claude-code-termux $CLAUDE_TERMUX_VERSION; run claude to sign in"
 }
 
-# step_starship_config: --herdr only. Copies config/starship.toml when no
-# starship config exists; an existing file or link is never touched.
-step_starship_config() {
-  [ "$herdr" -eq 1 ] || return 0
-  starship_cfg=${XDG_CONFIG_HOME:-$HOME/.config}/starship.toml
-  if [ -e "$starship_cfg" ] || [ -L "$starship_cfg" ]; then
-    note "$starship_cfg exists; leaving it untouched"
+# copy_config_if_absent SRC DEST: copies config/SRC to DEST (mode 600) when
+# DEST does not exist; an existing file or link is never touched.
+copy_config_if_absent() {
+  if [ -e "$2" ] || [ -L "$2" ]; then
+    note "$2 exists; leaving it untouched"
     return 0
   fi
   if [ "$dry_run" -eq 1 ]; then
-    say "[dry-run] would create $starship_cfg from config/starship.toml"
+    say "[dry-run] would create $2 from config/$1"
     return 0
   fi
-  (umask 077 && mkdir -p "$(dirname "$starship_cfg")" && cp "$root/config/starship.toml" "$starship_cfg") ||
-    die "$EX_FAIL" "could not create $starship_cfg"
-  say "created $starship_cfg"
+  (umask 077 && mkdir -p "$(dirname "$2")" && cp "$root/config/$1" "$2") ||
+    die "$EX_FAIL" "could not create $2"
+  say "created $2"
+}
+
+# step_herdr_configs: --herdr only. The starship prompt config, and the Herdr
+# config at the path Herdr itself reads (HERDR_CONFIG_PATH, else
+# $XDG_CONFIG_HOME/herdr/config.toml, else ~/.config/herdr/config.toml).
+step_herdr_configs() {
+  [ "$herdr" -eq 1 ] || return 0
+  copy_config_if_absent starship.toml "${XDG_CONFIG_HOME:-$HOME/.config}/starship.toml"
+  copy_config_if_absent herdr.toml "${HERDR_CONFIG_PATH:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config.toml}"
 }
 
 step_login_shell() {
@@ -559,7 +567,7 @@ if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
 fi
 
 root=$(cd -P "$(dirname "$0")" >/dev/null 2>&1 && pwd -P) || die "$EX_FAIL" "cannot resolve repository directory"
-for required in config/zshrc config/termux.properties config/fm.conf.example config/starship.toml lib/fm-common.sh lib/fm-profile.sh; do
+for required in config/zshrc config/termux.properties config/fm.conf.example config/starship.toml config/herdr.toml lib/fm-common.sh lib/fm-profile.sh; do
   [ -f "$root/$required" ] || die "$EX_FAIL" "incomplete checkout: $required is missing"
 done
 
@@ -573,7 +581,7 @@ step_python
 step_bats
 step_herdr
 step_claude
-step_starship_config
+step_herdr_configs
 step_login_shell
 step_zshrc
 step_properties
