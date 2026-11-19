@@ -57,13 +57,15 @@ HERDR_URL=https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux
 HERDR_SHA256=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
 # --claude only: Claude Code through gtbuchanan/claude-code-termux. Its release
 # .deb and the install.sh from the release's tag commit are pinned by SHA-256
-# (this release ran Claude Code on the Galaxy Fold, 2026-11-18). Update the
-# version, both URLs and both checksums together after reviewing a release.
+# (this release ran Claude Code on the Galaxy Fold, 2026-11-19; the earlier
+# v2026.11.85 broke grep and find in Claude Code's Bash tool, upstream issue
+# #112). Update the version, both URLs and both checksums together after
+# reviewing a release.
 CLAUDE_PACKAGES='curl bash'
-CLAUDE_TERMUX_VERSION=v2026.11.85
-CLAUDE_DEB_URL=https://github.com/gtbuchanan/claude-code-termux/releases/download/v2026.11.85/claude-code-termux_2026.11.85_aarch64.deb
-CLAUDE_DEB_SHA256=a618ace7514771f2d6e07df92d4180041d0c516f2e4766981e705cb6992c9863
-CLAUDE_INSTALL_URL=https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/5fa0f98cec40e17db4e7c3635647f74988850c95/install.sh
+CLAUDE_TERMUX_VERSION=v2026.11.104
+CLAUDE_DEB_URL=https://github.com/gtbuchanan/claude-code-termux/releases/download/v2026.11.104/claude-code-termux_2026.11.104_aarch64.deb
+CLAUDE_DEB_SHA256=2ec95c145da5c193c7d41d8021e1f808c98e30f848859ade6818c1335a3a0945
+CLAUDE_INSTALL_URL=https://raw.githubusercontent.com/gtbuchanan/claude-code-termux/e1e690d9d337896539b798b9a65758f1f27ba762/install.sh
 CLAUDE_INSTALL_SHA256=fe31165565ec0c0bfefdbc2ac3503056cab570c282f74eefc4a3f70f32b858e9
 
 EX_OK=0
