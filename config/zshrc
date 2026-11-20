@@ -13,5 +13,20 @@ if (( $+commands[starship] )) && [[ -r ${STARSHIP_CONFIG:-$HOME/.config/starship
   eval "$(starship init zsh)"
 fi
 
+# herdr --remote ct110: CT110's key is passphrase-protected; let fm's askpass
+# helper supply it (fingerprint if the Keystore window has closed), as the
+# herdr-ct110 widget does. Other herdr commands run unchanged.
+herdr() {
+  local a prev=
+  for a in "$@"; do
+    if [[ ${prev}${a} == (--remote(ct110|CT110)|--remote=(ct110|CT110)) ]]; then
+      SSH_ASKPASS="$DOTFILES_TERMUX_DIR/bin/fm-askpass" SSH_ASKPASS_REQUIRE=force command herdr "$@"
+      return
+    fi
+    prev=$a
+  done
+  command herdr "$@"
+}
+
 # Deliberately no key bindings, terminal-mode or agent changes here: Ctrl+C must
 # stay the terminal interrupt and Ctrl+V must keep its terminal meaning.
