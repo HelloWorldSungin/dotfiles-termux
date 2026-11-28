@@ -423,6 +423,72 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [ "$(cat "$(state_root)/lavish/pid")" = 4242 ]
 }
 
+# --- renew --------------------------------------------------------------------
+
+@test "renew reconnects only down tunnels and leaves running ones alone" {
+  write_config
+  "$FM" port add lavish 7431 7431
+  "$FM" port add board 9000 9001
+  rm "$(state_root)/board/c"
+  reset_fakes
+  run "$FM" port renew
+  [ "$status" -eq 0 ]
+  [[ $output == *"tunnel lavish: already running (pid 4242)"* ]]
+  [[ $output == *"tunnel board: http://127.0.0.1:9000 -> ct loopback:9001 (running, pid 4242)"* ]]
+  [ "$(start_calls | wc -l)" -eq 1 ]
+  [[ $(start_calls) == *"|-L|127.0.0.1:9000:127.0.0.1:9001|"* ]]
+  [ -z "$(exit_calls)" ]
+  [ "$(cat "$(state_root)/board/pid")" = 4242 ]
+  run "$FM" port list
+  [[ $output == *"board  127.0.0.1:9000 -> ct loopback:9001  running"* ]]
+}
+
+@test "renew with no tunnels needs no config or ssh; extra arguments are usage errors" {
+  run "$FM" port renew
+  [ "$status" -eq 0 ]
+  [[ $output == "no tunnels to renew" ]]
+  [ ! -s "$FAKE_LOG" ]
+  run "$FM" port renew lavish
+  [ "$status" -eq 2 ]
+  run "$FM" port help
+  [[ $output == *"fm port renew"* ]]
+}
+
+@test "renew keeps going after a failed start and reports the first failure" {
+  write_config
+  "$FM" port add aaa 7431 7431
+  "$FM" port add bbb 9000 9000
+  rm "$(state_root)/aaa/c" "$(state_root)/bbb/c"
+  reset_fakes
+  FAKE_PORT_START=fail255 run "$FM" port renew
+  [ "$status" -eq 4 ]
+  [ "$(start_calls | wc -l)" -eq 2 ]
+  [[ $output == *"could not establish the tunnel to ct"* ]]
+  [[ $output == *"tunnel aaa kept as down, fm port renew retries"* ]]
+  [ -f "$(state_root)/aaa/def" ] && [ -f "$(state_root)/bbb/def" ]
+  # lock was released by the parent, not by a failed subshell
+  [ ! -e "$(state_root)/.lock" ]
+  run "$FM" port renew
+  [ "$status" -eq 0 ]
+  [ "$(start_calls | wc -l)" -eq 4 ]
+}
+
+@test "renew never touches unrecognized masters or tunnels saved for another alias" {
+  write_config
+  "$FM" port add lavish 7431 7431
+  "$FM" port add board 9000 9000
+  rm "$(state_root)/board/c"
+  printf 'local=9000\nremote=9000\nalias=other\n' >"$(state_root)/board/def"
+  reset_fakes
+  FAKE_MASTER_PID=notapid run "$FM" port renew
+  [ "$status" -eq 1 ]
+  [[ $output == *"tunnel lavish: master answered in an unrecognized form; not touched"* ]]
+  [[ $output == *"tunnel board: saved for other but the current route is ct"* ]]
+  [ -z "$(start_calls)" ]
+  [ -z "$(exit_calls)" ]
+  [ -d "$(state_root)/board" ]
+}
+
 @test "fm never signals or scans processes: a sentinel process and kill-family fakes stay untouched" {
   write_config
   # External kill-family tools are fakes that log and fail; the builtin kill is

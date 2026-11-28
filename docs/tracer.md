@@ -80,7 +80,7 @@ Each step ends by pasting in a different Android app (Keep, Chrome address bar, 
 - **H1** `fm port add lavish LOCAL REMOTE` with the host owner's authorized remote port. Expect: one line with `http://127.0.0.1:LOCAL`, `fm port list` shows `running (pid ...)`.
 - **H2** Open `http://127.0.0.1:LOCAL` in Android Chrome. Expect: the Lavish page loads through the tunnel. Record load time and any TLS/mixed-content or redirect problem.
 - **H3** Bind conflict: with LOCAL already held by a non-fm listener on the device, `fm port add x LOCAL OTHER`. Expect: exit 4, a message that the port is already in use and fm never takes over an existing listener, and the existing listener keeps working. Use only a separately authorized disposable listener for this check.
-- **H4** Reconnect: switch Wi-Fi/mobile data (or drop the network) until the master exits. Expect: `fm port list` shows `down`, and `fm port add` with the same definition re-establishes it. Record detection latency (ServerAlive 15s x 3).
+- **H4** Reconnect: switch Wi-Fi/mobile data (or drop the network) until the master exits. Expect: `fm port list` shows `down`, and `fm port add` with the same definition re-establishes it, and so does `fm port renew` for all down tunnels at once while leaving running ones alone. Record detection latency (ServerAlive 15s x 3).
 - **H5** Cleanup while a browser holds the page open: `fm port delete lavish`. Expect: master exits, page stops updating, `fm port list` reports `no tunnels` if this was the only tunnel.
 - **H6** After Android kills Termux (recents), the state may be stale. Expect: `fm port list` shows `down`, `fm port add` reconnects, `fm port delete` removes only fm's own state.
 - **H7** Second live tunnel on the same local port: `fm port add board LOCAL OTHER` while lavish is live. Expect: refused, first tunnel untouched.
@@ -106,6 +106,8 @@ These need the same gate as section E plus explicit authorization for file reads
 - **I10** `fm shot` again with the same screenshot still newest. Expect: `name-1.ext` upload, the original remote file unchanged. Run twice more to reach `name-2.ext` (then `name-3.ext`).
 - **I11** Permission denial: make the local file unreadable (`chmod 000`), then push it. Expect: exit 2 before any connection. Pull into an unwritable directory: exit 1, nothing written.
 - **I12** Verify on the host that no file outside `<REMOTE_DIR>` was created or modified by I1-I10 (including hidden `.fm-*` temps after the successful runs).
+- **I13** `fm pull '<REMOTE_DIR>/café note.txt'` with no LOCAL. Expect: the file appears in Android Downloads under `termux-download/`, byte-identical, no `.fm-*` left. Exit 6 means shared storage lacks native no-replace rename; record it. NOT RUN.
+- **I14** Download two files in Chrome, then `fm push --recent-download` and `fm push --recent-download --count 2 <REMOTE_DIR>`. Expect: the newest file (then the two newest) arrive under their own names; a still-downloading `.crdownload` is never sent. NOT RUN.
 
 ### J. Dictation notes (`fm note`)
 
@@ -146,6 +148,7 @@ Columns are the three configurations to cover. Fill a cell only with an observat
 | I8 share sheet | NOT RUN | NOT RUN | NOT RUN |
 | I9-I10 screenshot upload and rename | NOT RUN | NOT RUN | NOT RUN |
 | I11-I12 denial and no-stray-writes audit | NOT RUN | NOT RUN | NOT RUN |
+| I13-I14 pull into Downloads, recent-download push | NOT RUN | NOT RUN | NOT RUN |
 | J1-J3 dictation, silence, mic denial | NOT RUN | NOT RUN | NOT RUN |
 | J4-J6 note upload, offline, widget | NOT RUN | NOT RUN | NOT RUN |
 
