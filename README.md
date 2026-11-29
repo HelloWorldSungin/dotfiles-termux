@@ -67,6 +67,8 @@ The file commands reuse the same single validated SSH route as `fm status`, one 
 
 Uploads compare the staged payload's POSIX `cksum` checksum and byte count with the source before attempting publication. A disconnected input pipe reaching EOF cannot publish a truncated upload. Downloads require both a successful SSH result and a successful local staging write before publication, so a full disk or quota error cannot publish or share a partial copy. Sources are only read; downloads use mode 644; modes and timestamps are not preserved and resume is not implemented.
 
+`fm pull REMOTE` without LOCAL saves into `~/storage/downloads/termux-download/` (created if `~/storage/downloads` exists; run `termux-setup-storage` once). `fm push --recent-download [--count N] [DEST_DIR]` uploads the N (default 1, at most 50) newest files directly under `~/storage/downloads` to DEST_DIR or `FM_UPLOAD_DIR`; subdirectories, hidden files and in-progress `*.crdownload`/`*.part`/`*.tmp` downloads are skipped.
+
 Transfers never replace existing files, directories or symlinks. A collision returns exit 7; screenshots alone retry with a numbered suffix. Unsupported environments refuse with exit 6. Bootstrap installs Termux's `python` package and checks basic `python3` execution locally; the remote host still needs its own existing Python runtime. Bootstrap success does not establish native publication support, and transfers retain all runtime and filesystem refusal checks. See [the native publication contract](docs/interfaces.md#native-publication-contract) for runtime requirements, staging and filesystem support, and [the transfer reference](docs/interfaces.md#files-and-photos-slice-b) for collision handling and failure codes.
 
 If an upload loses its SSH status, the attempted destination may already contain the complete file. Push identifies that destination, confirms only earlier `pushed` results, and leaves later files unattempted. Screenshots identify the exact attempted name, including its suffix. Check the destination before retrying; a screenshot retry can create a duplicate under a new suffix.
@@ -85,14 +87,14 @@ Source tests exercise native publication on an isolated Linux filesystem, contro
 fm attach   attach the full interface to the exact running instance (interactive)
 fm status   read-only: is the configured session running?
 fm clip     get|set the Android clipboard via Termux:API (local fallback)
-fm push     upload files to an existing remote directory (never overwrites)
-fm pull     download one remote file (never overwrites)
+fm push     upload files (or --recent-download [--count N]) to an existing remote directory (never overwrites)
+fm pull     download one remote file, by default into Downloads/termux-download (never overwrites)
 fm pick     save to retained picker staging; upload separately after verification
 fm share    retain a download in LOCAL_DIR and request the Android share sheet
 fm shot     upload the newest device screenshot (renames on collision)
 fm note     dictate (or --stdin type) a note, keep it locally; --upload sends it
 fm config   print the resolved configuration (no network)
-fm port     add|list|delete loopback-only SSH tunnels to host dev ports
+fm port     add|list|renew|delete loopback-only SSH tunnels to host dev ports
 fm profile  list|show|status|apply|reset an explicit Termux preset (Fold cover, DeX, tablet)
 fm shortcut list|install|remove|run Termux:Widget shortcuts for fm actions
 fm boot     status|install|remove the attended boot notification; Connect runs status + Lavish
@@ -126,7 +128,7 @@ Reconnect after a network drop and remote Ctrl+C behavior are not claimed until 
 
 ### Web tunnels (`fm port`)
 
-`fm port add NAME LOCAL_PORT REMOTE_PORT` starts one SSH local forward from this device's loopback to the configured host's loopback, for opening a host dev port (Lavish) in Android Chrome as `http://127.0.0.1:LOCAL_PORT`. `fm port list` and `fm port delete NAME` manage it. The forward is exactly `-L 127.0.0.1:LOCAL:127.0.0.1:REMOTE`: there is no way to ask fm for a public, LAN, wildcard or reverse forward, and `ExitOnForwardFailure=yes` makes a refused bind fail loudly. The tunnel ssh call uses the same file-only route values as `fm status` (`-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, `IdentityAgent=none`); no general SSH config or agent identity is inherited, and no forwarding is inherited or silently cleared.
+`fm port add NAME LOCAL_PORT REMOTE_PORT` starts one SSH local forward from this device's loopback to the configured host's loopback, for opening a host dev port (Lavish) in Android Chrome as `http://127.0.0.1:LOCAL_PORT`. `fm port list` and `fm port delete NAME` manage it, and `fm port renew` reconnects every tunnel that is down (after sleep or a network change) from its saved definition. The forward is exactly `-L 127.0.0.1:LOCAL:127.0.0.1:REMOTE`: there is no way to ask fm for a public, LAN, wildcard or reverse forward, and `ExitOnForwardFailure=yes` makes a refused bind fail loudly. The tunnel ssh call uses the same file-only route values as `fm status` (`-F none`, `HostName`, `-l`, `-i`, `IdentitiesOnly=yes`, `IdentityAgent=none`); no general SSH config or agent identity is inherited, and no forwarding is inherited or silently cleared.
 
 To change or restart a live tunnel, explicitly `fm port delete NAME` before adding the desired route. `list` and `delete` work even if the config or key is gone. See the [tunnel reference](docs/interfaces.md#fm-port-tunnels) for state, ownership checks, conflicts, failure recovery and path limits. The device checklist is section H of [docs/tracer.md](docs/tracer.md), currently **NOT RUN**.
 

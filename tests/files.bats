@@ -253,6 +253,78 @@ PYRESULT
   no_tmp_left "$UP"
 }
 
+# --- push --recent-download ---------------------------------------------
+
+# make_download NAME AGE_MINUTES: a file in ~/storage/downloads with content
+# "dl NAME", modified AGE_MINUTES ago.
+make_download() {
+  mkdir -p "$HOME/storage/downloads"
+  printf 'dl %s' "$1" >"$HOME/storage/downloads/$1"
+  touch -d "@$(($(date +%s) - $2 * 60))" "$HOME/storage/downloads/$1"
+}
+
+@test "push --recent-download: newest download goes to FM_UPLOAD_DIR by default" {
+  write_config "FM_UPLOAD_DIR=$UP"
+  make_download old.pdf 30
+  make_download 'new file.png' 1
+  make_download mid.txt 10
+  run "$FM" push --recent-download
+  [ "$status" -eq 0 ]
+  [[ $output == *"pushed $UP/new file.png"* ]]
+  [ "$(cat "$UP/new file.png")" = 'dl new file.png' ]
+  [ ! -e "$UP/mid.txt" ] && [ ! -e "$UP/old.pdf" ]
+}
+
+@test "push --recent-download --count N: the N newest, skipping dirs, hidden and partial files" {
+  write_config
+  make_download a.txt 40
+  make_download b.txt 30
+  make_download c.txt 20
+  make_download .hidden 1
+  make_download going.crdownload 1
+  make_download going.part 1
+  mkdir -p "$HOME/storage/downloads/termux-download" "$HOME/storage/downloads/Chrome"
+  printf 'nested' >"$HOME/storage/downloads/Chrome/nested.txt"
+  dest=$RH/explicit
+  mkdir -p "$dest"
+  run "$FM" push --recent-download --count 2 "$dest"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^pushed ')" -eq 2 ]
+  [ -e "$dest/c.txt" ] && [ -e "$dest/b.txt" ] && [ ! -e "$dest/a.txt" ]
+  [ "$(find "$dest" -type f | wc -l)" -eq 2 ]
+  # more than available: pushes what exists and says so; collisions are exit 7
+  run "$FM" push --recent-download --count=5 "$dest"
+  [ "$status" -eq 7 ]
+  [[ $output == *"only 3 recent download(s) found"* ]]
+  [[ $output == *"pushed $dest/a.txt"* ]]
+  [[ $output == *"$dest/c.txt already exists"* ]]
+}
+
+@test "push --recent-download: usage errors and missing downloads fail before ssh" {
+  write_config
+  make_download a.txt 1
+  for args in '--recent-download --count 0' '--recent-download --count abc' \
+    '--recent-download --count 51' '--recent-download --count' '--count 2 a.txt up' \
+    '--recent-download up extra'; do
+    # shellcheck disable=SC2086 # word splitting is the point
+    run "$FM" push $args
+    [ "$status" -eq 2 ]
+  done
+  # no DEST_DIR and no FM_UPLOAD_DIR
+  run "$FM" push --recent-download
+  [ "$status" -eq 2 ]
+  [[ $output == *"FM_UPLOAD_DIR is unset"* ]]
+  rm -rf "$HOME/storage"
+  run "$FM" push --recent-download "$UP"
+  [ "$status" -eq 5 ]
+  [[ $output == *"termux-setup-storage"* ]]
+  mkdir -p "$HOME/storage/downloads/sub"
+  run "$FM" push --recent-download "$UP"
+  [ "$status" -eq 5 ]
+  [[ $output == *"no downloads found"* ]]
+  [ "$(count_calls '^ssh')" -eq 0 ]
+}
+
 # --- pull ----------------------------------------------------------------
 
 @test "pull: binary and unicode content lands byte-exact with mode 644 and no leftovers" {
@@ -267,15 +339,32 @@ PYRESULT
   no_tmp_left "$HOME"
 }
 
-@test "pull: default destination is the basename in the current directory" {
+@test "pull: default destination is Downloads/termux-download, created on first use" {
   write_config
   printf 'x' >"$UP/f.txt"
-  mkdir -p "$HOME/dest"
-  ( cd "$HOME/dest" && "$FM" pull "$UP/f.txt" )
-  [ "$(cat "$HOME/dest/f.txt")" = x ]
-  # pulling the same thing again into the directory collides, never overwrites
-  run "$FM" pull "$UP/f.txt" "$HOME/dest"
+  mkdir -p "$HOME/storage/downloads" "$HOME/dest"
+  run "$FM" pull "$UP/f.txt"
+  [ "$status" -eq 0 ]
+  dl=$HOME/storage/downloads/termux-download
+  [[ $output == *"pulled $UP/f.txt -> $dl/f.txt"* ]]
+  [ "$(cat "$dl/f.txt")" = x ]
+  # the current directory is no longer the default
+  ( cd "$HOME/dest" && "$FM" pull "$UP/f.txt" ) || [ "$?" -eq 7 ]
+  [ ! -e "$HOME/dest/f.txt" ]
+  # pulling the same thing again collides, never overwrites
+  run "$FM" pull "$UP/f.txt"
   [ "$status" -eq 7 ]
+  no_tmp_left "$dl"
+}
+
+@test "pull: without LOCAL and without ~/storage/downloads refuses before ssh" {
+  write_config
+  printf 'x' >"$UP/f.txt"
+  run "$FM" pull "$UP/f.txt"
+  [ "$status" -eq 2 ]
+  [[ $output == *"termux-setup-storage"* ]]
+  [ ! -e "$HOME/storage" ]
+  [ "$(count_calls '^ssh')" -eq 0 ]
 }
 
 @test "pull: an existing local file is never overwritten or truncated" {
@@ -337,8 +426,11 @@ PYRESULT
 @test "pull: a leading-dash local name and a leading-dash relative remote path are safe" {
   write_config
   printf 'dash' >"$UP/-weird.txt"
-  ( cd "$HOME" && "$FM" pull "$UP/-weird.txt" )
+  ( cd "$HOME" && "$FM" pull "$UP/-weird.txt" ./ )
   [ "$(cat "$HOME/-weird.txt")" = dash ]
+  mkdir -p "$HOME/storage/downloads"
+  "$FM" pull "$UP/-weird.txt"
+  [ "$(cat "$HOME/storage/downloads/termux-download/-weird.txt")" = dash ]
   mkdir -p "$RH/-dd"
   printf 'relremote' >"$RH/-dd/-r.txt"
   ( cd "$RH" && "$FM" pull '-dd/-r.txt' "$HOME/r.txt" )
@@ -920,7 +1012,12 @@ PYRACE
       case $destination in
         path) target=$dir/renamed.jpg; args=("$target") ;;
         directory) target=$dir/photo.jpg; args=("$dir") ;;
-        default) target=$dir/photo.jpg; args=() ;;
+        default)
+          dir=$HOME/storage/downloads/termux-download
+          mkdir -p "$dir"
+          target=$dir/photo.jpg
+          args=()
+          ;;
         existing) target=$dir/photo.jpg; printf 'existing destination' >"$target"; args=("$target") ;;
       esac
       (

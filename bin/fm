@@ -27,14 +27,14 @@ commands:
   attach    attach the full interface to the exact running Herdr session instance
   status    report whether the configured Herdr session is running (read-only)
   clip      get|set the Android clipboard through Termux:API (local fallback)
-  push      upload files to a remote directory (never overwrites)
-  pull      download one remote file (never overwrites)
+  push      upload files (or --recent-download [--count N]) to a remote directory (never overwrites)
+  pull      download one remote file to Downloads/termux-download (never overwrites)
   pick      save a picker copy to retained staging; upload separately
   share     download into LOCAL_DIR and request sharing (copy retained)
   shot      upload the newest device screenshot (renames on collision)
   note      dictate or type a note, keep it locally, optionally upload it
   config    print the resolved configuration (no network)
-  port      add|list|delete loopback-only SSH tunnels to host dev ports
+  port      add|list|renew|delete loopback-only SSH tunnels to host dev ports
   profile   list, apply, inspect or reset an explicit Termux preset (Fold cover, DeX, tablet)
   shortcut  list, install, remove or run Termux:Widget shortcuts for fm actions
   boot      install or remove the attended boot notification (Termux:Boot); connect on tap
