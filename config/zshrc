@@ -28,5 +28,8 @@ herdr() {
   command herdr "$@"
 }
 
+# ct110: plain ssh to CT110 with the same askpass helper (~/.ssh/config Host ct110).
+alias ct110='SSH_ASKPASS="$DOTFILES_TERMUX_DIR/bin/fm-askpass" SSH_ASKPASS_REQUIRE=force ssh ct110'
+
 # Deliberately no key bindings, terminal-mode or agent changes here: Ctrl+C must
 # stay the terminal interrupt and Ctrl+V must keep its terminal meaning.
