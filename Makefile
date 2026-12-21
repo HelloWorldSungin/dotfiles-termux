@@ -23,6 +23,9 @@ test-bash:
 # Scans only the commits in RANGE (BASE..HEAD); CI passes the pull request's or
 # push's new commits so old history is never judged. Not part of `check`
 # because the range depends on where the commits will land.
+# $(value) keeps RANGE as typed: exporting RANGE itself would make GNU Make
+# expand any $ in a command-line value before the checker sees it.
+export TRAILER_RANGE = $(value RANGE)
 check-trailers:
-	@test -n "$$RANGE" || { echo "usage: make check-trailers RANGE=BASE..HEAD" >&2; exit 2; }
-	scripts/check-no-ai-coauthor "$$RANGE"
+	@test -n "$$TRAILER_RANGE" || { echo "usage: make check-trailers RANGE=BASE..HEAD" >&2; exit 2; }
+	scripts/check-no-ai-coauthor "$$TRAILER_RANGE"

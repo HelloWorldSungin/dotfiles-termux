@@ -22,7 +22,9 @@ bad=0
 for sha in $shas; do
   msg=$(git show -s --format=%B "$sha") || { echo "check-no-ai-coauthor: cannot read $sha" >&2; exit 2; }
   # Only the parsed trailer block counts; a body that quotes the syntax does not.
-  trailers=$(printf '%s\n' "$msg" | git interpret-trailers --only-trailers --only-input --unfold) ||
+  # --no-divider: a prose line of dashes is not the start of a patch, so it
+  # must not hide a real footer from the parser.
+  trailers=$(printf '%s\n' "$msg" | git interpret-trailers --no-divider --only-trailers --only-input --unfold) ||
     { echo "check-no-ai-coauthor: cannot parse trailers of $sha" >&2; exit 2; }
   rc=0
   hits=$(printf '%s\n' "$trailers" | grep -iE "^co-authored-by:.*($ai_name)") || rc=$?

@@ -80,6 +80,12 @@ run_check() {
   [ "$status" -eq 0 ]
 }
 
+@test "a prose divider line in the body does not hide a real trailer" {
+  commit "$(printf 'feat: x\n\nIntro\n---\nmore prose\n\nCo-authored-by: Claude <dev@example.com>')"
+  run run_check "$BASE..HEAD"
+  [ "$status" -eq 1 ]
+}
+
 @test "commits before the range start are not scanned" {
   git -C "$R" commit -q --allow-empty -m "$(printf 'old\n\nCo-authored-by: Claude <noreply@anthropic.com>')"
   OLD=$(git -C "$R" rev-parse HEAD)
@@ -93,6 +99,17 @@ run_check() {
 @test "an unreadable range is a scan error, not a pass" {
   run run_check "nosuchref..HEAD"
   [ "$status" -eq 2 ]
+}
+
+@test "make hands the checker a revision containing a dollar sign unchanged" {
+  git -C "$R" tag 'v$1'
+  mkdir -p "$R/scripts"
+  cp "$REPO/Makefile" "$R/Makefile"
+  cp "$REPO/scripts/check-no-ai-coauthor" "$R/scripts/"
+  run bash -c 'cd "$1" && make check-trailers RANGE='"'"'v$1..HEAD'"'"'' _ "$R"
+  [ "$status" -eq 0 ]
+  # shellcheck disable=SC2016 # the dollar sign is literal on purpose
+  [[ $output == *'no AI co-author trailer in v$1..HEAD'* ]]
 }
 
 @test "a range that looks like a git option is refused" {
