@@ -112,6 +112,15 @@ run_check() {
   [[ $output == *'no AI co-author trailer in v$1..HEAD'* ]]
 }
 
+@test "make never runs Make syntax inside the range" {
+  mkdir -p "$R/scripts"
+  cp "$REPO/Makefile" "$R/Makefile"
+  cp "$REPO/scripts/check-no-ai-coauthor" "$R/scripts/"
+  run bash -c 'cd "$1" && make check-trailers RANGE='"'"'$(shell touch injected)..HEAD'"'"'' _ "$R"
+  [ "$status" -eq 2 ]
+  [ ! -e "$R/injected" ]
+}
+
 @test "a range that looks like a git option is refused" {
   run run_check "--all"
   [ "$status" -eq 2 ]
