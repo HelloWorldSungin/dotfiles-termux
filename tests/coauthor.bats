@@ -99,14 +99,19 @@ run_check() {
   [ "$status" -eq 0 ]
 }
 
-@test "recognized model forms and a counted bot account are caught" {
+@test "recognized model-name forms are caught by name alone" {
   commit "$(printf 'a\n\nCo-authored-by: Gemini 2.5 Pro <g@example.com>')"
-  commit "$(printf 'b\n\nCo-authored-by: Claude Fable 5.2 <noreply@anthropic.com>')"
+  commit "$(printf 'b\n\nCo-authored-by: Claude Fable 5.2 <x@example.com>')"
   commit "$(printf 'c\n\nCo-authored-by: aider (gpt-4o) <a@example.com>')"
-  commit "$(printf 'd\n\nCo-authored-by: Copilot <198982749+Copilot@users.noreply.github.com>')"
   run run_check "$BASE..HEAD"
   [ "$status" -eq 1 ]
-  [[ $output == *"4 commit(s)"* ]]
+  [[ $output == *"3 commit(s)"* ]]
+}
+
+@test "a numbered Copilot bot account is caught by address alone" {
+  commit "$(printf 'a\n\nCo-authored-by: Pair Helper <198982749+Copilot@users.noreply.github.com>')"
+  run run_check "$BASE..HEAD"
+  [ "$status" -eq 1 ]
 }
 
 @test "a recognized AI bot account is caught by its address" {
