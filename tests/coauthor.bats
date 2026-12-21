@@ -104,7 +104,7 @@ run_check() {
   mkdir -p "$R/scripts"
   cp "$REPO/Makefile" "$R/Makefile"
   cp "$REPO/scripts/check-no-ai-coauthor" "$R/scripts/"
-  run bash -c 'cd "$1" && make check-trailers RANGE="x; touch injected"' _ "$R"
+  run bash -c 'cd "$1" && make check-trailers RANGE='\''x"; touch injected; echo "'\'' ' _ "$R"
   [ "$status" -ne 0 ]
   [ ! -e "$R/injected" ]
 }
