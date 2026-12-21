@@ -1,8 +1,8 @@
 # Source checks only. Nothing here touches a device, a host, or Herdr; passing
 # proves the scripts behave against fakes, not that Android works (see README).
-SHELL_SOURCES := bootstrap.sh bin/fm bin/fm-askpass lib/fm-common.sh lib/fm-profile.sh libexec/fm-attach libexec/fm-status libexec/fm-config libexec/fm-clip libexec/fm-port libexec/fm-push libexec/fm-pull libexec/fm-pick libexec/fm-share libexec/fm-shot libexec/fm-note libexec/fm-profile libexec/fm-shortcut libexec/fm-boot
+SHELL_SOURCES := bootstrap.sh bin/fm bin/fm-askpass lib/fm-common.sh lib/fm-profile.sh libexec/fm-attach libexec/fm-status libexec/fm-config libexec/fm-clip libexec/fm-port libexec/fm-push libexec/fm-pull libexec/fm-pick libexec/fm-share libexec/fm-shot libexec/fm-note libexec/fm-profile libexec/fm-shortcut libexec/fm-boot scripts/check-no-ai-coauthor
 
-.PHONY: check lint test test-bash
+.PHONY: check lint test test-bash check-trailers
 
 check: lint test test-bash
 
@@ -19,3 +19,10 @@ test:
 
 test-bash:
 	FM_TEST_SH=bash bats tests
+
+# Scans only the commits in RANGE (BASE..HEAD); CI passes the pull request's or
+# push's new commits so old history is never judged. Not part of `check`
+# because the range depends on where the commits will land.
+check-trailers:
+	@test -n "$(RANGE)" || { echo "usage: make check-trailers RANGE=BASE..HEAD" >&2; exit 2; }
+	scripts/check-no-ai-coauthor "$(RANGE)"

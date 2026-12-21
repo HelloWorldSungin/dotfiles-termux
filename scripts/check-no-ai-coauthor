@@ -1,0 +1,32 @@
+#!/bin/sh
+# check-no-ai-coauthor RANGE: fail if any commit in the git revision range
+# (for example BASE..HEAD) carries a Co-authored-by trailer naming an AI tool.
+# Only the commits in RANGE are read, so history is never rewritten or judged.
+# Rule: never add an AI agent as a commit co-author.
+set -eu
+
+[ "$#" -eq 1 ] || { echo "usage: check-no-ai-coauthor RANGE" >&2; exit 2; }
+range=$1
+
+# Every line is checked, not only the final trailer block: a co-author line
+# placed above a footer is still read by GitHub's contributor display in
+# practice, and being strict costs nothing.
+ai_name='claude|anthropic|openai|chatgpt|gpt-|codex|copilot|gemini|cursor|aider|devin|fable|opus|sonnet|haiku|\[bot\]|noreply@anthropic\.com'
+
+shas=$(git rev-list "$range") || exit 2
+bad=0
+for sha in $shas; do
+  hits=$(git show -s --format=%B "$sha" | grep -iE "^[[:space:]]*co-authored-by:.*($ai_name)" || true)
+  if [ -n "$hits" ]; then
+    printf '%s\n' "$hits" | while IFS= read -r line; do
+      echo "AI co-author trailer in $(git show -s --format='%h %s' "$sha"): $line" >&2
+    done
+    bad=$((bad + 1))
+  fi
+done
+
+if [ "$bad" -gt 0 ]; then
+  echo "$bad commit(s) in $range carry an AI co-author trailer; amend them before merging." >&2
+  exit 1
+fi
+echo "no AI co-author trailer in $range"

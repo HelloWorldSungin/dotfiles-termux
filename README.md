@@ -149,6 +149,8 @@ To change or restart a live tunnel, explicitly `fm port delete NAME` before addi
 
 `make check` needs `shellcheck`, `bats`, `zsh`, `script`, `python3`, `jq`, OpenSSH, and a C compiler (`cc`) for the native publication fault fixture (`sh bootstrap.sh --dev` installs the missing ones on a device). The tests use fake connection and device commands in a sandboxed `HOME`; local `ssh -G -F none` inspects the explicit route options without connecting. They cannot reach a real host, device setting, credential or Herdr process.
 
+CI also runs `make check-trailers RANGE=BASE..HEAD`, which fails when a commit in that range carries a `Co-authored-by` trailer naming an AI tool (`scripts/check-no-ai-coauthor`). It reads only the new commits, never older history; run it locally with the range your branch adds, for example `make check-trailers RANGE=origin/master..HEAD`.
+
 The suite also runs inside Termux. There the sandbox adds Termux's tools from `$PREFIX/bin` after the fakes, leaving out every faked name and any command that reaches a host, a package manager, Android APIs or Herdr (`ssh`, `pkg`, `termux-*`, ...), and keeps only Termux's `termux-exec` preload. A green run on a phone does not prove Ubuntu CI passed, and the reverse.
 
 ## Known limitations
