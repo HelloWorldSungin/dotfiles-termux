@@ -24,5 +24,5 @@ test-bash:
 # push's new commits so old history is never judged. Not part of `check`
 # because the range depends on where the commits will land.
 check-trailers:
-	@test -n "$(RANGE)" || { echo "usage: make check-trailers RANGE=BASE..HEAD" >&2; exit 2; }
-	scripts/check-no-ai-coauthor "$(RANGE)"
+	@test -n "$$RANGE" || { echo "usage: make check-trailers RANGE=BASE..HEAD" >&2; exit 2; }
+	scripts/check-no-ai-coauthor "$$RANGE"

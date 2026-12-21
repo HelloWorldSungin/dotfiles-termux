@@ -4,15 +4,21 @@
 # enforced on new commits only by scripts/check-no-ai-coauthor. Each test builds
 # a throwaway git repository, so no real history is read or rewritten.
 
-# The shared sandbox hides git, which this test needs; a private repo under
-# the per-test temp directory is isolated enough.
+# The shared sandbox hides git, which this test needs. Instead every git call,
+# the checker's included, runs with the caller's repository, config, hooks and
+# signing settings cut off.
 REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 
 setup() {
+  # shellcheck disable=SC2046 # one word per git-local variable name
+  unset $(git rev-parse --local-env-vars)
+  export HOME=$BATS_TEST_TMPDIR/home
+  mkdir -p "$HOME"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=/dev/null
+  export GIT_AUTHOR_NAME=Tester GIT_AUTHOR_EMAIL=tester@example.com
+  export GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=tester@example.com
   R=$BATS_TEST_TMPDIR/repo
   git init -q "$R"
-  git -C "$R" config user.name Tester
-  git -C "$R" config user.email tester@example.com
   commit "chore: base"
   BASE=$(git -C "$R" rev-parse HEAD)
 }
@@ -22,8 +28,9 @@ commit() {
   git -C "$R" commit -q --allow-empty -m "$1"
 }
 
+# run_check RANGE: the checker under the shell this bats pass selects.
 run_check() {
-  (cd "$R" && "$REPO/scripts/check-no-ai-coauthor" "$1")
+  (cd "$R" && "${FM_TEST_SH:-sh}" "$REPO/scripts/check-no-ai-coauthor" "$1")
 }
 
 @test "a planted Claude co-author trailer fails and names the commit" {
@@ -34,9 +41,27 @@ run_check() {
   [[ $output == *"1 commit(s)"* ]]
 }
 
-@test "the trailer is caught in any case and by tool name or address" {
-  commit "$(printf 'a\n\nco-authored-by: GitHub Copilot <copilot@users.noreply.github.com>')"
-  commit "$(printf 'b\n\nCo-Authored-By: Someone <x@y.test>\nCo-authored-by: Codex <codex@openai.com>')"
+@test "a trailer is caught by the tool's name alone" {
+  commit "$(printf 'a\n\nCo-authored-by: Claude <dev@example.com>')"
+  run run_check "$BASE..HEAD"
+  [ "$status" -eq 1 ]
+}
+
+@test "a trailer is caught by the tool's name alone in any key case" {
+  commit "$(printf 'a\n\nco-authored-by: GitHub Copilot <dev@example.com>')"
+  run run_check "$BASE..HEAD"
+  [ "$status" -eq 1 ]
+}
+
+@test "a trailer is caught by the tool's address alone" {
+  commit "$(printf 'a\n\nCo-authored-by: Pair Helper <copilot@openai.com>')"
+  run run_check "$BASE..HEAD"
+  [ "$status" -eq 1 ]
+}
+
+@test "every offending commit in the range is counted" {
+  commit "$(printf 'a\n\nCo-authored-by: Codex <dev@example.com>')"
+  commit "$(printf 'b\n\nSigned-off-by: Tester <tester@example.com>\nCo-authored-by: Gemini <dev@example.com>')"
   run run_check "$BASE..HEAD"
   [ "$status" -eq 1 ]
   [[ $output == *"2 commit(s)"* ]]
@@ -49,8 +74,14 @@ run_check() {
   [ "$status" -eq 0 ]
 }
 
-@test "commits outside the range are not scanned" {
-  git -C "$R" commit -q --allow-empty --amend -m "$(printf 'old\n\nCo-authored-by: Claude <noreply@anthropic.com>')"
+@test "a body that quotes the trailer syntax is not a trailer" {
+  commit "$(printf 'docs: explain the rule\n\nWrite lines like\nCo-authored-by: Claude <noreply@anthropic.com>\nand the check fails.\n\nSee the guide for details.')"
+  run run_check "$BASE..HEAD"
+  [ "$status" -eq 0 ]
+}
+
+@test "commits before the range start are not scanned" {
+  git -C "$R" commit -q --allow-empty -m "$(printf 'old\n\nCo-authored-by: Claude <noreply@anthropic.com>')"
   OLD=$(git -C "$R" rev-parse HEAD)
   commit "feat: clean new work"
   run run_check "$OLD..HEAD"
@@ -59,7 +90,21 @@ run_check() {
   [ "$status" -eq 1 ]
 }
 
-@test "a bad range is a usage error, not a pass" {
+@test "an unreadable range is a scan error, not a pass" {
   run run_check "nosuchref..HEAD"
   [ "$status" -eq 2 ]
+}
+
+@test "a range that looks like a git option is refused" {
+  run run_check "--all"
+  [ "$status" -eq 2 ]
+}
+
+@test "make passes the range to the checker as data, not shell source" {
+  mkdir -p "$R/scripts"
+  cp "$REPO/Makefile" "$R/Makefile"
+  cp "$REPO/scripts/check-no-ai-coauthor" "$R/scripts/"
+  run bash -c 'cd "$1" && make check-trailers RANGE="x; touch injected"' _ "$R"
+  [ "$status" -ne 0 ]
+  [ ! -e "$R/injected" ]
 }

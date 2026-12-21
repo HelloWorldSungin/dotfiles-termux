@@ -3,20 +3,30 @@
 # (for example BASE..HEAD) carries a Co-authored-by trailer naming an AI tool.
 # Only the commits in RANGE are read, so history is never rewritten or judged.
 # Rule: never add an AI agent as a commit co-author.
+# Exit 0: every commit in RANGE was read and none has one. Exit 1: a commit has
+# one. Exit 2: the scan could not run or could not read a commit; that is never
+# a pass.
 set -eu
 
 [ "$#" -eq 1 ] || { echo "usage: check-no-ai-coauthor RANGE" >&2; exit 2; }
 range=$1
+# A leading dash would be read by git as an option, not a revision.
+case $range in
+  '' | -*) echo "check-no-ai-coauthor: invalid range: $range" >&2; exit 2 ;;
+esac
 
-# Every line is checked, not only the final trailer block: a co-author line
-# placed above a footer is still read by GitHub's contributor display in
-# practice, and being strict costs nothing.
-ai_name='claude|anthropic|openai|chatgpt|gpt-|codex|copilot|gemini|cursor|aider|devin|fable|opus|sonnet|haiku|\[bot\]|noreply@anthropic\.com'
+ai_name='claude|anthropic|openai|chatgpt|gpt-|codex|copilot|gemini|cursor|aider|devin|fable|opus|sonnet|haiku|\[bot\]'
 
-shas=$(git rev-list "$range") || exit 2
+shas=$(git rev-list "$range" --) || { echo "check-no-ai-coauthor: cannot read range: $range" >&2; exit 2; }
 bad=0
 for sha in $shas; do
-  hits=$(git show -s --format=%B "$sha" | grep -iE "^[[:space:]]*co-authored-by:.*($ai_name)" || true)
+  msg=$(git show -s --format=%B "$sha") || { echo "check-no-ai-coauthor: cannot read $sha" >&2; exit 2; }
+  # Only the parsed trailer block counts; a body that quotes the syntax does not.
+  trailers=$(printf '%s\n' "$msg" | git interpret-trailers --only-trailers --only-input --unfold) ||
+    { echo "check-no-ai-coauthor: cannot parse trailers of $sha" >&2; exit 2; }
+  rc=0
+  hits=$(printf '%s\n' "$trailers" | grep -iE "^co-authored-by:.*($ai_name)") || rc=$?
+  [ "$rc" -le 1 ] || { echo "check-no-ai-coauthor: grep failed on $sha" >&2; exit 2; }
   if [ -n "$hits" ]; then
     printf '%s\n' "$hits" | while IFS= read -r line; do
       echo "AI co-author trailer in $(git show -s --format='%h %s' "$sha"): $line" >&2
