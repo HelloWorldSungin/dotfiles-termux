@@ -7,6 +7,7 @@
 # The shared sandbox hides git, which this test needs. Instead every git call,
 # the checker's included, runs with the caller's repository, config, hooks and
 # signing settings cut off.
+# shellcheck disable=SC2016 # a literal dollar sign in a revision is the point of one test
 REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 
 setup() {
@@ -108,7 +109,6 @@ run_check() {
   cp "$REPO/scripts/check-no-ai-coauthor" "$R/scripts/"
   run bash -c 'cd "$1" && make check-trailers RANGE='"'"'v$1..HEAD'"'"'' _ "$R"
   [ "$status" -eq 0 ]
-  # shellcheck disable=SC2016 # the dollar sign is literal on purpose
   [[ $output == *'no AI co-author trailer in v$1..HEAD'* ]]
 }
 
