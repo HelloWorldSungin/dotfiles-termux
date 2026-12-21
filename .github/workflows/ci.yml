@@ -26,8 +26,7 @@ jobs:
           fetch-depth: 0
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck bats zsh jq
-      - name: Lint and test under dash and bash
-        run: make check
+      # Before lint so an unrelated lint failure cannot hide this check.
       - name: No AI co-author trailer on new commits
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -46,3 +45,5 @@ jobs:
             exit 1
           fi
           make check-trailers RANGE="$range"
+      - name: Lint and test under dash and bash
+        run: make check
