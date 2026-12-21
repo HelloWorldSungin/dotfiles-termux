@@ -55,7 +55,7 @@ run_check() {
 }
 
 @test "a trailer is caught by the tool's address alone" {
-  commit "$(printf 'a\n\nCo-authored-by: Pair Helper <copilot@openai.com>')"
+  commit "$(printf 'a\n\nCo-authored-by: Pair Helper <noreply@anthropic.com>')"
   run run_check "$BASE..HEAD"
   [ "$status" -eq 1 ]
 }
@@ -83,6 +83,18 @@ run_check() {
 
 @test "a prose divider line in the body does not hide a real trailer" {
   commit "$(printf 'feat: x\n\nIntro\n---\nmore prose\n\nCo-authored-by: Claude <dev@example.com>')"
+  run run_check "$BASE..HEAD"
+  [ "$status" -eq 1 ]
+}
+
+@test "people and bots that only share a word with an AI tool pass" {
+  commit "$(printf 'a\n\nCo-authored-by: Devin Smith <devin@example.com>\nCo-authored-by: Cursor Jones <cj@example.com>\nCo-authored-by: dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>')"
+  run run_check "$BASE..HEAD"
+  [ "$status" -eq 0 ]
+}
+
+@test "a recognized AI bot account is caught by its address" {
+  commit "$(printf 'a\n\nCo-authored-by: Devin <158243242+devin-ai-integration[bot]@users.noreply.github.com>')"
   run run_check "$BASE..HEAD"
   [ "$status" -eq 1 ]
 }
