@@ -43,7 +43,9 @@ else
   case ${fm_count:=1} in
     '' | 0* | *[!0-9]*) fm_die "$FM_E_USAGE" "--count must be a whole number from 1 to 50, got '$fm_count'" ;;
   esac
-  if [ "${#fm_count}" -gt 2 ] || [ "$fm_count" -gt 50 ]; then
+  # Negated -le, not -gt: a numeric test error (bash's [0-9] can match a
+  # non-ASCII digit in a UTF-8 locale) must still reject the value.
+  if ! [ "${#fm_count}" -le 2 ] || ! [ "$fm_count" -le 50 ]; then
     fm_die "$FM_E_USAGE" "--count must be a whole number from 1 to 50, got '$fm_count'"
   fi
   fm_load_config
