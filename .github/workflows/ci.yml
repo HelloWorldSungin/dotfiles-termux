@@ -25,8 +25,10 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install tools
+        id: tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck bats zsh jq
-      # Before lint so an unrelated lint failure cannot hide this check.
+      # Before lint so an unrelated lint failure cannot hide this check; lint
+      # still runs after it fails.
       - name: No AI co-author trailer on new commits
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -45,5 +47,7 @@ jobs:
             exit 1
           fi
           make check-trailers RANGE="$range"
+      # Runs even when the trailer check failed, so one run reports both.
       - name: Lint and test under dash and bash
+        if: ${{ !cancelled() && steps.tools.conclusion == 'success' }}
         run: make check
