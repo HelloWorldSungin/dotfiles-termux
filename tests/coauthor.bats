@@ -93,6 +93,22 @@ run_check() {
   [ "$status" -eq 0 ]
 }
 
+@test "a person who shares a tool's first name, or a lookalike address, passes" {
+  commit "$(printf 'a\n\nCo-authored-by: Claude Monet <monet@example.com>\nCo-authored-by: Gemini Rivera <g@example.com>\nCo-authored-by: Sam <sam@openai.com.example.test>\nCo-authored-by: Sam <sam@notanthropic.com>')"
+  run run_check "$BASE..HEAD"
+  [ "$status" -eq 0 ]
+}
+
+@test "recognized model forms and a counted bot account are caught" {
+  commit "$(printf 'a\n\nCo-authored-by: Gemini 2.5 Pro <g@example.com>')"
+  commit "$(printf 'b\n\nCo-authored-by: Claude Fable 5.2 <noreply@anthropic.com>')"
+  commit "$(printf 'c\n\nCo-authored-by: aider (gpt-4o) <a@example.com>')"
+  commit "$(printf 'd\n\nCo-authored-by: Copilot <198982749+Copilot@users.noreply.github.com>')"
+  run run_check "$BASE..HEAD"
+  [ "$status" -eq 1 ]
+  [[ $output == *"4 commit(s)"* ]]
+}
+
 @test "a recognized AI bot account is caught by its address" {
   commit "$(printf 'a\n\nCo-authored-by: Devin <158243242+devin-ai-integration[bot]@users.noreply.github.com>')"
   run run_check "$BASE..HEAD"

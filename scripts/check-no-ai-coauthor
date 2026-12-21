@@ -15,13 +15,14 @@ case $range in
   '' | -*) echo "check-no-ai-coauthor: invalid range: $range" >&2; exit 2 ;;
 esac
 
-# Recognized AI identities only, so a person who happens to be named Devin or
-# Cursor keeps their credit: a co-author name that starts with a tool's name, or
-# an address belonging to a tool's vendor or bot account. Extend these lists when
-# a new tool starts adding itself.
-ai_names='claude|chatgpt|codex|gemini|github copilot|copilot|cursor agent|aider'
-ai_addrs='@anthropic\.com|@openai\.com|@cursor\.com|copilot-swe-agent\[bot\]|devin-ai-integration\[bot\]|\+copilot@users\.noreply\.github\.com'
-ai_trailer="^co-authored-by:[[:space:]]*($ai_names)([[:space:]]|\\(|<|\$)|^co-authored-by:.*<[^>]*($ai_addrs)[^>]*>"
+# Recognized AI identities only, so a person named Devin, Cursor or Claude
+# Monet keeps their credit. A trailer counts when its whole display name is a
+# tool's name or model form (Claude Opus 5.5, Gemini 2.5 Pro, aider (gpt-4o)),
+# or its whole address is on a vendor domain or is a listed bot account. Extend
+# these lists when a new tool starts adding itself.
+ai_names='claude( code| (opus|sonnet|haiku|fable)( [0-9][0-9.]*)?| [0-9][0-9.]*)?|chatgpt|codex|gemini( [0-9][0-9.]*)?( (pro|flash|ultra|nano))?|(github )?copilot|cursor agent|aider( \([^)]*\))?'
+ai_addrs='[^<>]*@(anthropic|openai|cursor)\.com|([0-9]+\+)?(copilot-swe-agent\[bot\]|devin-ai-integration\[bot\]|copilot)@users\.noreply\.github\.com'
+ai_trailer="^co-authored-by:[[:space:]]*($ai_names)[[:space:]]*(<[^>]*>)?[[:space:]]*\$|^co-authored-by:.*<($ai_addrs)>[[:space:]]*\$"
 
 shas=$(git rev-list "$range" --) || { echo "check-no-ai-coauthor: cannot read range: $range" >&2; exit 2; }
 bad=0
