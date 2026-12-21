@@ -74,7 +74,7 @@ After bootstrap and the restart:
 - **Profile:** apply a key preset (`fm profile list`; the Fold uses `fold`).
 - **Shortcuts:** install the ones you want (`fm shortcut list`).
 - **Boot notification:** if you want it, run `fm boot install`.
-- **Before merging a change:** `PATH="$HOME/.local/bin:$PATH" make check` runs every check. It takes about 10 minutes on the Fold.
+- **Before merging a change:** `PATH="$HOME/.local/bin:$PATH" make check` runs the lint and test checks (about 10 minutes on the Fold). CI also runs the trailer check, which `make check` does not: `make check-trailers RANGE=origin/master..HEAD` (needs `git`).
 
 ## 4. Unlock-gated device key (each step needs its own approval)
 
@@ -164,6 +164,6 @@ rest of section 3 (profile, shortcuts, boot); the Xiaomi/HyperOS checks if this 
 optional Herdr client (section 5). Finish with a short docs PR recording what
 was observed on this device (model, Android and Termux versions, which checks
 passed). PR rules: small focused PRs; run
-PATH="$HOME/.local/bin:$PATH" make check before asking to merge (never two at
-once); squash-merge only when I say so.
+PATH="$HOME/.local/bin:$PATH" make check and make check-trailers RANGE=origin/master..HEAD before asking
+to merge (never two at once); squash-merge only when I say so.
 ```
