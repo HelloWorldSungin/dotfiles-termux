@@ -3,8 +3,6 @@
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 # shellcheck disable=SC2016 # hostile values are deliberately unexpanded
 # shellcheck disable=SC2154 # $stderr is set by bats run --separate-stderr
-# Unlock-gated device key: FM_KEY_KEYSTORE_ALIAS and bin/fm-askpass, against a
-# fake termux-keystore and fake ssh. No real Keystore, key or host is used.
 load helpers
 bats_require_minimum_version 1.5.0
 
@@ -20,18 +18,14 @@ keystore_config() {
 "
 }
 
-# The passphrase the derivation must give, computed independently from the
-# fake Keystore with the documented formula.
-expected_pass() {
-  printf 'fm-ssh-passphrase-v1:device-key' | termux-keystore sign fm-device SHA256withRSA |
+documented_formula_pass() {
+  printf 'fm-ssh-passphrase-v1:device-key' | FAKE_LOG=/dev/null termux-keystore sign fm-device SHA256withRSA |
     od -An -v -tx1 | tr -d ' \n' | sha256sum | cut -d ' ' -f 1
 }
 
 ssh_lines() { grep '^ssh|' "$FAKE_LOG"; }
 keystore_calls() { count_calls '^termux-keystore[|]'; }
 fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
-
-# --- configuration --------------------------------------------------------
 
 @test "the Keystore alias is file-only, validated and shown by fm config" {
   keystore_config
@@ -59,8 +53,6 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
   [ "$status" -eq 0 ]
   refute grep '^askpass-env' "$FAKE_LOG"
 }
-
-# --- route contract -------------------------------------------------------
 
 @test "status sends byte-identical ssh arguments with and without the alias; only the environment differs" {
   write_config
@@ -115,14 +107,12 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
   [ ! -s "$FAKE_LOG" ]
 }
 
-# --- end to end through the fake ssh --------------------------------------
-
 @test "ssh asks the helper for the key passphrase and gets the derived one" {
   keystore_config
   export FAKE_ASKPASS=passphrase
   run "$FM" status
   [ "$status" -eq 0 ]
-  [ "$(cat "$FAKE_STATE/askpass-answer")" = "$(expected_pass)" ]
+  [ "$(cat "$FAKE_STATE/askpass-answer")" = "$(documented_formula_pass)" ]
 }
 
 @test "an expired unlock window fails the connection with the unlock hint" {
@@ -144,15 +134,13 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
   refute grep '^termux-keystore' "$FAKE_LOG"
 }
 
-# --- the helper itself ----------------------------------------------------
-
 @test "the helper prints the deterministic derived passphrase for the exact prompt" {
   keystore_config
   run --separate-stderr "$ASKPASS" "$PROMPT"
   [ "$status" -eq 0 ]
   [[ $output =~ ^[0-9a-f]{64}$ ]]
   first=$output
-  [ "$first" = "$(expected_pass)" ]
+  [ "$first" = "$(documented_formula_pass)" ]
   run --separate-stderr "$ASKPASS" "$PROMPT"
   [ "$output" = "$first" ]
   grep -qxF 'termux-keystore|sign|fm-device|SHA256withRSA' "$FAKE_LOG"
@@ -206,21 +194,18 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
   [[ $(cat "$COOL") =~ ^[0-9]+$ ]]
   [ "$(stat -c %a "$COOL")" = 600 ]
   [ "$(stat -c %a "${COOL%/*}")" = 700 ]
-  # A burst of retries inside the cooldown never reaches the Keystore, so
-  # Termux:API posts no further error notifications.
   for _ in 1 2 3; do
     run --separate-stderr "$ASKPASS" "$PROMPT"
     [ "$status" -eq 1 ]
     [ -z "$output" ]
     [[ $stderr == *"refused "*"s ago"* && $stderr == *"lock and unlock the phone"* ]]
   done
-  [ "$(keystore_calls)" -eq 1 ]
+  [ "$(keystore_calls)" -eq 1 ] || { echo "a retry inside the cooldown asked the Keystore, so Termux:API posts another error notification"; return 1; }
   [ "$(fingerprint_calls)" -eq 1 ]
-  # Once the cooldown has passed, the Keystore is asked again; success clears it.
   echo $(($(date +%s) - 11)) >"$COOL"
   run --separate-stderr "$ASKPASS" "$PROMPT"
   [ "$status" -eq 0 ]
-  [ "$output" = "$(expected_pass)" ]
+  [ "$output" = "$(documented_formula_pass)" ]
   [ ! -e "$COOL" ]
 }
 
@@ -279,18 +264,15 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
   [[ $(cat "$COOL") =~ ^[0-9]+$ ]]
 }
 
-# --- fingerprint retry ----------------------------------------------------
-
 @test "a closed window is reopened by a fingerprint scan: one dialog, a second signature, the passphrase" {
   keystore_config
   run --separate-stderr env FAKE_KEYSTORE=locked "$ASKPASS" "$PROMPT"
   [ "$status" -eq 0 ]
-  # Counted before expected_pass, which asks the fake Keystore itself.
   [ "$(keystore_calls)" -eq 2 ]
   [ "$(fingerprint_calls)" -eq 1 ]
   grep -qF 'termux-fingerprint|-t|fm: unlock the device key|' "$FAKE_LOG"
   [ ! -e "$COOL" ]
-  [ "$output" = "$(expected_pass)" ]
+  [ "$output" = "$(documented_formula_pass)" ]
 }
 
 @test "fm status through the fake ssh connects after the fingerprint retry" {
@@ -298,7 +280,7 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
   export FAKE_ASKPASS=passphrase FAKE_KEYSTORE=locked
   run "$FM" status
   [ "$status" -eq 0 ]
-  [ "$(cat "$FAKE_STATE/askpass-answer")" = "$(expected_pass)" ]
+  [ "$(cat "$FAKE_STATE/askpass-answer")" = "$(documented_formula_pass)" ]
   [ "$(fingerprint_calls)" -eq 1 ]
 }
 
@@ -314,7 +296,6 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
     [ "$(keystore_calls)" -eq 1 ]
     [ -s "$COOL" ]
   done
-  # Inside the cooldown neither the Keystore nor the dialog is asked again.
   reset_fakes
   run --separate-stderr env FAKE_KEYSTORE=locked "$ASKPASS" "$PROMPT"
   [ "$status" -eq 1 ]
@@ -343,11 +324,7 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
   [ -s "$COOL" ]
 }
 
-# --- fresh environments (notification actions) ----------------------------
-
-# preload_stand_in: a real shared library that is safe to preload here, placed
-# where termux-exec lives under a sandbox PREFIX.
-preload_stand_in() {
+install_termux_exec_stand_in() {
   lib=${SANDBOX_LD_PRELOAD%%:*}
   [ -n "$lib" ] || lib=$(ldd "$(command -v sh)" 2>/dev/null | awk '/libc[.]so/{print $3; exit}')
   [ -f "$lib" ] || skip "no shared library to stand in for termux-exec"
@@ -356,17 +333,17 @@ preload_stand_in() {
 }
 
 @test "without /usr/bin/env and LD_PRELOAD, ssh gets termux-exec so it can start the helper" {
-  preload_stand_in
+  install_termux_exec_stand_in
   keystore_config
   export FAKE_ASKPASS=passphrase
   run env -u LD_PRELOAD PREFIX="$SANDBOX/prefix" FM_TEST_ENV_BIN="$SANDBOX/no-env" sh "$FM" status
   [ "$status" -eq 0 ]
   grep -qxF "askpass-preload|$SANDBOX/prefix/lib/libtermux-exec-ld-preload.so" "$FAKE_LOG"
-  [ "$(cat "$FAKE_STATE/askpass-answer")" = "$(expected_pass)" ]
+  [ "$(cat "$FAKE_STATE/askpass-answer")" = "$(documented_formula_pass)" ]
 }
 
 @test "an existing LD_PRELOAD is kept, and nothing is added without the alias" {
-  preload_stand_in
+  install_termux_exec_stand_in
   mine=$SANDBOX/prefix/lib/libtermux-exec-ld-preload.so
   keystore_config
   run env LD_PRELOAD="$mine" PREFIX="$SANDBOX/prefix" FM_TEST_ENV_BIN="$SANDBOX/no-env" sh "$FM" status

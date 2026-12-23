@@ -10,6 +10,6 @@ case ${FAKE_PICK:-launch} in
   launch) exit 0 ;;
   permission) printf 'ERROR: file parent directory permission denied\n'; exit 0 ;;
   fail) exit 1 ;;
-  interrupt) kill -TERM "$PPID"; exit 0 ;;
+  interrupt) LD_PRELOAD='' sh -c 'kill -TERM "$1"' sh "$PPID"; exit 0 ;;
   *) echo "fake termux-storage-get: bad FAKE_PICK $FAKE_PICK" >&2; exit 96 ;;
 esac

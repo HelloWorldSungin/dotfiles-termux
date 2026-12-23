@@ -1,9 +1,4 @@
 #!/bin/sh
-# Fake curl for bootstrap --herdr and --claude: records the call and writes a
-# payload to the -o target. No network. A URL ending in .deb gets
-# FAKE_CURL_DEB_PAYLOAD, one ending in install.sh gets FAKE_CURL_INSTALL_PAYLOAD
-# (default: a script that logs the .deb it was given), anything else gets
-# FAKE_CURL_PAYLOAD (default "fake herdr binary").
 echo "curl $*" >>"${FAKE_LOG:?}"
 [ "${FAKE_CURL_FAIL:-}" != 1 ] || exit 22
 out=

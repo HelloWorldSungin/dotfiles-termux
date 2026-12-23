@@ -1,16 +1,9 @@
 #!/usr/bin/env bats
 
-# Intent: "Never add an AI agent as a commit co-author" (standing direction),
-# enforced on new commits only by scripts/check-no-ai-coauthor. Each test builds
-# a throwaway git repository, so no real history is read or rewritten.
-
-# The shared sandbox hides git, which this test needs. Instead every git call,
-# the checker's included, runs with the caller's repository, config, hooks and
-# signing settings cut off.
 # shellcheck disable=SC2016 # a literal dollar sign in a revision is the point of one test
 REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 
-setup() {
+cut_off_caller_git_settings() {
   # shellcheck disable=SC2046 # one word per git-local variable name
   unset $(git rev-parse --local-env-vars)
   export HOME=$BATS_TEST_TMPDIR/home
@@ -18,18 +11,28 @@ setup() {
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=/dev/null
   export GIT_AUTHOR_NAME=Tester GIT_AUTHOR_EMAIL=tester@example.com
   export GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=tester@example.com
+}
+
+setup() {
+  cut_off_caller_git_settings
   R=$BATS_TEST_TMPDIR/repo
   git init -q "$R"
+  only_test_repository
   commit "chore: base"
   BASE=$(git -C "$R" rev-parse HEAD)
 }
 
-# commit MESSAGE: add an empty commit with the given full message.
+only_test_repository() {
+  [ "$(git -C "$R" rev-parse --absolute-git-dir)" = "$(cd "$R" && pwd -P)/.git" ] || {
+    echo "git would commit to the caller's repository, not the test's" >&2
+    return 1
+  }
+}
+
 commit() {
   git -C "$R" commit -q --allow-empty -m "$1"
 }
 
-# run_check RANGE: the checker under the shell this bats pass selects.
 run_check() {
   (cd "$R" && "${FM_TEST_SH:-sh}" "$REPO/scripts/check-no-ai-coauthor" "$1")
 }
@@ -166,4 +169,16 @@ run_check() {
   run bash -c 'cd "$1" && make check-trailers RANGE='\''x"; touch injected; echo "'\'' ' _ "$R"
   [ "$status" -ne 0 ]
   [ ! -e "$R/injected" ]
+}
+
+@test "a caller's exported GIT_DIR, as in a git hook, never receives the test commits" {
+  other=$BATS_TEST_TMPDIR/caller.git
+  git init -q --bare "$other"
+  export GIT_DIR=$other
+  run only_test_repository
+  [ "$status" -eq 1 ]
+  rm -rf "$BATS_TEST_TMPDIR/repo"
+  setup
+  [ "$(git -C "$R" log --format=%s)" = "chore: base" ]
+  [ -z "$(git --git-dir="$other" rev-list --all)" ]
 }

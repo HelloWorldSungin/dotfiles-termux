@@ -1,9 +1,5 @@
 #!/usr/bin/env bats
 
-# The sandbox itself: fakes first, real tools only from fixed system
-# directories, and nothing a removed fixture could fall through to. These hold
-# on Ubuntu CI and on a Termux device, whose tools live in $PREFIX/bin.
-
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 load helpers
 
@@ -38,9 +34,9 @@ setup() {
   src=$SANDBOX/fake-prefix-bin
   mkdir -p "$src"
   for name in jq awk python3 mktemp \
-    ssh ssh-keygen sshd scp sftp mosh dbclient pkg apt apt-get dpkg dpkg-query \
+    ssh ssh-keygen sshd scp sftp mosh mosh-server dropbear dropbearkey dbclient pkg apt apt-get dpkg dpkg-query \
     chsh login su sudo am termux-clipboard-get termux-open termux-setup-storage \
-    herdr twingate uname timeout; do
+    herdr herdr-server twingate uname timeout; do
     : >"$src/$name"
   done
   link_system_tools "$src" "$SANDBOX/linked"
@@ -48,9 +44,7 @@ setup() {
   [ "$(readlink "$SANDBOX/linked/jq")" = "$src/jq" ]
 }
 
-@test "a removed Termux API or package fixture is not found instead of reaching a real command" {
-  # dpkg is left out: Ubuntu ships /usr/bin/dpkg and the sandbox keeps /usr/bin.
-  # On Termux the filtered tool directory excludes it (see link_system_tools).
+@test "a removed Termux API or package fixture is not found instead of reaching a real command (dpkg aside: Ubuntu ships it in /usr/bin)" {
   hide_fixture termux-clipboard-get termux-clipboard-set termux-share termux-storage-get termux-reload-settings pkg
   for name in termux-clipboard-get termux-clipboard-set termux-share termux-storage-get termux-reload-settings pkg; do
     refute command -v "$name"
@@ -64,10 +58,51 @@ setup() {
   [ ! -e "$SANDBOX/path-without-jq/*" ]
 }
 
-@test "the sandbox keeps only the platform preload, and fault libraries add to it" {
-  [ "${LD_PRELOAD-}" = "$SANDBOX_LD_PRELOAD" ]
-  [ "$(SANDBOX_LD_PRELOAD='' fault_preload /f/fault.so)" = /f/fault.so ]
-  [ "$(SANDBOX_LD_PRELOAD=/p/libtermux-exec-ld-preload.so fault_preload /f/fault.so)" = /f/fault.so:/p/libtermux-exec-ld-preload.so ]
+@test "the sandbox preloads only the signal guard and the platform library, and fault libraries add to them" {
+  [ "${LD_PRELOAD-}" = "$BATS_RUN_TMPDIR/no-signals.so${SANDBOX_LD_PRELOAD:+:$SANDBOX_LD_PRELOAD}" ]
+  [ "$(SANDBOX_LD_PRELOAD='' fault_preload /f/fault.so)" = "/f/fault.so:$SIGNAL_GUARD" ]
+  [ "$(SANDBOX_LD_PRELOAD=/p/libtermux-exec-ld-preload.so fault_preload /f/fault.so)" = "/f/fault.so:$SIGNAL_GUARD:/p/libtermux-exec-ld-preload.so" ]
+}
+
+@test "every sandbox stops the shell's own kill, and kill-family names resolve to fakes" {
+  for tool in pkill pgrep killall fuser lsof; do
+    [ "$(command -v "$tool")" = "$FIXTURES/$tool" ]
+  done
+  [ "$(type -P kill)" = "$FIXTURES/kill" ]
+  no_signal_attempted
+  sleep 300 &
+  sentinel=$!
+  run sh -c 'kill "$1"' sh "$sentinel"
+  [ "$status" -ne 0 ]
+  kill -0 "$sentinel"
+  kill "$sentinel"
+  wait "$sentinel" 2>/dev/null || true
+  [ "$(cat "$FAKE_LOG.proc")" = "kill $sentinel 15" ]
+  refute no_signal_attempted
+  rm "$FAKE_LOG.proc"
+}
+
+@test "the fake ssh, which runs file commands on this machine, refuses paths outside the sandbox" {
+  write_config
+  : >"$BATS_TEST_TMPDIR/outside"
+  run "$FM" pull "$BATS_TEST_TMPDIR/outside" "$HOME"
+  [ "$status" -ne 0 ]
+  [[ $output == *"outside the sandbox: '$BATS_TEST_TMPDIR/outside"* ]]
+  : >"$HOME/up"
+  run "$FM" push "$HOME/up" "$BATS_TEST_TMPDIR"
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/up" ]
+  mkdir "$SANDBOX/in"
+  cd "$SANDBOX/in"
+  for path in ../../outside "$SANDBOX/../outside"; do
+    run "$FM" pull "$path" "$HOME"
+    [ "$status" -ne 0 ]
+    [[ $output == *"outside the sandbox:"*"a path through .."* ]]
+  done
+  cd "$BATS_TEST_TMPDIR"
+  run "$FM" pull outside "$HOME"
+  [ "$status" -ne 0 ]
+  [ ! -e "$HOME/outside" ]
 }
 
 @test "fake uname reports the faked platform, never the host's" {

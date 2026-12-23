@@ -1,44 +1,18 @@
 #!/bin/sh
-# Fake ssh. Never connects anywhere. Records argv in $FAKE_LOG and answers only
-# the remote commands fm is allowed to send; anything else exits 98 so a test
-# fails loudly. List behaviour is selected by FAKE_LIST_SCRIPT:
-#   running stopped garbage empty other fail255 fail127 status_fixture
-#   id id_stopped id_malformed id_wrongtype id_dup
-#   id_space id_truncated id_dup_stopped id_dupkey id_trailing id_pretty
-# Attach behaviour (only after a list mode that publishes an id) by
-# FAKE_ATTACH_SCRIPT: detach unavailable mismatch unsupported handshake loss
-#   usage fail255
-#   FAKE_SESSION       session name reported (default: work)
-#   FAKE_INSTANCE_ID   id the peer publishes and expects (32 hex; default below)
-#   FAKE_PORT_START    ok (default) | bindfail | fail255   result of a tunnel start
-#   FAKE_PORT_DOWN     when set, -O check/exit act as if the master died and
-#                      left a stale socket file behind
-#   FAKE_MASTER_PID    pid the fake master reports (default: 4242)
-#
-# Tunnel calls are recognized by their options, never by a remote command: a
-# start is `-f -N ... -S SOCKET -L ...`, and control requests are
-# `-S SOCKET -O check|exit`. The fake "master" is the socket file
-# at SOCKET: created on a successful start, removed by -O exit. check
-# answers live only while that file exists and FAKE_PORT_DOWN is unset.
 {
   printf 'ssh'
   for a in "$@"; do printf '|%s' "$a"; done
   printf '\n'
 } >>"${FAKE_LOG:?}"
-# Askpass: fm sets SSH_ASKPASS only for an encrypted device key. Record the
-# environment, and with FAKE_ASKPASS=passphrase|hostkey ask the helper the way
-# OpenSSH would; a refused or failed answer is an authentication failure (255).
 if [ -n "${SSH_ASKPASS_REQUIRE:-}${SSH_ASKPASS:-}" ]; then
   printf 'askpass-env|%s|%s\n' "${SSH_ASKPASS:-}" "${SSH_ASKPASS_REQUIRE:-}" >>"$FAKE_LOG"
   printf 'askpass-preload|%s\n' "${LD_PRELOAD:-}" >>"$FAKE_LOG"
 fi
-# A control request (-O) talks to an existing master and never authenticates,
-# so only connecting calls ask.
-fake_is_control=0
+fake_uses_existing_master=0
 for a in "$@"; do
-  [ "$a" != -O ] || fake_is_control=1
+  [ "$a" != -O ] || fake_uses_existing_master=1
 done
-if [ -n "${FAKE_ASKPASS:-}" ] && [ "$fake_is_control" -eq 0 ]; then
+if [ -n "${FAKE_ASKPASS:-}" ] && [ "$fake_uses_existing_master" -eq 0 ]; then
   fake_key=
   fake_prev=
   for a in "$@"; do
@@ -65,7 +39,6 @@ done <<EOF
 $ssh_effective
 EOF
 
-# Everything after "--" is: host, then remote words.
 seen_dashes=0
 host=
 remote=
@@ -79,8 +52,6 @@ for a in "$@"; do
 done
 [ "$seen_dashes" -eq 1 ] || { echo "fake ssh: no -- before host" >&2; exit 97; }
 
-# Tunnel options: control operations and the -f -N start call. The control
-# socket is passed either as `-S PATH` or `-o ControlPath=PATH`.
 ctrl= ; ctlpath= ; has_f=0 ; has_N=0
 prev=
 for a in "$@"; do
@@ -130,7 +101,6 @@ fake_mux_failure() {
 }
 
 if [ -n "$ctrl" ]; then
-  # Model mux failure and whether the caller blocks network fallback.
   case $ctrl in
     check | exit) ;;
     *) echo "fake ssh: bad control request -$ctrl" >&2; exit 96 ;;
@@ -144,7 +114,7 @@ if [ -n "$ctrl" ]; then
         echo 'unrecognized answer' >&2
         exit 0
       fi
-      peer_pid=4242
+      peer_pid=99994242
       if [ -n "${FAKE_PORT_PEER:-}" ]; then
         peer_pid=$(python3 "$FM_PEER" check "$FAKE_STATE/peer") || exit 255
       fi
@@ -174,7 +144,6 @@ if [ -n "$ctrl" ]; then
 fi
 
 if [ "$has_f" = 1 ] || [ "$has_N" = 1 ]; then
-  # A tunnel start: there is never a remote command after the host.
   [ -z "$remote" ] || { echo "UNEXPECTED remote command: $remote" >>"$FAKE_LOG"; echo "fake ssh: tunnel start with remote command: $remote" >&2; exit 98; }
   case ${FAKE_PORT_START:-ok} in
     ok)
@@ -199,21 +168,30 @@ if [ "$has_f" = 1 ] || [ "$has_N" = 1 ]; then
   esac
 fi
 
+refuse_outside_sandbox() {
+  sandbox=${FAKE_STATE%/state}
+  command -v grep >/dev/null || { echo "fake ssh: cannot check paths without grep" >&2; exit 98; }
+  outside=$(printf '%s\n' "$remote" | grep -o "'/[^']*" | grep -vF "'$sandbox/") || outside=
+  case $remote in
+    *"'../"* | *"/../"* | *"/..'"* | *"'..'"*) outside="$outside a path through .." ;;
+  esac
+  case $remote in
+    "cat '/"* | *"mktemp '/"*) ;;
+    *) case $PWD/ in "$sandbox"/*) ;; *) outside="$outside a relative path in $PWD" ;; esac ;;
+  esac
+  [ -z "$outside" ] || {
+    echo "UNEXPECTED path outside the sandbox: $outside" >>"$FAKE_LOG"
+    echo "fake ssh: refused, the fake would run this file command on this machine outside the sandbox: $outside" >&2
+    exit 98
+  }
+}
+
 session=${FAKE_SESSION:-work}
-# The instance id a new-capability peer publishes in `session list --json` and
-# then demands in `attach-existing`; the same value on both sides is how the
-# fake checks fm passes the discovered id through unchanged.
 instance_id=${FAKE_INSTANCE_ID:-0123456789abcdef0123456789abcdef}
 # shellcheck disable=SC2088 # the tilde is a literal part of the remote command
 case $remote in
-  # File transfer commands: simulate the remote shell and filesystem. The
-  # paths inside the command string are sandbox paths the test chose, so the
-  # fake simply executes the command string as the remote shell would, with
-  # stdin/stdout/stderr and the exit status passed through. Only the two
-  # command shapes fm is allowed to send are accepted; anything else fails
-  # loudly. FAKE_FILE_MODE forces an outcome instead of executing:
-  #   exec (default) 255 10 11
   "command -v python3 "* | "cat '"*)
+    refuse_outside_sandbox
     case ${FAKE_FILE_MODE:-exec} in
       255) exit 255 ;;
       10) exit 10 ;;
@@ -275,7 +253,6 @@ sys.exit(255)
     case $mode in
       status_fixture) cat "${FAKE_STATE:?}/status-response.json" ;;
       running)
-        # Old-capability peer: a running session publishes no instance id.
         if [ "$session" = default ]; then
           printf '{"sessions":[{"name":"default","default":true,"running":true,"socket_path":"/x/default.sock","session_dir":"/x/default"}]}\n'
         else
@@ -288,7 +265,6 @@ sys.exit(255)
       fail255) exit 255 ;;
       fail127) echo 'sh: herdr: not found' >&2; exit 127 ;;
       id)
-        # New-capability peer: the running session publishes its instance id.
         if [ "$session" = default ]; then
           printf '{"sessions":[{"name":"default","default":true,"running":true,"socket_path":"/x/default.sock","session_dir":"/x/default","instance_id":"%s"}]}\n' "$instance_id"
         else
@@ -322,20 +298,14 @@ sys.exit(255)
           top) printf '}\n' ;;
         esac ;;
       id_stopped)
-        # New-capability host, but the configured session is stopped.
         printf '{"sessions":[{"name":"default","default":true,"running":true,"socket_path":"/x/d.sock","session_dir":"/x/d","instance_id":"%s"},{"name":"%s","default":false,"running":false,"socket_path":"/x/s.sock","session_dir":"/x/s"}]}\n' "$instance_id" "$session" ;;
       id_malformed)
-        # Key present, value not the canonical 32 lowercase hex.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"definitely-not-an-id"}]}\n' "$session" ;;
       id_wrongtype)
-        # Key present, value not a string at all.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":123}]}\n' "$session" ;;
       id_dup)
-        # Malformed answer: the same name twice.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/a.sock","session_dir":"/x/a","instance_id":"%s"},{"name":"%s","default":false,"running":true,"socket_path":"/x/b.sock","session_dir":"/x/b","instance_id":"%s"}]}\n' "$session" "$instance_id" "$session" "$instance_id" ;;
-      id_space)
-        # Malformed answer: two 16-hex halves separated by a space inside the
-        # string. Stripping whitespace would turn this into a valid-looking id.
+      id_valid_if_space_stripped)
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"0123456789abcdef 0123456789abcdef"}]}\n' "$session" ;;
       id_newline)
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s\\n"}]}\n' "$session" "$instance_id" ;;
@@ -402,20 +372,14 @@ sys.exit(255)
       id_neighbor_wrongtype)
         printf '{"sessions":[{"name":"default","default":true,"running":false,"socket_path":"/x/d.sock","session_dir":"/x/d","connection_error":false},{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"}]}\n' "$session" "$instance_id" ;;
       id_truncated)
-        # Malformed answer: the document is cut off after a complete-looking entry.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"' "$session" "$instance_id" ;;
       id_dup_stopped)
-        # Malformed answer: the same name twice, only one entry running.
         printf '{"sessions":[{"name":"%s","default":false,"running":false,"socket_path":"/x/a.sock","session_dir":"/x/a"},{"name":"%s","default":false,"running":true,"socket_path":"/x/b.sock","session_dir":"/x/b","instance_id":"%s"}]}\n' "$session" "$session" "$instance_id" ;;
       id_dupkey)
-        # Malformed answer: one entry carries instance_id twice.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s","instance_id":"%s"}]}\n' "$session" "$instance_id" "$instance_id" ;;
       id_trailing)
-        # Malformed answer: a complete document followed by extra bytes.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"}]}\nextra\n' "$session" "$instance_id" ;;
-      id_pretty)
-        # Valid answer, pretty-printed, with a stopped neighbour that carries
-        # connection_error (a field the native schema allows).
+      id_pretty_with_connection_error)
         cat <<PRETTY
 {
   "sessions": [
@@ -444,8 +408,6 @@ PRETTY
     exit 0
     ;;
   "herdr attach-existing --session $session --instance-id $instance_id" | "~/.local/bin/herdr attach-existing --session $session --instance-id $instance_id")
-    # The one attach command fm may send, carrying exactly the id discovery
-    # published. Any other attach or launch shape falls through to exit 98.
     mode=${FAKE_ATTACH_SCRIPT:-detach}
     case $mode in
       detach) exit 0 ;;

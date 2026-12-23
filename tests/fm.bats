@@ -8,8 +8,6 @@ setup() {
   setup_sandbox
 }
 
-# --- dispatcher ---------------------------------------------------------
-
 @test "no arguments prints usage and exits 2" {
   run "$FM"
   [ "$status" -eq 2 ]
@@ -38,8 +36,6 @@ setup() {
   [ "$status" -eq 0 ]
   [[ $output == *"usage: fm"* ]]
 }
-
-# --- configuration ------------------------------------------------------
 
 @test "config without a file shows defaults and does not touch the network" {
   export FM_CONFIG=$SANDBOX/missing.conf
@@ -168,8 +164,6 @@ CFG
   [ ! -s "$FAKE_LOG" ]
 }
 
-# --- status and attach safety boundary -----------------------------------
-
 @test "status reports a running session using only read-only SSH" {
   write_config
   run "$FM" status
@@ -289,9 +283,6 @@ CFG
 
 @test "status accepts phone-derived legacy discovery regardless of member order or formatting" {
   write_config
-  # Derived minimal fixture from the attended Termux/DeX phone diagnosis,
-  # not a byte-exact transcript. Its running default has no instance_id.
-  # These first two answers differ only in name/default member ordering.
   for response in \
     '{"sessions":[{"name":"default","default":true,"running":true,"session_dir":"/home/sungin/.config/herdr","socket_path":"/home/sungin/.config/herdr/herdr.sock"}]}' \
     '{"sessions":[{"default":true,"name":"default","running":true,"session_dir":"/home/sungin/.config/herdr","socket_path":"/home/sungin/.config/herdr/herdr.sock"}]}' \
@@ -309,7 +300,6 @@ CFG
     FM_SESSION=default FAKE_LIST_SCRIPT=status_fixture run "$FM" status
     [ "$status" -eq 0 ] || { echo "$response -> $status: $output"; return 1; }
     [ "$output" = 'session default on ct: running' ]
-    # Exactly one read-only query, with no attachment, start or create command.
     [ "$(count_calls '^ssh[|]')" -eq 1 ]
     [[ $(calls) == *'|-T|'*'|--|ct|herdr|session|list|--json' ]]
   done
@@ -366,8 +356,6 @@ CFG
   write_config
   FAKE_LIST_SCRIPT=running run "$FM" status
   [ "$status" -eq 0 ]
-  # Without a terminal, attach stops before any further SSH; with one (see
-  # tests/attach.bats) the only attach command ever sent is attach-existing.
   run "$FM" attach
   [ "$status" -eq 2 ]
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
@@ -389,8 +377,6 @@ CFG
   [ "$status" -eq 5 ]
   [[ $output == *"definitely-not-a-command not found. install it"* ]]
 }
-
-# --- clipboard fallback -----------------------------------------------------
 
 @test "clip set stores stdin exactly and clip get returns it" {
   payload=$'line one\nline two \xe2\x9c\x93 \xf0\x9f\x98\x80\n\ttabbed $HOME `x` "q"'

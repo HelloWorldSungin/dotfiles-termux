@@ -1,7 +1,4 @@
 #!/bin/sh
-# Fake uname: -o answers Android when FAKE_ANDROID=1 and GNU/Linux otherwise,
-# so the host's real operating system (Android on a Termux test run) never
-# decides whether fm or bootstrap thinks it is inside Termux.
 if [ "${1:-}" = "-o" ]; then
   if [ "${FAKE_ANDROID:-}" = 1 ]; then echo Android; else echo GNU/Linux; fi
   exit 0

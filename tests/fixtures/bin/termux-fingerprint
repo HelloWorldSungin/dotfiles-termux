@@ -1,8 +1,4 @@
 #!/bin/sh
-# Fake termux-fingerprint. Records argv in $FAKE_LOG. FAKE_FINGERPRINT picks
-# the answer: success (default) | failure | error | garbage | timeout.
-# A success also reopens the fake Keystore's unlock window (FAKE_KEYSTORE=locked),
-# as a real strong-biometric scan does (spike S8).
 {
   printf 'termux-fingerprint'
   for a in "$@"; do printf '|%s' "$a"; done

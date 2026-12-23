@@ -1,11 +1,5 @@
 #!/usr/bin/env bats
 
-# fm shortcut: Termux:Widget scripts that run existing fm commands. Tests install
-# real scripts into a sandbox ~/.shortcuts and run them as the widget would
-# (executing the file directly), against the fake ssh and Termux:API commands.
-# The fm port tests use tests/fixtures/libexec/fm-port, a contract fixture for the
-# unmerged tunnel interface; it is never the real tunnel command.
-
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 # shellcheck disable=SC2016 # literal text is deliberately unexpanded
 load helpers
@@ -22,22 +16,22 @@ setup() {
 
 teardown() {
   chmod -R u+w "$BATS_TEST_TMPDIR" 2>/dev/null || true
+  no_signal_attempted
 }
 
 sc() { run "$RFM" shortcut "$@"; }
 ssh_calls() { count_calls '^ssh'; }
-port_calls() { count_calls '^fm-port'; }
+tunnel_starts() { count_calls '[|]-L[|]'; }
+remove_fm_port() { rm "$ROOT/libexec/fm-port"; }
 
-# widget ID [ARGS...]: run an installed script the way Termux:Widget does.
 widget() {
   id=$1
   shift
   run "$SC/fm-$id" "$@"
 }
 
-# --- catalogue ------------------------------------------------------------
-
 @test "list shows every shortcut with its capability and install state" {
+  remove_fm_port
   sc list
   [ "$status" -eq 0 ]
   for id in status attach clip-show tunnel-list tunnel-add tunnel-delete lavish-open lavish-close note; do
@@ -45,7 +39,7 @@ widget() {
   done
   [[ $output == *"tunnel-list"*"needs fm port"* ]]
   [[ $output == *"status"*"missing"*"available"* ]]
-  make_root "$SANDBOX/with-port" port
+  make_root "$SANDBOX/with-port"
   run "$SANDBOX/with-port/bin/fm" shortcut list
   [[ $output == *"tunnel-list"*"available"* && $output != *"needs fm port"* ]]
   [ ! -e "$SC" ]
@@ -64,9 +58,8 @@ widget() {
   [ ! -s "$FAKE_LOG" ]
 }
 
-# --- install and the widget script ----------------------------------------
-
 @test "single-ID installs write owner-only regular scripts for available commands" {
+  remove_fm_port
   for id in status attach clip-show; do
     sc install "$id"
     [ "$status" -eq 0 ]
@@ -92,14 +85,12 @@ widget() {
   [ "$status" -eq 0 ]
   [ "$output" = 'session work on ct: running' ]
   [ "$(ssh_calls)" -eq 1 ]
-  # Effective OpenSSH view of the call: only the device route, no inherited agent or config.
   grep -qx 'hostname ct110.twingate.test' "$FAKE_STATE/ssh-effective"
   grep -qx 'user device' "$FAKE_STATE/ssh-effective"
   grep -qx "identityfile $HOME/.ssh/device-key" "$FAKE_STATE/ssh-effective"
   grep -qx 'identitiesonly yes' "$FAKE_STATE/ssh-effective"
   grep -qx 'identityagent none' "$FAKE_STATE/ssh-effective"
   [[ $(grep '^ssh' "$FAKE_LOG") == *'|-F|none|'* ]]
-  # The only remote word is the read-only list: nothing starts or attaches.
   [ "$(grep -c 'UNEXPECTED' "$FAKE_LOG" || true)" -eq 0 ]
   [[ $(grep '^ssh' "$FAKE_LOG") == *'|herdr|session|list|--json' ]]
 }
@@ -133,8 +124,6 @@ widget() {
 @test "the attach widget delegates exact-instance attach and its refusals" {
   sc install attach
   [ "$status" -eq 0 ]
-  # Oracle: docs/interfaces.md's exact-instance contract. The installed public
-  # script must preserve discovery refusal and mismatch, never retry or launch.
   FAKE_LIST_SCRIPT=running run script -q -e -c "'$SC/fm-attach'" /dev/null
   [ "$status" -eq 6 ]
   [[ $output == *"publishes no instance id"* ]]
@@ -193,8 +182,6 @@ widget() {
   command -v script >/dev/null || skip "script not installed"
   sc install status
   sc install attach
-  # Under a pty the prompt follows fm's output; Enter (or EOF) closes it and
-  # the shortcut exits with fm's own status.
   run timeout 10 script -q -e -c "$SC/fm-status" /dev/null </dev/null
   [[ $output == *"session work on ct: running"* ]]
   [[ $output == *"[fm shortcut status finished with exit 0; press Enter to close]"* ]]
@@ -208,24 +195,25 @@ widget() {
   [[ $output != *"press Enter to close"* ]]
 }
 
-# --- tunnel shortcuts: capability gate and composition --------------------
-
-@test "the Lavish shortcuts compose exactly fm port add lavish 14387 4387 and delete lavish" {
-  make_root "$ROOT" port
+@test "the Lavish shortcuts open and close one real fm port tunnel, 14387 to 4387" {
   sc install lavish-open
   [ "$status" -eq 0 ]
   sc install lavish-close
   [ "$status" -eq 0 ]
   widget lavish-open
   [ "$status" -eq 0 ]
-  [ "$output" = 'fake fm port: add lavish 14387 4387' ]
+  [ "$output" = 'tunnel lavish: http://127.0.0.1:14387 -> ct loopback:4387 (running, pid 99994242)' ]
+  [ "$(tunnel_starts)" -eq 1 ]
+  grep -qF '|-L|127.0.0.1:14387:127.0.0.1:4387|' "$FAKE_LOG"
   widget lavish-close
   [ "$status" -eq 0 ]
-  [ "$output" = 'fake fm port: delete lavish' ]
-  [ "$(ssh_calls)" -eq 0 ]
+  [ "$output" = 'stopped tunnel lavish: 127.0.0.1:14387 -> ct loopback:4387' ]
+  run "$RFM" port list
+  [ "$output" = 'no tunnels' ]
 }
 
 @test "the Lavish shortcuts are refused while fm port is not installed" {
+  remove_fm_port
   for id in lavish-open lavish-close; do
     sc install "$id"
     [ "$status" -eq 6 ]
@@ -234,11 +222,11 @@ widget() {
     [[ $output == *"nothing was run"* ]]
   done
   [ ! -e "$SC" ]
-  [ "$(count_calls 'fm-port')" -eq 0 ]
+  [ "$(ssh_calls)" -eq 0 ]
 }
 
 @test "tunnel shortcuts are refused while fm port is not installed, with nothing run" {
-  # A decoy fm-port on PATH must never be what a shortcut falls through to.
+  remove_fm_port
   printf '#!/bin/sh\necho "decoy fm-port $*" >>"$FAKE_LOG"\n' >"$FIXTURES/fm-port"
   chmod +x "$FIXTURES/fm-port"
   for id in tunnel-list tunnel-add tunnel-delete; do
@@ -250,50 +238,56 @@ widget() {
     [[ $output == *"nothing was run"* ]]
   done
   [ ! -e "$SC" ]
-  [ "$(count_calls 'fm-port')" -eq 0 ]
+  [ "$(count_calls 'fm-port')" -eq 0 ] || { echo "a shortcut fell through to an fm-port on PATH"; return 1; }
   [ "$(ssh_calls)" -eq 0 ]
 }
 
 @test "a shortcut installed earlier refuses once its command is gone" {
-  make_root "$ROOT" port
   sc install tunnel-list
   [ "$status" -eq 0 ]
   widget tunnel-list
   [ "$status" -eq 0 ]
-  rm "$ROOT/libexec/fm-port"
+  [ "$output" = 'no tunnels' ]
+  remove_fm_port
   reset_fakes
   widget tunnel-list
   [ "$status" -eq 6 ]
   [[ $output == *"nothing was run"* ]]
-  [ "$(port_calls)" -eq 0 ]
   [ "$(ssh_calls)" -eq 0 ]
 }
 
-@test "tunnel shortcuts compose fm port exactly, with arguments kept as single words" {
-  make_root "$ROOT" port
+@test "tunnel shortcuts run the real fm port, with arguments kept as single words and its exit status" {
   for id in tunnel-list tunnel-add tunnel-delete; do
     sc install "$id"
     [ "$status" -eq 0 ]
   done
   widget tunnel-list
   [ "$status" -eq 0 ]
-  [ "$output" = 'fake fm port: list' ]
-  widget tunnel-add lavish 8080 9000
-  [ "$status" -eq 0 ]
-  widget tunnel-add 'two words' 'ü ✓' "it's"
-  [ "$status" -eq 0 ]
-  widget tunnel-delete lavish
-  [ "$status" -eq 0 ]
-  [ "$(grep '^fm-port' "$FAKE_LOG")" = $'fm-port|list\nfm-port|add|lavish|8080|9000\nfm-port|add|two words|ü ✓|it\'s\nfm-port|delete|lavish' ]
+  [ "$output" = 'no tunnels' ]
+  widget tunnel-add 'two words' 8080 9000
+  [ "$status" -eq 2 ]
+  [[ $output == *"NAME must be "*", got 'two words'" ]]
+  widget tunnel-add board 'ü ✓' 9000
+  [ "$status" -eq 2 ]
+  [[ $output == *"LOCAL_PORT must be "*", got 'ü ✓'" ]]
+  widget tunnel-add board 8080 "it's"
+  [ "$status" -eq 2 ]
+  [[ $output == *"REMOTE_PORT must be "*", got 'it's'" ]]
   [ "$(ssh_calls)" -eq 0 ]
-  export FAKE_PORT_RC=1
-  widget tunnel-delete lavish
-  [ "$status" -eq 1 ]
+  FAKE_PORT_START=bindfail widget tunnel-add board 8080 9000
+  [ "$status" -eq 4 ]
+  widget tunnel-add board 8080 9000
+  [ "$status" -eq 0 ]
+  [ "$(grep -cF '|-L|127.0.0.1:8080:127.0.0.1:9000|' "$FAKE_LOG")" -eq 2 ]
+  widget tunnel-list
+  [ "$output" = 'board  127.0.0.1:8080 -> ct loopback:9000  running (pid 99994242)' ]
+  widget tunnel-delete board
+  [ "$status" -eq 0 ]
+  [ "$output" = 'stopped tunnel board: 127.0.0.1:8080 -> ct loopback:9000' ]
 }
 
 @test "tunnel shortcuts ask on a terminal, and refuse to guess without one" {
   command -v script >/dev/null || skip "script not installed"
-  make_root "$ROOT" port
   for id in tunnel-add tunnel-delete; do
     sc install "$id"
     [ "$status" -eq 0 ]
@@ -302,33 +296,33 @@ widget() {
   run script -q -e -c "$SC/fm-tunnel-add" /dev/null <<<$'lavish\n8080\n9000'
   [ "$status" -eq 0 ]
   [[ $output == *"Tunnel name:"* && $output == *"Local port"* && $output == *"Port on the host:"* ]]
+  [[ $output == *"tunnel lavish: http://127.0.0.1:8080 -> ct loopback:9000 (running"* ]]
   run script -q -e -c "$SC/fm-tunnel-delete" /dev/null <<<'lavish'
   [ "$status" -eq 0 ]
-  [ "$(grep '^fm-port' "$FAKE_LOG")" = $'fm-port|add|lavish|8080|9000\nfm-port|delete|lavish' ]
+  [[ $output == *"stopped tunnel lavish: 127.0.0.1:8080 -> ct loopback:9000"* ]]
   reset_fakes
-  # No terminal on stdin and no arguments: usage error, nothing run.
   widget tunnel-add </dev/null
   [ "$status" -eq 2 ]
+  [[ $output == *"tunnel-add needs NAME LOCAL_PORT REMOTE_PORT"* ]]
   widget tunnel-delete </dev/null
   [ "$status" -eq 2 ]
-  # An empty answer is refused before fm port is called.
+  [[ $output == *"tunnel-delete needs NAME"* ]]
   run script -q -e -c "$SC/fm-tunnel-delete" /dev/null <<<''
   [ "$status" -eq 2 ]
-  [ "$(port_calls)" -eq 0 ]
+  [[ $output == *"tunnel-delete: empty or option-like value refused"* ]]
+  [ "$(ssh_calls)" -eq 0 ]
 }
 
-@test "option-like, empty or surplus tunnel arguments never reach fm port" {
-  make_root "$ROOT" port
+@test "option-like, empty or surplus tunnel arguments are refused by the shortcut, before fm port" {
   for args in "tunnel-add -x 1 2" "tunnel-add a -1 2" "tunnel-add a 1 --2" "tunnel-add '' 1 2" "tunnel-add a 1" "tunnel-add a 1 2 3" "tunnel-delete -f" "tunnel-delete a b" "tunnel-list x" "status x" "clip-show x" "lavish-open x" "lavish-close lavish" "note x"; do
     eval "set -- $args"
     sc run "$@"
     [ "$status" -eq 2 ] || { echo "accepted: $args"; return 1; }
+    [[ $output == *"empty or option-like value refused" || $output == "fm: usage: fm shortcut run "* || $output == "fm: shortcut "*" takes no arguments" ]] ||
+      { echo "not refused by the shortcut itself: $args: $output"; return 1; }
   done
-  [ "$(port_calls)" -eq 0 ]
   [ "$(ssh_calls)" -eq 0 ]
 }
-
-# --- ownership: only unmodified scripts written by fm are touched ---------
 
 @test "install leaves another user's scripts, folders and links in ~/.shortcuts alone" {
   mkdir -p "$SC/tasks" "$SC/icons"
@@ -408,7 +402,7 @@ widget() {
 
 @test "a checkout path with spaces, quotes and Unicode is quoted safely in the script" {
   root="$SANDBOX/fm roo't ✓ \$HOME"
-  make_root "$root" port
+  make_root "$root"
   for id in status tunnel-add; do
     run "$root/bin/fm" shortcut install "$id"
     [ "$status" -eq 0 ]
@@ -417,20 +411,19 @@ widget() {
   [ "$status" -eq 0 ]
   widget tunnel-add n 1 2
   [ "$status" -eq 0 ]
-  [ "$(grep '^fm-port' "$FAKE_LOG")" = 'fm-port|add|n|1|2' ]
+  grep -qF '|-L|127.0.0.1:1:127.0.0.1:2|' "$FAKE_LOG"
   run env "$SC/fm-status"
   [ "$status" -eq 0 ]
 }
 
 @test "remove deletes only unmodified scripts of ours and is idempotent" {
-  make_root "$ROOT" port
   sc install status
   [ "$status" -eq 0 ]
   sc install attach
   [ "$status" -eq 0 ]
   sc install tunnel-list
   [ "$status" -eq 0 ]
-  rm "$ROOT/libexec/fm-port"
+  remove_fm_port
   for id in tunnel-list status; do
     sc remove "$id"
     [ "$status" -eq 0 ]
@@ -444,8 +437,6 @@ widget() {
   [ "$status" -eq 0 ]
   [ -z "$(find "$SC" -mindepth 1)" ]
 }
-
-# --- environment refusals -------------------------------------------------
 
 @test "install and remove refuse outside Termux, and with an unusable PREFIX or ~/.shortcuts" {
   unset FAKE_ANDROID

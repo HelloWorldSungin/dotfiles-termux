@@ -1,10 +1,5 @@
 #!/usr/bin/env bats
 
-# fm boot: the attended Termux:Boot handoff. Tests install the real script into a
-# sandbox ~/.termux/boot, run it the way Termux:Boot does (executing the file),
-# then "tap" the notification buttons by running their recorded actions, against
-# the fake ssh, termux-notification and termux-fingerprint.
-
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 # shellcheck disable=SC2016 # literal text is deliberately unexpanded
 load helpers
@@ -19,16 +14,14 @@ setup() {
 teardown() {
   "$FM" port delete lavish >/dev/null 2>&1 || true
   chmod -R u+w "$BATS_TEST_TMPDIR" 2>/dev/null || true
+  no_signal_attempted
 }
 
 note() { cat "$FAKE_STATE/notification-$1"; }
 
-# tap BUTTON: run a notification button's action as Termux would (sh -c).
 tap() {
   run sh -c "$(note "$1-action")"
 }
-
-# --- install, status, remove, ownership ----------------------------------
 
 @test "nothing creates the boot script implicitly; status reports missing" {
   run "$FM" boot status
@@ -98,7 +91,6 @@ tap() {
 @test "a script written for another checkout is refreshed, never duplicated" {
   run "$FM" boot install
   sed "s#$REPO#/old/checkout#" "$BOOT" >"$SANDBOX/old"
-  # Re-mark it so it is ours but stale (as an older checkout would have written it).
   body=$(sed 2d "$SANDBOX/old")
   sum=$(printf '%s\n' "$body" | cksum | { read -r c s _; printf '%s %s' "$c" "$s"; })
   { printf '%s\n' "$body" | sed -n 1p; printf '# dotfiles-termux boot: fm-boot %s\n' "$sum"; printf '%s\n' "$body" | sed 1d; } >"$BOOT"
@@ -137,8 +129,6 @@ tap() {
   [[ $output == *boot* ]]
 }
 
-# --- the boot run: notification only ---------------------------------------
-
 @test "the boot script posts one notification and makes no ssh, Keystore, fingerprint or wake-lock call" {
   run "$FM" boot install
   run "$BOOT"
@@ -157,7 +147,7 @@ tap() {
 
 @test "the boot run works with no PREFIX in its environment, and fails cleanly without Termux:API" {
   run "$FM" boot install
-  run env -i HOME="$HOME" FAKE_LOG="$FAKE_LOG" FAKE_STATE="$FAKE_STATE" PATH="$SANDBOX/shbin:$FIXTURES:$SANDBOX_SYSTEM_PATH" FAKE_ANDROID=1 "$BOOT"
+  run env -i LD_PRELOAD="$LD_PRELOAD" HOME="$HOME" FAKE_LOG="$FAKE_LOG" FAKE_STATE="$FAKE_STATE" PATH="$SANDBOX/shbin:$FIXTURES:$SANDBOX_SYSTEM_PATH" FAKE_ANDROID=1 "$BOOT"
   [ "$status" -eq 0 ]
   hide_fixture termux-notification
   reset_fakes
@@ -165,8 +155,6 @@ tap() {
   [ "$status" -eq 5 ]
   [ ! -s "$FAKE_LOG" ]
 }
-
-# --- Connect ---------------------------------------------------------------
 
 @test "Connect asks for a fingerprint, runs status, opens Lavish and reports it" {
   run "$FM" boot notify
@@ -218,8 +206,6 @@ tap() {
   [ "$(note title)" = 'CT110: unlock needed' ]
   [ "$(note button1)" = Retry ]
   [ "$(count_calls '[|]-L[|]')" -eq 0 ]
-  # Unlocking (the Keystore signs again) and tapping Retry once the askpass
-  # cooldown has passed connects.
   export FAKE_KEYSTORE=ok
   echo $(($(date +%s) - 11)) >"$XDG_STATE_HOME/fm/askpass-refused"
   tap button1
@@ -247,6 +233,7 @@ tap() {
 @test "a checkout without fm port reports the session and opens nothing" {
   ROOT=$SANDBOX/fm-root
   make_root "$ROOT"
+  rm "$ROOT/libexec/fm-port"
   run "$ROOT/bin/fm" boot connect
   [ "$status" -eq 0 ]
   [ "$(note title)" = 'CT110 connected' ]

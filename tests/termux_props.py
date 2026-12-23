@@ -1,22 +1,16 @@
-"""A small model of how Termux reads termux.properties, for the profile tests.
+"""Model of how Termux reads termux.properties: java.util.Properties rules, then the keys,
+values and extra-keys layout of termux-app's TermuxPropertyConstants.java and wiki. Unknown
+keys fail only with --strict (for files fm writes), because Termux ignores them."""
 
-It is a consumer model, not Termux: it reads the file the way Android java.util.Properties
-does (Termux calls Properties.load with a UTF-8 reader and the last duplicate
-wins), then checks the keys, values and extra-keys layout against the lists in
-termux-app's TermuxPropertyConstants.java and the Termux wiki's extra-keys
-reference. Tests use it to assert what a rendered file would configure, instead
-of grepping for the text that was written.
+import sys
+import unicodedata
 
+USAGE = """\
 usage: termux_props.py [--strict] get FILE KEY   print the effective raw value (exit 1 if unset)
        termux_props.py [--strict] keys FILE      print the effective key names, sorted
        termux_props.py [--strict] layout FILE    print the extra-keys layout, one row per line
 Invalid values for known keys and invalid layouts make every command fail with a
-message. Termux ignores unknown keys, so only --strict (used on files fm itself
-writes) rejects them.
-"""
-
-import sys
-import unicodedata
+message. --strict also refuses unknown keys."""
 
 BOOLEAN_KEYS = {
     "disable-file-share-receiver",
@@ -311,7 +305,7 @@ def main(argv):
     if strict:
         argv = argv[:1] + argv[2:]
     if len(argv) < 3:
-        print(__doc__, file=sys.stderr)
+        print(USAGE, file=sys.stderr)
         return 2
     command, path = argv[1], argv[2]
     try:
@@ -328,7 +322,7 @@ def main(argv):
             for row in layout(properties):
                 print(row)
         else:
-            print(__doc__, file=sys.stderr)
+            print(USAGE, file=sys.stderr)
             return 2
     except ModelError as error:
         print("model: %s" % error, file=sys.stderr)
