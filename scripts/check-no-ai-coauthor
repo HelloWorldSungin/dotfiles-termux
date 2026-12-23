@@ -1,25 +1,12 @@
 #!/bin/sh
-# check-no-ai-coauthor RANGE: fail if any commit in the git revision range
-# (for example BASE..HEAD) carries a Co-authored-by trailer naming a recognized AI tool.
-# Only the commits in RANGE are read, so history is never rewritten or judged.
-# Rule: never add an AI agent as a commit co-author.
-# Exit 0: every commit in RANGE was read and none has one. Exit 1: a commit has
-# one. Exit 2: the scan could not run or could not read a commit; that is never
-# a pass.
 set -eu
 
 [ "$#" -eq 1 ] || { echo "usage: check-no-ai-coauthor BASE..HEAD (exit 0: every commit read, none has an AI co-author trailer; 1: a commit has one; 2: the scan could not run or read a commit)" >&2; exit 2; }
 range=$1
-# A leading dash would be read by git as an option, not a revision.
 case $range in
   '' | -*) echo "check-no-ai-coauthor: invalid range (empty, or git would read it as an option): $range" >&2; exit 2 ;;
 esac
 
-# Recognized AI identities only, so a person named Devin, Cursor or Claude
-# Monet keeps their credit. A trailer counts when its whole display name is a
-# tool's name or model form (Claude Opus 5.5, Gemini 2.5 Pro, aider (gpt-4o)),
-# or its whole address is on a vendor domain or is a listed bot account. Extend
-# these lists when a new tool starts adding itself.
 ai_names='claude( code| (opus|sonnet|haiku|fable)( [0-9][0-9.]*)?| [0-9][0-9.]*)?|chatgpt|codex|gemini( [0-9][0-9.]*)?( (pro|flash|ultra|nano))?|(github )?copilot|cursor agent|aider( \([^)]*\))?'
 ai_addrs='[^<>]*@(anthropic|openai|cursor)\.com|([0-9]+\+)?(copilot-swe-agent\[bot\]|devin-ai-integration\[bot\]|copilot)@users\.noreply\.github\.com'
 ai_trailer="^co-authored-by:[[:space:]]*($ai_names)[[:space:]]*(<[^>]*>)?[[:space:]]*\$|^co-authored-by:.*<($ai_addrs)>[[:space:]]*\$"
@@ -28,9 +15,6 @@ shas=$(git rev-list "$range" --) || { echo "check-no-ai-coauthor: cannot read ra
 bad=0
 for sha in $shas; do
   msg=$(git show -s --format=%B "$sha") || { echo "check-no-ai-coauthor: cannot read $sha" >&2; exit 2; }
-  # Only the parsed trailer block counts; a body that quotes the syntax does not.
-  # --no-divider: a prose line of dashes is not the start of a patch, so it
-  # must not hide a real footer from the parser.
   trailers=$(printf '%s\n' "$msg" | git interpret-trailers --no-divider --only-trailers --only-input --unfold) ||
     { echo "check-no-ai-coauthor: cannot parse trailers of $sha" >&2; exit 2; }
   rc=0

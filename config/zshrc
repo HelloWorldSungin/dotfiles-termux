@@ -1,21 +1,12 @@
-# dotfiles-termux zsh config. Sourced from ~/.zshrc by the managed block that
-# bootstrap.sh writes; DOTFILES_TERMUX_DIR is exported there.
 [ -n "${DOTFILES_TERMUX_DIR:-}" ] || return 0
 
-# Put fm on PATH (once, even if ~/.zshrc is sourced repeatedly), then
-# ~/.local/bin when it exists (herdr and bats from bootstrap --herdr/--dev).
 typeset -U path
 path=("$DOTFILES_TERMUX_DIR/bin" "$HOME/.local/bin"(N-/) $path)
 
-# Starship prompt, only once bootstrap --herdr (or you) put a config in place.
-# It changes the prompt only: no key bindings or terminal modes.
 if (( $+commands[starship] )) && [[ -r ${STARSHIP_CONFIG:-$HOME/.config/starship.toml} ]]; then
   eval "$(starship init zsh)"
 fi
 
-# herdr --remote ct110: CT110's key is passphrase-protected; let fm's askpass
-# helper supply it (fingerprint if the Keystore window has closed), as the
-# herdr-ct110 widget does. Other herdr commands run unchanged.
 herdr() {
   local a prev=
   for a in "$@"; do
@@ -28,8 +19,4 @@ herdr() {
   command herdr "$@"
 }
 
-# ct110: plain ssh to CT110 with the same askpass helper (~/.ssh/config Host ct110).
 alias ct110='SSH_ASKPASS="$DOTFILES_TERMUX_DIR/bin/fm-askpass" SSH_ASKPASS_REQUIRE=force ssh ct110'
-
-# Deliberately no key bindings, terminal-mode or agent changes here: Ctrl+C must
-# stay the terminal interrupt and Ctrl+V must keep its terminal meaning.
