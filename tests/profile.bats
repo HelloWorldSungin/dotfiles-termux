@@ -138,7 +138,7 @@ assert_layout() {
 @test "the Termux settings model run with --strict refuses a key Termux does not know" {
   profile apply fold-dex
   [ "$status" -eq 0 ]
-  sed -i 's/^hide-soft-keyboard-on-startup =/hide-soft-keyboard-on-start =/' "$PROPS"
+  printf 'hide-soft-keyboard-on-start=true\n' >>"$PROPS"
   for command in keys layout; do
     run props_model --strict "$command" "$PROPS"
     [ "$status" -eq 3 ] || { echo "--strict $command accepted hide-soft-keyboard-on-start: exit $status, $output"; return 1; }
