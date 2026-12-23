@@ -6,6 +6,7 @@ load helpers
 
 setup() {
   setup_sandbox
+  block_signals
   make_termux
   BOOT=$HOME/.termux/boot/fm-boot
   write_config
@@ -14,6 +15,7 @@ setup() {
 teardown() {
   "$FM" port delete lavish >/dev/null 2>&1 || true
   chmod -R u+w "$BATS_TEST_TMPDIR" 2>/dev/null || true
+  no_signal_attempted
 }
 
 note() { cat "$FAKE_STATE/notification-$1"; }

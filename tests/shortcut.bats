@@ -6,6 +6,7 @@ load helpers
 
 setup() {
   setup_sandbox
+  block_signals
   make_termux
   SC=$HOME/.shortcuts
   ROOT=$SANDBOX/fm-root
@@ -16,6 +17,7 @@ setup() {
 
 teardown() {
   chmod -R u+w "$BATS_TEST_TMPDIR" 2>/dev/null || true
+  no_signal_attempted
 }
 
 sc() { run "$RFM" shortcut "$@"; }
@@ -201,7 +203,7 @@ widget() {
   [ "$status" -eq 0 ]
   widget lavish-open
   [ "$status" -eq 0 ]
-  [ "$output" = 'tunnel lavish: http://127.0.0.1:14387 -> ct loopback:4387 (running, pid 4242)' ]
+  [ "$output" = 'tunnel lavish: http://127.0.0.1:14387 -> ct loopback:4387 (running, pid 99994242)' ]
   [ "$(tunnel_starts)" -eq 1 ]
   grep -qF '|-L|127.0.0.1:14387:127.0.0.1:4387|' "$FAKE_LOG"
   widget lavish-close
@@ -279,7 +281,7 @@ widget() {
   [ "$status" -eq 0 ]
   [ "$(grep -cF '|-L|127.0.0.1:8080:127.0.0.1:9000|' "$FAKE_LOG")" -eq 2 ]
   widget tunnel-list
-  [ "$output" = 'board  127.0.0.1:8080 -> ct loopback:9000  running (pid 4242)' ]
+  [ "$output" = 'board  127.0.0.1:8080 -> ct loopback:9000  running (pid 99994242)' ]
   widget tunnel-delete board
   [ "$status" -eq 0 ]
   [ "$output" = 'stopped tunnel board: 127.0.0.1:8080 -> ct loopback:9000' ]

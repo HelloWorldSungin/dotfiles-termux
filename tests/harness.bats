@@ -64,6 +64,24 @@ setup() {
   [ "$(SANDBOX_LD_PRELOAD=/p/libtermux-exec-ld-preload.so fault_preload /f/fault.so)" = /f/fault.so:/p/libtermux-exec-ld-preload.so ]
 }
 
+@test "block_signals stops the shell's own kill, and kill-family names resolve to fakes" {
+  block_signals
+  for tool in pkill pgrep killall fuser lsof; do
+    [ "$(command -v "$tool")" = "$FIXTURES/$tool" ]
+  done
+  [ "$(type -P kill)" = "$FIXTURES/kill" ]
+  no_signal_attempted
+  sleep 300 &
+  sentinel=$!
+  run sh -c 'kill "$1"' sh "$sentinel"
+  [ "$status" -ne 0 ]
+  kill -0 "$sentinel"
+  kill "$sentinel"
+  wait "$sentinel" 2>/dev/null || true
+  [ "$(cat "$FAKE_LOG.proc")" = "kill $sentinel 15" ]
+  refute no_signal_attempted
+}
+
 @test "fake uname reports the faked platform, never the host's" {
   unset FAKE_ANDROID
   [ "$(uname -o)" = GNU/Linux ]

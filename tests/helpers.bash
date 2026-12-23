@@ -101,6 +101,26 @@ setup_sandbox() {
   fi
 }
 
+block_signals() {
+  local lib=$BATS_RUN_TMPDIR/no-signals.so tmp tool
+  for tool in kill pkill pgrep killall fuser lsof; do
+    # shellcheck disable=SC2016
+    printf '#!/bin/sh\necho "%s $*" >>"$FAKE_LOG.proc"\nexit 99\n' "$tool" >"$FIXTURES/$tool"
+    chmod +x "$FIXTURES/$tool"
+  done
+  if [ ! -e "$lib" ]; then
+    tmp=$(mktemp "$lib.XXXXXX") || return 1
+    cc -shared -fPIC -o "$tmp" "$REPO/tests/fixtures/no-signals.c" -ldl || return 1
+    mv "$tmp" "$lib" || return 1
+  fi
+  LD_PRELOAD=$(fault_preload "$lib")
+  export LD_PRELOAD
+}
+
+no_signal_attempted() {
+  [ ! -e "$FAKE_LOG.proc" ] || { echo "a signal or process scan was attempted: $(cat "$FAKE_LOG.proc")" >&2; return 1; }
+}
+
 make_termux() {
   export FAKE_ANDROID=1
   export PREFIX=$SANDBOX/data/data/com.termux/files/usr

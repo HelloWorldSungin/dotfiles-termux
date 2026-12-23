@@ -70,6 +70,7 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
 }
 
 @test "tunnel start gets the askpass environment and identical arguments" {
+  block_signals
   write_config
   run "$FM" port add lavish 7431 7431
   [ "$status" -eq 0 ]
@@ -84,6 +85,7 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
   grep -qxF "askpass-env|$REPO/bin/fm-askpass|force" "$FAKE_LOG"
   run "$FM" port delete lavish
   [ "$status" -eq 0 ]
+  no_signal_attempted
 }
 
 @test "with the alias set, a missing termux-keystore is exit 5 before ssh" {

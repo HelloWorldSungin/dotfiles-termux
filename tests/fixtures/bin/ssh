@@ -114,7 +114,7 @@ if [ -n "$ctrl" ]; then
         echo 'unrecognized answer' >&2
         exit 0
       fi
-      peer_pid=4242
+      peer_pid=99994242
       if [ -n "${FAKE_PORT_PEER:-}" ]; then
         peer_pid=$(python3 "$FM_PEER" check "$FAKE_STATE/peer") || exit 255
       fi

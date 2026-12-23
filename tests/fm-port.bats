@@ -6,12 +6,14 @@ load helpers
 
 setup() {
   setup_sandbox
+  block_signals
 }
 
 teardown() {
   if [ -f "$FAKE_STATE/peer" ]; then
     python3 "$FM_PEER" exit "$FAKE_STATE/peer" >/dev/null 2>&1 || true
   fi
+  no_signal_attempted
 }
 
 state_root() { printf '%s/fm/ports' "$XDG_STATE_HOME"; }
@@ -123,10 +125,10 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   write_config
   run "$FM" port add lavish 7431 7431
   [ "$status" -eq 0 ]
-  [[ $output == *"tunnel lavish: http://127.0.0.1:7431 -> ct loopback:7431 (running, pid 4242)"* ]]
+  [[ $output == *"tunnel lavish: http://127.0.0.1:7431 -> ct loopback:7431 (running, pid 99994242)"* ]]
   root=$(state_root)
   [ -f "$root/lavish/def" ]
-  [ "$(cat "$root/lavish/pid")" = 4242 ]
+  [ "$(cat "$root/lavish/pid")" = 99994242 ]
   [ -e "$root/lavish/c" ]
   [ "$(printf '%s\n' "$(cat "$root/lavish/def")" | tr '\n' ' ')" = "local=7431 remote=7431 alias=ct " ]
   [ "$(start_calls | wc -l)" -eq 1 ]
@@ -271,7 +273,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   rm "$(state_root)/board/c"
   run "$FM" port list
   [ "$status" -eq 0 ]
-  [[ $output == *"lavish  127.0.0.1:7431 -> ct loopback:7431  running (pid 4242)"* ]]
+  [[ $output == *"lavish  127.0.0.1:7431 -> ct loopback:7431  running (pid 99994242)"* ]]
   [[ $output == *"board  127.0.0.1:9000 -> ct loopback:9000  down"* ]]
   [ "$(start_calls | wc -l)" -eq 2 ]
   FAKE_MASTER_PID=notapid run "$FM" port list
@@ -325,9 +327,9 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   write_config
   "$FM" port add lavish 7431 7431
   reset_fakes
-  FAKE_MASTER_PID=5555 run "$FM" port delete lavish
+  FAKE_MASTER_PID=99995555 run "$FM" port delete lavish
   [ "$status" -eq 1 ]
-  [[ $output == *"reports pid 5555, recorded 4242"* ]]
+  [[ $output == *"reports pid 99995555, recorded 99994242"* ]]
   [[ $output == *"nothing was touched"* ]]
   [ "$(exit_calls | wc -l)" -eq 0 ]
   [ -d "$(state_root)/lavish" ]
@@ -403,7 +405,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [[ $output == *"tunnel lavish: http://127.0.0.1:7431"* ]]
   [ "$(start_calls | wc -l)" -eq 1 ]
   [ -e "$(state_root)/lavish/c" ]
-  [ "$(cat "$(state_root)/lavish/pid")" = 4242 ]
+  [ "$(cat "$(state_root)/lavish/pid")" = 99994242 ]
 }
 
 @test "renew reconnects only down tunnels and leaves running ones alone" {
@@ -414,12 +416,12 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   reset_fakes
   run "$FM" port renew
   [ "$status" -eq 0 ]
-  [[ $output == *"tunnel lavish: already running (pid 4242)"* ]]
-  [[ $output == *"tunnel board: http://127.0.0.1:9000 -> ct loopback:9001 (running, pid 4242)"* ]]
+  [[ $output == *"tunnel lavish: already running (pid 99994242)"* ]]
+  [[ $output == *"tunnel board: http://127.0.0.1:9000 -> ct loopback:9001 (running, pid 99994242)"* ]]
   [ "$(start_calls | wc -l)" -eq 1 ]
   [[ $(start_calls) == *"|-L|127.0.0.1:9000:127.0.0.1:9001|"* ]]
   [ -z "$(exit_calls)" ]
-  [ "$(cat "$(state_root)/board/pid")" = 4242 ]
+  [ "$(cat "$(state_root)/board/pid")" = 99994242 ]
   run "$FM" port list
   [[ $output == *"board  127.0.0.1:9000 -> ct loopback:9001  running"* ]]
 }
@@ -471,10 +473,6 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
 
 @test "fm never signals or scans processes: a sentinel process and kill-family fakes stay untouched" {
   write_config
-  for tool in pkill pgrep killall fuser lsof; do
-    printf '#!/bin/sh\necho "%s $*" >>"$FAKE_LOG.proc"\nexit 99\n' "$tool" >"$FIXTURES/$tool"
-    chmod +x "$FIXTURES/$tool"
-  done
   sleep 300 &
   sentinel=$!
   FAKE_MASTER_PID=$sentinel run "$FM" port add lavish 7431 7431
@@ -489,7 +487,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   kill -0 "$sentinel"
   kill "$sentinel"
   wait "$sentinel" 2>/dev/null || true
-  [ ! -e "$FAKE_LOG.proc" ]
+  no_signal_attempted
 }
 
 @test "tunnel state works under a state root containing spaces" {
@@ -673,10 +671,12 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
     BATS_TEST_TMPDIR=$(short_tmpdir_for_socket_limit) || exit
     export BATS_TEST_TMPDIR
     setup_sandbox || exit
+    block_signals || exit
     write_config
     "$FM" port add lavish 7431 7431 || exit
     "$FM" port list || exit
-    "$FM" port delete lavish
+    "$FM" port delete lavish || exit
+    no_signal_attempted
   )
   [ "$(cat "$sentinel/marker")" = untouched ]
   [ "$(ls -A "$sentinel")" = marker ]
