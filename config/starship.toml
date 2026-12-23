@@ -1,6 +1,3 @@
-# dotfiles-termux starship prompt, installed by `sh bootstrap.sh --herdr` only
-# when ~/.config/starship.toml is absent. One plain-text line (no special font)
-# for narrow screens; no module touches the network.
 add_newline = false
 format = '$username$hostname$directory$git_branch$git_status$cmd_duration$status$character'
 

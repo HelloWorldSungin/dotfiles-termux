@@ -1,67 +1,18 @@
 #!/usr/bin/env sh
-# bootstrap.sh - one-time, idempotent device setup for Android/Termux.
-#
-# Run it by hand on the device, from a checkout of this repository:
-#     sh bootstrap.sh [--dry-run] [--dev] [--herdr] [--claude]
-#
-# What it does (and nothing else):
-#   1. installs zsh, openssh, termux-api, jq, python from stock Termux repositories
-#      (only missing packages; no explicit upgrades, sources untouched), then
-#      verifies python3 can execute Python 3 code
-#   2. makes zsh the Termux login shell (chsh -s zsh) if it is not already
-#   3. adds a marked block to ~/.zshrc that puts bin/ on PATH
-#   4. adds a marked block to ~/.termux/termux.properties (pinned extra keys);
-#      a profile chosen with `fm profile apply` lives in that same block and is
-#      left alone here
-#   5. creates ~/.config/fm/config from config/fm.conf.example if it is absent
-#   6. only with --dev: also installs shellcheck, git, make and clang from the
-#      same repositories, and bats-core (not packaged for Termux) from its
-#      upstream Git tag, verified against a pinned commit, into ~/.local, so
-#      `make check` can run on the device
-#   7. only with --herdr: installs starship and curl from the same
-#      repositories, the official Herdr aarch64 binary (not packaged for
-#      Termux) from its pinned release into ~/.local/bin after a SHA-256
-#      check, config/starship.toml as ~/.config/starship.toml if absent, and
-#      config/herdr.toml as ~/.config/herdr/config.toml if absent
-#   8. only with --claude: installs Claude Code through the pinned
-#      claude-code-termux release (a launcher package that downloads
-#      Anthropic's linux-arm64 build and patches it for Termux's glibc). Both
-#      its .deb and its install.sh are SHA-256 checked before anything runs.
-#      This is the one step that changes package sources: the installer adds
-#      Termux's glibc repository (the glibc-repo package) and the package
-#      merges two keys into ~/.claude/settings.json.
-#
-# What it never does: install Android apps, create or copy SSH keys, edit
-# ~/.ssh, touch any host, open ports, or run outside Termux.
-# Existing files are preserved: only the marked block is replaced or removed, the first
-# change to a file leaves a <file>.dotfiles-termux.bak copy, symlinked targets
-# are skipped, and a second run changes nothing.
-
 set -u
 
 BEGIN_MARK='# >>> dotfiles-termux >>>'
 END_MARK='# <<< dotfiles-termux <<<'
 BACKUP_SUFFIX='.dotfiles-termux.bak'
 PACKAGES='zsh openssh termux-api jq python'
-# --dev only: what `make check` needs. bats-core has no Termux package, so it
-# comes from a pinned upstream tag whose commit must match before installing.
 DEV_PACKAGES='shellcheck git make clang'
 BATS_REPO=https://github.com/bats-core/bats-core.git
 BATS_TAG=v1.10.0
 BATS_COMMIT=f7defb94362f2053a3e73d13086a167448ea9133
-# --herdr only: the Herdr client for `herdr --remote`, plus the prompt. Herdr
-# has no Termux package; its static Linux build is pinned by SHA-256. Keep the
-# version in step with the host's Herdr and update all three lines together.
 HERDR_PACKAGES='starship curl'
 HERDR_VERSION=v0.9.5
 HERDR_URL=https://github.com/herdrdev/herdr/releases/download/v0.9.5/herdr-linux-aarch64
 HERDR_SHA256=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
-# --claude only: Claude Code through gtbuchanan/claude-code-termux. Its release
-# .deb and the install.sh from the release's tag commit are pinned by SHA-256
-# (this release ran Claude Code on the Galaxy Fold, 2026-11-19; the earlier
-# v2026.11.85 broke grep and find in Claude Code's Bash tool, upstream issue
-# #112). Update the version, both URLs and both checksums together after
-# reviewing a release.
 CLAUDE_PACKAGES='curl bash'
 CLAUDE_TERMUX_VERSION=v2026.11.104
 CLAUDE_DEB_URL=https://github.com/gtbuchanan/claude-code-termux/releases/download/v2026.11.104/claude-code-termux_2026.11.104_aarch64.deb
@@ -111,7 +62,6 @@ cleanup() {
   [ -z "$work" ] || rm -rf "$work"
 }
 
-# act DESCRIPTION CMD...: run CMD unless --dry-run.
 act() {
   desc=$1
   shift
@@ -132,12 +82,10 @@ is_termux() {
   [ -d "$PREFIX/bin" ]
 }
 
-# sh_quote VALUE: print VALUE single-quoted for safe use in a shell file.
 sh_quote() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
-# fingerprint FILE: checksum of FILE, or "none" if it does not exist.
 fingerprint() {
   if [ -f "$1" ]; then cksum <"$1"; else echo none; fi
 }
@@ -170,9 +118,6 @@ step_python() {
   note "python3 is ready"
 }
 
-# step_bats: --dev only. Installs bats-core from BATS_TAG into ~/.local after
-# checking the tag resolves to BATS_COMMIT. An existing ~/.local/bin/bats is
-# kept: reported when it is the pinned version, otherwise left alone.
 step_bats() {
   [ "$dev" -eq 1 ] || return 0
   bats_bin=$HOME/.local/bin/bats
@@ -203,9 +148,6 @@ step_bats() {
   say "installed bats ${BATS_TAG#v} at $bats_bin"
 }
 
-# step_herdr: --herdr only. Installs the pinned Herdr client into ~/.local/bin
-# when its SHA-256 matches HERDR_SHA256; an existing ~/.local/bin/herdr is
-# kept (reported when it is the pinned build, otherwise left alone).
 step_herdr() {
   [ "$herdr" -eq 1 ] || return 0
   herdr_bin=$HOME/.local/bin/herdr
@@ -247,8 +189,6 @@ step_herdr() {
   fi
 }
 
-# fetch_pinned URL FILE SHA256 WHAT: download URL into FILE over HTTPS and
-# succeed only when its SHA-256 is SHA256.
 fetch_pinned() {
   say "fetching $4 from $1"
   curl -fsSL --proto '=https' --tlsv1.2 -o "$2" "$1" ||
@@ -259,10 +199,6 @@ fetch_pinned() {
     die "$EX_FAIL" "$4 has sha256 $fetched_sum, expected $3; nothing was installed"
 }
 
-# step_claude: --claude only. Installs the pinned claude-code-termux release
-# when both its .deb and its install.sh match their pins; an installed
-# claude-code-termux package is left alone (update it with
-# claude-code-termux-update).
 step_claude() {
   [ "$claude" -eq 1 ] || return 0
   if dpkg -s claude-code-termux 2>/dev/null | grep -q '^Status: install ok installed'; then
@@ -293,8 +229,6 @@ step_claude() {
   say "installed claude-code-termux $CLAUDE_TERMUX_VERSION; run claude to sign in"
 }
 
-# copy_config_if_absent SRC DEST: copies config/SRC to DEST (mode 600) when
-# DEST does not exist; an existing file or link is never touched.
 copy_config_if_absent() {
   if [ -e "$2" ] || [ -L "$2" ]; then
     note "$2 exists; leaving it untouched"
@@ -309,9 +243,6 @@ copy_config_if_absent() {
   say "created $2"
 }
 
-# step_herdr_configs: --herdr only. The starship prompt config, and the Herdr
-# config at the path Herdr itself reads (HERDR_CONFIG_PATH, else
-# $XDG_CONFIG_HOME/herdr/config.toml, else ~/.config/herdr/config.toml).
 step_herdr_configs() {
   [ "$herdr" -eq 1 ] || return 0
   copy_config_if_absent starship.toml "${XDG_CONFIG_HOME:-$HOME/.config}/starship.toml"
@@ -343,10 +274,6 @@ step_login_shell() {
   fi
 }
 
-# apply_block FILE BLOCKFILE
-# Insert or replace the marked block in FILE with the contents of BLOCKFILE
-# (which includes the markers). Prints one status line. Returns 0 on success
-# or deliberate skip, 1 on a real failure.
 apply_block() {
   target=$1
   block=$2
@@ -560,7 +487,6 @@ for arg in "$@"; do
   esac
 done
 
-# Refuse everywhere except Termux before any side effect, including mktemp.
 is_termux || die "$EX_NOT_TERMUX" "this script only runs inside Termux on Android (nothing was changed)"
 if [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; then
   die "$EX_FAIL" "HOME is not set to a directory"

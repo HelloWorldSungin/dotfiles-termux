@@ -151,7 +151,7 @@ setup_bootstrap() {
   done
   # bats' installer is a bash script; the fake one is plain sh.
   ln -s "$SANDBOX/shbin/sh" "$BOOTSTRAP_PATH/bash"
-  for tool in apt apt-get ssh scp sftp ssh-keygen herdr twingate termux-setup-storage service; do
+  for tool in apt apt-get ssh scp sftp ssh-keygen sshd nc am pm termux-open herdr twingate termux-setup-storage service; do
     # shellcheck disable=SC2016 # literal script, expanded only when invoked
     printf '%s\n' '#!/bin/sh' 'echo "FORBIDDEN ${0##*/} $*" >>"${FAKE_LOG:?}"; exit 99' >"$BOOTSTRAP_PATH/$tool"
     chmod +x "$BOOTSTRAP_PATH/$tool"

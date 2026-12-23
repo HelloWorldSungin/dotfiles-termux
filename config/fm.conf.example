@@ -3,8 +3,9 @@
 # real host names out of the repository.
 #
 # Format: KEY=VALUE, one per line, '#' comments. It is parsed, never sourced, so
-# nothing in it is executed. FM_CONFIG, FM_HOST, FM_SESSION and FM_HERDR_BIN
-# accept environment overrides; an explicitly empty override is not ignored.
+# nothing in it is executed. FM_CONFIG, FM_HOST, FM_SESSION, FM_HERDR_BIN and
+# FM_UPLOAD_DIR accept environment overrides; an explicitly empty override is
+# not ignored.
 
 # One SSH alias for CT110. An environment FM_HOST must match this value.
 #FM_HOST=
