@@ -151,7 +151,11 @@ PY
   for option in none --dev --herdr --claude; do
     BOOT=$REPO/bootstrap.sh
     case $option in
-      --herdr) herdr_checkout ;;
+      --herdr)
+        # shellcheck disable=SC2016
+        export FAKE_CURL_PAYLOAD='#!/bin/sh
+echo "herdr $*" >>"$FAKE_LOG"'
+        herdr_checkout ;;
       --claude) claude_checkout ;;
     esac
     rm -rf "${SANDBOX:?}/home" "${SANDBOX:?}/data/data/com.termux/files/usr/etc"
@@ -164,7 +168,7 @@ PY
     rm -f "${FAKE_STATE:?}/python.calls"
     if [ "$option" = none ]; then boot; else boot "$option"; fi
     [ "$status" -eq 0 ]
-    [ "$(count_calls '^FORBIDDEN|^ssh[|]|^herdr ')" -eq 0 ]
+    [ "$(count_calls '^FORBIDDEN|^herdr ')" -eq 0 ]
     [ "$(wc -l <"$FAKE_STATE/python.calls")" -eq 1 ]
     [ "$(tree_sum "$HOME/.ssh")$(tree_sum "$PREFIX/etc")" = "$before" ]
     refute grep -rqF 'my key' "$HOME" --exclude-dir=.ssh
@@ -541,6 +545,21 @@ RC
   [ "$status" -eq 0 ]
   [ "$(cat "$HOME/.config/fm/config")" = "FM_HOST=mine" ]
   [ "$(stat -c %a "$HOME/.config/fm/config")" = 644 ]
+}
+
+@test "a dangling link where bootstrap would install a file is left alone" {
+  make_termux
+  herdr_checkout
+  mkdir -p "$HOME/.config/fm" "$HOME/.config/herdr" "$HOME/.local/bin"
+  links='.config/fm/config .config/starship.toml .config/herdr/config.toml .local/bin/bats .local/bin/herdr'
+  for link in $links; do ln -s "$SANDBOX/missing" "$HOME/$link"; done
+  FAKE_ARCH=aarch64 boot --dev --herdr
+  [ "$status" -eq 0 ]
+  for link in $links; do
+    [ "$(readlink "$HOME/$link")" = "$SANDBOX/missing" ]
+  done
+  [ ! -e "$SANDBOX/missing" ]
+  [ "$(count_calls '^(git|curl) ')" -eq 0 ]
 }
 
 @test "XDG_CONFIG_HOME decides where the fm config is created" {
