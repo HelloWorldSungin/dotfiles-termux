@@ -149,7 +149,7 @@ PY
   make_termux
   boot
   [ "$status" -eq 0 ]
-  [ "$(count_calls '^ssh[|]|herdr')" -eq 0 ]
+  [ "$(count_calls '^FORBIDDEN|^ssh[|]|herdr')" -eq 0 ]
   [ ! -e "$HOME/.ssh" ]
   [ -z "$(find "$HOME" -name 'id_*' -o -name 'authorized_keys*')" ]
 }
