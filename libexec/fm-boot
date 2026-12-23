@@ -1,12 +1,4 @@
 # shellcheck shell=sh
-# fm boot: an attended boot-time handoff through Termux:Boot.
-#
-#   fm boot status            is the boot script installed?
-#   fm boot install           write ~/.termux/boot/fm-boot (explicit; nothing else creates it)
-#   fm boot remove            remove it again (only if fm wrote it and nobody edited it)
-#   fm boot notify            what the boot script runs: post one notification, nothing else
-#   fm boot connect           what the notification's Connect button runs
-#
 # Attendance is structural. Termux:Boot runs its scripts after the first unlock,
 # when a recent-unlock Keystore window would already be open, so the boot script
 # itself must never use a credential: `notify` never calls ssh, termux-keystore,
@@ -15,17 +7,12 @@
 # a stray tap, not a security boundary), then `fm status`, then the Lavish tunnel
 # (`fm port add lavish 14387 4387`). The notification is replaced with the outcome
 # and a Retry button. Nothing retries by itself and no wake lock is taken.
-#
-# Ownership follows fm shortcut: the script is ours only when its second line
-# carries our marker and a checksum of the rest; anything else in the way is
-# refused (exit 7), never replaced or removed.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
 
 B_MARK='# dotfiles-termux boot: fm-boot '
 B_NOTIFY_ID=fm-boot
-# The one fixed tunnel Connect opens: name, device port, host port.
 B_LAVISH_NAME=lavish B_LAVISH_LOCAL=14387 B_LAVISH_REMOTE=4387
 B_UNLOCK_TEXT='lock and unlock the phone, then retry'
 
@@ -63,7 +50,6 @@ b_sum() {
   }
 }
 
-# b_body: every line of the boot script except the marker line.
 b_body() {
   printf '#!%s/bin/sh\n' "$PREFIX"
   printf '# Managed by fm boot; remove it with: fm boot remove\n'
@@ -79,8 +65,6 @@ b_render() {
   printf '%s\n' "$b_b" | sed 1d
 }
 
-# b_state: sets b_st to missing | installed | stale | edited | foreign
-# (the same meanings as fm shortcut's states).
 b_state() {
   b_p=$(b_path)
   if [ -L "$b_p" ]; then b_st=foreign; return 0; fi
@@ -174,8 +158,6 @@ b_do_remove() {
   printf 'fm boot: removed %s\n' "$(b_path)"
 }
 
-# Notification actions run through `sh -c` in a fresh environment without the
-# shell's PATH, so they name absolute paths and put Termux's bin first.
 b_action_connect() {
   # shellcheck disable=SC2016 # "$PATH" is literal text for the action's shell
   printf 'PREFIX=%s PATH=%s:"$PATH" exec %s %s boot connect' \
@@ -186,8 +168,6 @@ b_action_dismiss() {
   printf 'exec %s %s' "$(b_quote "$PREFIX/bin/termux-notification-remove")" "$B_NOTIFY_ID"
 }
 
-# b_post TITLE CONTENT [retry]: post or replace the one fm boot notification,
-# with Connect (or Retry) and Dismiss buttons.
 b_post() {
   if [ "${3:-}" = retry ]; then b_btn=Retry; else b_btn=Connect; fi
   termux-notification --id "$B_NOTIFY_ID" --title "$1" --content "$2" \
@@ -195,14 +175,11 @@ b_post() {
     --button2 Dismiss --button2-action "$(b_action_dismiss)"
 }
 
-# b_done TITLE CONTENT: post a final notification without a Retry button.
 b_done() {
   termux-notification --id "$B_NOTIFY_ID" --title "$1" --content "$2" \
     --button1 Dismiss --button1-action "$(b_action_dismiss)"
 }
 
-# notify and connect run from Termux:Boot and notification actions, whose
-# environment is not a login shell's; the generated commands pass PREFIX.
 b_need_prefix() {
   case ${PREFIX:-} in
     */com.termux/files/usr) ;;
@@ -218,8 +195,6 @@ b_do_notify() {
   printf 'fm boot: posted the Connect notification; nothing was connected\n'
 }
 
-# b_fail CODE TITLE CONTENT: report on stdout, replace the notification with a
-# Retry button, exit CODE.
 b_fail() {
   printf 'fm boot: %s: %s\n' "$2" "$3" >&2
   b_post "$2" "$3" retry || printf 'fm: could not update the boot notification\n' >&2

@@ -1,10 +1,4 @@
 # shellcheck shell=sh
-# fm clip get|set: local Android clipboard through the Termux:API CLI.
-#
-# This is the documented fallback when OSC 52 does not reach the Android
-# clipboard. It needs the Termux:API Android app (manual install, same source
-# and signature as Termux) plus the termux-api package. It never talks to the
-# host and is not a host-side helper.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"

@@ -1,10 +1,7 @@
 #!/usr/bin/env sh
-# fm - outbound console for the Firstmate host from Android/Termux.
-# Dispatches to libexec/fm-<command>. No daemon, no listener, no state.
 
 set -u
 
-# Resolve symlinks so FM_ROOT is the repo even when fm is linked into PATH.
 fm_self=$0
 while [ -L "$fm_self" ]; do
   fm_link=$(readlink "$fm_self") || break

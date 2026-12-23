@@ -1,6 +1,4 @@
 # shellcheck shell=sh
-# fm pull REMOTE [LOCAL]: download one remote file. Without LOCAL it lands in
-# ~/storage/downloads/termux-download (created when Downloads is exposed).
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
 

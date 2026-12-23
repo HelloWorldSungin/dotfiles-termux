@@ -1,22 +1,4 @@
 # shellcheck shell=sh
-# fm attach: attach the full Herdr interface to the exact running instance of
-# the configured session, over the dedicated device SSH route.
-#
-# Two phases, in order:
-#   1. Read-only discovery: `herdr session list --json`. The entry for
-#      FM_SESSION must be running and must publish a 32-hex instance_id. The
-#      whole answer must be one valid session list (checked locally with jq);
-#      a malformed document is refused, never partially read.
-#      Discovery only reads; it is not a lock and authorizes nothing.
-#   2. Interactive attach: `herdr attach-existing --session <name>
-#      --instance-id <id>` on a forced remote PTY. The connected server itself
-#      verifies the expected instance before any interface or input.
-#
-# fm never sends any other attach or launch command (no `session attach`, no
-# bare `herdr`, no fallback, no retry), never creates or starts a session, and
-# never reconnects to a replacement instance by itself. A host whose Herdr
-# predates attach-existing publishes no instance id; fm refuses it with exit 6
-# instead of degrading to launch-or-attach.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
@@ -27,19 +9,14 @@ fm_require_target
 fm_require_cmd ssh "Termux: pkg install openssh"
 fm_require_cmd jq "Termux: pkg install jq"
 
-# The full interface is interactive; refuse before connecting when fm is not
-# itself on a terminal (otherwise the remote UI would render into a pipe).
 if [ ! -t 0 ] || [ ! -t 1 ]; then
   fm_die "$FM_E_USAGE" "attach needs fm's stdin and stdout to be a terminal"
 fi
 
-# --- phase 1: read-only discovery (same fail-closed rule as fm status) ------
 fm_require_route
 fm_out=$(mktemp "${TMPDIR:-/tmp}/fm-attach.XXXXXX") || fm_die "$FM_E_FAIL" "cannot create a temporary discovery file"
 trap 'rm -f -- "$fm_out"' 0
 trap 'exit 1' HUP INT TERM
-# stderr stays on the terminal on purpose: ssh and remote herdr errors are the
-# diagnostics the user needs.
 fm_ssh "$FM_HERDR_BIN" session list --json >"$fm_out"
 fm_rc=$?
 [ "$fm_rc" -ne 255 ] || fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH"
@@ -103,12 +80,6 @@ case $fm_id in
 esac
 [ "${#fm_id}" -eq 32 ] || fm_die "$FM_E_REMOTE" "Herdr published a malformed instance id for session $FM_SESSION on $FM_HOST; fm refuses to guess"
 
-# --- phase 2: verified exact-instance attach --------------------------------
-# The connected server verifies the expected instance before the client
-# accepts input or draws anything. fm maps the native exit status onto its own
-# contract (docs/interfaces.md) and adds context; the native one-line
-# `herdr attach-existing: <code>: <message>` has already reached the terminal
-# through the PTY.
 fm_ssh_pty "$FM_HERDR_BIN" attach-existing --session "$FM_SESSION" --instance-id "$fm_id"
 fm_rc=$?
 case $fm_rc in
