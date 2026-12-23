@@ -122,7 +122,7 @@ export SSH_ASKPASS="$HOME/dotfiles-termux/bin/fm-askpass" SSH_ASKPASS_REQUIRE=fo
 exec "$HOME/.local/bin/herdr" --remote ct110
 ```
 
-In zsh you need no widget: the managed zsh config supplies the same askpass helper, which asks for a fingerprint when the unlock window has closed, to `herdr --remote ct110` and to `ct110`, an alias for plain `ssh ct110`. Other `herdr` commands run unchanged.
+In zsh you need no widget: the managed zsh config supplies the same askpass helper to `herdr --remote ct110` and to `ct110`, an alias for plain `ssh ct110`. Other `herdr` commands run unchanged.
 
 `herdr --remote` is launch-or-attach. Answer **no** to any install, update, restart or handoff prompt.
 

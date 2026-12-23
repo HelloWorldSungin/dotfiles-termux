@@ -145,13 +145,38 @@ PY
   [ -z "$(ls -A "$TMPDIR")" ]
 }
 
-@test "bootstrap never touches ssh, keys, ~/.ssh, or Herdr" {
+@test "no option makes bootstrap itself install apps, open ports, reach a host, run Herdr, or edit ~/.ssh or package sources" {
+  make_termux
+  export FAKE_ARCH=aarch64
+  for option in none --dev --herdr --claude; do
+    BOOT=$REPO/bootstrap.sh
+    case $option in
+      --herdr) herdr_checkout ;;
+      --claude) claude_checkout ;;
+    esac
+    rm -rf "${SANDBOX:?}/home" "${SANDBOX:?}/data/data/com.termux/files/usr/etc"
+    mkdir -p "$HOME/.ssh" "$PREFIX/etc/apt"
+    printf 'Host mine\n' >"$HOME/.ssh/config"
+    printf 'my key\n' >"$HOME/.ssh/id_mine"
+    printf 'deb https://packages.example stable main\n' >"$PREFIX/etc/apt/sources.list"
+    before=$(tree_sum "$HOME/.ssh")$(tree_sum "$PREFIX/etc")
+    reset_fakes
+    rm -f "${FAKE_STATE:?}/python.calls"
+    if [ "$option" = none ]; then boot; else boot "$option"; fi
+    [ "$status" -eq 0 ]
+    [ "$(count_calls '^FORBIDDEN|^ssh[|]|^herdr ')" -eq 0 ]
+    [ "$(wc -l <"$FAKE_STATE/python.calls")" -eq 1 ]
+    [ "$(tree_sum "$HOME/.ssh")$(tree_sum "$PREFIX/etc")" = "$before" ]
+    refute grep -rqF 'my key' "$HOME" --exclude-dir=.ssh
+    [ -z "$(find "$HOME" -path "$HOME/.ssh" -prune -o \( -name 'id_*' -o -name 'authorized_keys*' \) -print)" ]
+  done
+}
+
+@test "bootstrap creates no ~/.ssh" {
   make_termux
   boot
   [ "$status" -eq 0 ]
-  [ "$(count_calls '^FORBIDDEN|^ssh[|]|herdr')" -eq 0 ]
   [ ! -e "$HOME/.ssh" ]
-  [ -z "$(find "$HOME" -name 'id_*' -o -name 'authorized_keys*')" ]
 }
 
 @test "only missing packages are installed" {
@@ -587,6 +612,12 @@ RC
   make_termux
   boot
   [ "$status" -eq 0 ]
+  mkdir -p "$SANDBOX/agent-bin"
+  for tool in ssh-agent ssh-add; do
+    # shellcheck disable=SC2016
+    printf '#!/bin/sh\necho "${0##*/} $*" >>"$FAKE_LOG"\n' >"$SANDBOX/agent-bin/$tool"
+    chmod +x "$SANDBOX/agent-bin/$tool"
+  done
   cat >"$SANDBOX/probe.zsh" <<'PROBE'
 before_tty=$(stty -g) || exit 1
 before_keys=$(bindkey -L) || exit 1
@@ -598,9 +629,10 @@ after_keys=$(bindkey -L) || exit 1
 [[ $before_agent == "${SSH_AUTH_SOCK-unset} ${SSH_AGENT_PID-unset}" ]] || { print -r -- "the zsh config must not start or replace an ssh agent"; exit 1; }
 print -r -- preserved
 PROBE
-  run script -q -e -c "$ZSH_BIN -f -i $SANDBOX/probe.zsh" /dev/null
+  run env PATH="$SANDBOX/agent-bin:$PATH" script -q -e -c "$ZSH_BIN -f -i $SANDBOX/probe.zsh" /dev/null
   [ "$status" -eq 0 ]
   [[ $output == *preserved* ]]
+  [ "$(count_calls '^ssh-(agent|add) ')" -eq 0 ]
 }
 
 @test "installed stock extra keys preserve CTRL and the dash popup" {
