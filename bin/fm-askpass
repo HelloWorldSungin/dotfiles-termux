@@ -52,7 +52,7 @@ export FM_ROOT
 # Wire format version of the derivation. A change means a new version and an
 # explicit re-encryption of the key, never a silent change.
 FM_ASKPASS_CHALLENGE_VERSION=v1
-FM_ASKPASS_MIN_SIG_HEX=512 # a 2048-bit RSA signature is 256 bytes
+FM_ASKPASS_RSA_2048_SIG_HEX=512
 FM_ASKPASS_COOLDOWN=10
 FM_ASKPASS_FINGERPRINT_TIMEOUT=60
 
@@ -116,7 +116,7 @@ fm_sign() {
   case $fm_sig in
     *[!0-9a-f]*) return 1 ;;
   esac
-  [ "${#fm_sig}" -ge "$FM_ASKPASS_MIN_SIG_HEX" ]
+  [ "${#fm_sig}" -ge "$FM_ASKPASS_RSA_2048_SIG_HEX" ]
 }
 
 # fm_fingerprint: show the fingerprint dialog; succeed only for exactly one

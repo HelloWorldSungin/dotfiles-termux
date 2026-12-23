@@ -6,7 +6,7 @@
 #   - configuration is read only through fm_load_config (parsed line by line, never sourced or evaluated)
 #   - every remote word and ssh option is validated before it reaches ssh
 
-# shellcheck disable=SC2034 # the full set is the shared contract for later slices
+# shellcheck disable=SC2034
 FM_E_OK=0
 FM_E_FAIL=1       # unexpected failure
 FM_E_USAGE=2      # bad arguments or bad/missing configuration

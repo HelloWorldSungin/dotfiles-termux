@@ -131,8 +131,6 @@ p_scan() {
     }
     BEGIN {
       cr = sprintf("%c", 13)
-      # Literal UTF-8 byte sequences only: Termux gawk rejects bracketed
-      # ranges of non-ASCII bytes ("invalid range endpoint") in every locale.
       unsupported = "[\013\034\035\036\037]|\341\232\200|\342\200\200|\342\200\201|\342\200\202|\342\200\203|\342\200\204|\342\200\205|\342\200\206|\342\200\210|\342\200\211|\342\200\212|\342\200\250|\342\200\251|\342\201\237|\343\200\200"
     }
     {
