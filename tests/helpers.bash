@@ -87,7 +87,7 @@ setup_sandbox() {
     FAKE_ANDROID FAKE_LIST_SCRIPT FAKE_SESSION FAKE_ATTACH_SCRIPT FAKE_INSTANCE_ID \
     FAKE_PKG_FAIL FAKE_PREINSTALLED FAKE_PKG_NO_PYTHON FAKE_PYTHON_FAIL \
     FAKE_PYTHON_SOURCE FAKE_CLIP_FAIL FAKE_TIMEOUT \
-    FAKE_CHSH_FAIL FAKE_CHSH_NOOP FAKE_RELOAD_FAIL FAKE_PORT_RC FAKE_FILE_MODE FAKE_PICK FAKE_SHARE \
+    FAKE_CHSH_FAIL FAKE_CHSH_NOOP FAKE_RELOAD_FAIL FAKE_FILE_MODE FAKE_PICK FAKE_SHARE \
     FAKE_PORT_START FAKE_PORT_DOWN FAKE_MASTER_PID FAKE_PORT_CHECK_FAIL \
     FAKE_PORT_EXIT FAKE_PORT_PAUSE FAKE_PID_WRITE_FAIL FAKE_PORT_PEER \
     FAKE_GIT_FAIL FAKE_GIT_HEAD FAKE_CURL_FAIL FAKE_CURL_PAYLOAD FAKE_CURL_DEB_PAYLOAD FAKE_CURL_INSTALL_PAYLOAD FAKE_ARCH TERMUX_VERSION \
@@ -229,17 +229,9 @@ refute() {
 # termux.properties would configure, read the way java.util.Properties reads it.
 props_model() { python3 -I "$REPO/tests/termux_props.py" "$@"; }
 
-# make_root DIR [port]: a private copy of the installed fm tree (never the tests)
-# so a test can move the checkout, put it under a hostile path, or decide whether
-# an fm command exists. "port" adds the fm port contract fixture; without it the
-# copy has no fm port, whatever the real tree gains later.
 make_root() {
   mkdir -p "$1"
   cp -r "$REPO/bin" "$REPO/lib" "$REPO/libexec" "$REPO/config" "$1/"
-  rm -f "$1/libexec/fm-port"
-  if [ "${2:-}" = port ]; then
-    cp "$REPO/tests/fixtures/libexec/fm-port" "$1/libexec/fm-port"
-  fi
 }
 
 # cksum of every regular file under a directory, for "nothing changed" checks.

@@ -247,6 +247,7 @@ tap() {
 @test "a checkout without fm port reports the session and opens nothing" {
   ROOT=$SANDBOX/fm-root
   make_root "$ROOT"
+  rm "$ROOT/libexec/fm-port"
   run "$ROOT/bin/fm" boot connect
   [ "$status" -eq 0 ]
   [ "$(note title)" = 'CT110 connected' ]
