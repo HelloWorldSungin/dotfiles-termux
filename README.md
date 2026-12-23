@@ -154,7 +154,7 @@ CI also runs the base branch's copy of `scripts/check-no-ai-coauthor`, so a chan
 
 CI also runs `scripts/guidance/check_new_comments.py`, which fails when a change adds a comment or a Python docstring over three lines, and says what to do instead. A comment that was there before passes until its words change. Run it on your commits with `python3 scripts/guidance/check_new_comments.py --base origin/master`; it reads commits, not unsaved work, and needs Python 3.11 or later. Paths it skips are in [comment_rules.json](scripts/guidance/comment_rules.json). It does not read Markdown, JSON, a comment inside a quoted `awk`, `jq` or `sed` program, or text a script prints or writes to a file of unknown type.
 
-The suite also runs inside Termux. There the sandbox adds Termux's tools from `$PREFIX/bin` after the fakes, leaving out every faked name and any command that reaches a host, a package manager, Android APIs or Herdr (`ssh`, `pkg`, `termux-*`, ...), and keeps only Termux's `termux-exec` preload. A green run on a phone does not prove Ubuntu CI passed, and the reverse.
+The suite also runs inside Termux. There the sandbox adds Termux's tools from `$PREFIX/bin` after the fakes, leaving out every faked name and any command that reaches a host, a package manager, Android APIs or Herdr (`ssh`, `pkg`, `termux-*`, ...), and preloads only Termux's `termux-exec` and the guard that stops a test from signaling real processes. A green run on a phone does not prove Ubuntu CI passed, and the reverse.
 
 ## Known limitations
 
