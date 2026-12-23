@@ -43,7 +43,7 @@ jobs:
           else
             # After a force push the previous tip may be absent; scanning only
             # the new tip would miss earlier incoming commits.
-            echo "previous push tip $PUSH_BEFORE is unavailable; cannot tell which commits are new" >&2
+            echo "previous push tip $PUSH_BEFORE is unavailable, as after a force push; scanning only the new tip would miss earlier incoming commits" >&2
             exit 1
           fi
           make check-trailers RANGE="$range"

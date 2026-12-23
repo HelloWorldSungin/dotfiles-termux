@@ -8,11 +8,11 @@
 # a pass.
 set -eu
 
-[ "$#" -eq 1 ] || { echo "usage: check-no-ai-coauthor RANGE" >&2; exit 2; }
+[ "$#" -eq 1 ] || { echo "usage: check-no-ai-coauthor BASE..HEAD (exit 0: every commit read, none has an AI co-author trailer; 1: a commit has one; 2: the scan could not run or read a commit)" >&2; exit 2; }
 range=$1
 # A leading dash would be read by git as an option, not a revision.
 case $range in
-  '' | -*) echo "check-no-ai-coauthor: invalid range: $range" >&2; exit 2 ;;
+  '' | -*) echo "check-no-ai-coauthor: invalid range (empty, or git would read it as an option): $range" >&2; exit 2 ;;
 esac
 
 # Recognized AI identities only, so a person named Devin, Cursor or Claude

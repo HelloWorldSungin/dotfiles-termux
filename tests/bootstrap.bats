@@ -581,7 +581,7 @@ RC
   [ "${lines[2]}" = "$REPO/bin/fm" ]
 }
 
-@test "the installed zsh config preserves terminal modes and key bindings" {
+@test "the installed zsh config preserves terminal modes, key bindings and the ssh agent" {
   [ -n "$ZSH_BIN" ] || skip "zsh not installed"
   command -v script >/dev/null || skip "script not installed"
   make_termux
@@ -590,10 +590,12 @@ RC
   cat >"$SANDBOX/probe.zsh" <<'PROBE'
 before_tty=$(stty -g) || exit 1
 before_keys=$(bindkey -L) || exit 1
+before_agent="${SSH_AUTH_SOCK-unset} ${SSH_AGENT_PID-unset}"
 . "$HOME/.zshrc" || exit 1
 after_tty=$(stty -g) || exit 1
 after_keys=$(bindkey -L) || exit 1
 [[ $before_tty == $after_tty && $before_keys == $after_keys ]] || exit 1
+[[ $before_agent == "${SSH_AUTH_SOCK-unset} ${SSH_AGENT_PID-unset}" ]] || { print -r -- "the zsh config must not start or replace an ssh agent"; exit 1; }
 print -r -- preserved
 PROBE
   run script -q -e -c "$ZSH_BIN -f -i $SANDBOX/probe.zsh" /dev/null
