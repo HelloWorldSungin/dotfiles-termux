@@ -2,9 +2,9 @@
 # proves the scripts behave against fakes, not that Android works (see README).
 SHELL_SOURCES := bootstrap.sh bin/fm bin/fm-askpass lib/fm-common.sh lib/fm-profile.sh libexec/fm-attach libexec/fm-status libexec/fm-config libexec/fm-clip libexec/fm-port libexec/fm-push libexec/fm-pull libexec/fm-pick libexec/fm-share libexec/fm-shot libexec/fm-note libexec/fm-profile libexec/fm-shortcut libexec/fm-boot scripts/check-no-ai-coauthor
 
-.PHONY: check lint test test-bash check-trailers
+.PHONY: check lint test test-bash test-guidance check-trailers
 
-check: lint test test-bash
+check: lint test-guidance test test-bash
 
 lint:
 	shellcheck -s sh $(SHELL_SOURCES) tests/fixtures/bin/* tests/fixtures/libexec/* tests/fixtures/python3
@@ -19,6 +19,9 @@ test:
 
 test-bash:
 	FM_TEST_SH=bash bats tests
+
+test-guidance:
+	python3 -B -m unittest discover -s scripts/guidance -p 'test_*.py'
 
 # Scans only the commits in RANGE (BASE..HEAD); CI passes the pull request's or
 # push's new commits so old history is never judged. Not part of `check`

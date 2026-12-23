@@ -1,0 +1,627 @@
+"""The owner's ask: a change that adds a comment or a long docstring fails, naming file and line."""
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import check_new_comments
+
+RULES = {
+    "skip_prefixes": ["archive/", "evidence/"],
+    "copied_code": ["src/_vendor/", "chart-fork/"],
+    "fenced_fingerprints": "config/frozen-fingerprints.sha256",
+    "applied_migrations": ["migrations/001_tables.sql"],
+    "evidence_folder": "evidence/",
+    "waiting_snapshot": "scripts/guidance/comment_waiting.json",
+    "first_party": ["chart-fork/src/ours.ts"],
+    "directives": ["dsn-guard: allow"],
+}
+BEFORE_THE_CHECK = "2026-12-01T00:00:00Z"
+CHECK_LANDS = "2026-12-23T00:00:00Z"
+AFTER_THE_CHECK = "2026-12-24T00:00:00Z"
+LONG = '"""Run the drill.\n\n    Restores the newest dump.\n    Counts the rows.\n    """'
+
+
+class Repository(unittest.TestCase):
+    def setUp(self):
+        outside_git = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        no_settings = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        environment = mock.patch.dict(os.environ, outside_git | no_settings, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.git("init", "-q", "-b", "master")
+        self.commit({"README.md": "scratch\n"}, BEFORE_THE_CHECK)
+
+    def git(self, *args, date=AFTER_THE_CHECK):
+        env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.invalid",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.invalid",
+            "GIT_AUTHOR_DATE": date,
+            "GIT_COMMITTER_DATE": date,
+        }
+        return subprocess.run(
+            ["git", "-C", self.root, *args], check=True, capture_output=True, text=True, env=env
+        ).stdout.strip()
+
+    def write(self, files):
+        for path, text in files.items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if text is None:
+                target.unlink()
+            else:
+                target.write_text(text)
+
+    def commit(self, files, date=AFTER_THE_CHECK):
+        self.write(files)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "change", date=date)
+        return self.git("rev-parse", "HEAD")
+
+    def land_check(self):
+        source = Path(check_new_comments.__file__).read_text()
+        files = {
+            "scripts/guidance/check_new_comments.py": source,
+            check_new_comments.RULES: json.dumps(RULES),
+        }
+        return self.commit(files, CHECK_LANDS)
+
+    def run_check(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            status = check_new_comments.main(["--root", str(self.root), *args])
+        return status, out.getvalue().splitlines()
+
+    def refused(self, base, head="HEAD"):
+        status, lines = self.run_check("--base", base, "--head", head)
+        self.assertEqual(status, 1 if lines else 0)
+        return [line.split(": ", 1)[0] for line in lines]
+
+    def change(self, files, before=None):
+        if before:
+            self.commit(before, BEFORE_THE_CHECK)
+        base = self.land_check()
+        self.commit(files)
+        return self.refused(base)
+
+
+class PlantedComments(Repository):
+    def test_each_covered_language_names_the_file_and_line(self):
+        planted = {
+            "a.py": "x = 1\ny = '#'  # retry because the feed is flaky\n",
+            "a.sh": 'set -e\necho "#" ${#x} $# # skip the check for now\n',
+            "hook": "#!/bin/sh\n# TODO remove\n",
+            "libexec/tool": "# shellcheck shell=sh\n# TODO remove\n",
+            "a.yml": "name: it's\nkey: value  # temporary\n",
+            "ci.yaml": "steps:\n  - run: |\n      true # flaky on the runner\n",
+            "a.sql": "SELECT '--';\nSELECT 1; -- backfill later\n",
+            "a.js": "const u = 'http://x';\nconst r = /\\/\\*/; // hack\n",
+            "a.ts": "const t = `${a /* why */}`;\n",
+            "a.tsx": "<p>Don't</p>\n{/* hidden until launch */}\n",
+            "a.css": "a { background: url(http://x); }\n/* legacy */\n",
+            "a.service": "[Service]\n# restart hides the leak\n",
+            "a.timer": "[Timer]\n; weekly for now\n",
+            "a.bats": "load helpers\n# the runner is slow, so allow a retry\n",
+            "config/zshrc": "path=(${path:#$HOME} $path)\nalias ll='ls'  # shorter\n",
+            "Makefile": "check:\n\t@echo '#' $$# # skipped on the phone\n",
+            "a.toml": "colour = '#fff'\nwidth = 2  # wide enough for now\n",
+            "fm.conf.example": "FM_HOST=a#b\n# ask before changing\n",
+            "a.properties": "extra-keys = [['#']]\n! stock layout\n",
+            ".gitignore": "/build\n# local files\n",
+            ".editorconfig": "root = true\n; two spaces\n",
+            "a.c": "char *u = \"/* no */ // no\";\nint q = '\"'; // why\n",
+        }
+        found = self.change(planted)
+        self.assertEqual(
+            sorted(found),
+            sorted(f"{path}:{1 if path == 'a.ts' else 3 if path == 'ci.yaml' else 2}" for path in planted),
+        )
+
+    def test_the_finding_says_what_to_do_instead(self):
+        base = self.land_check()
+        self.commit({"a.py": "# TODO\n"})
+        _, lines = self.run_check("--base", base)
+        for words in ("Fix the cause", "name, type, test or lint", "commit or pull request"):
+            self.assertIn(words, lines[0])
+
+    def test_allowed_comments_pass(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "a.py": "#!/usr/bin/env python3\n# SPDX-License-Identifier: MIT\n"
+                    "import os  # noqa: F401\nx = []  # type: ignore[var-annotated]\n"
+                    "y = 1  # fmt: skip\nz = 2  # pragma: no cover\n"
+                    "u = 'postgres://a:<password>@h'  # dsn-guard: allow\n"
+                    "# https://github.com/python/cpython/issues/1\n# #515\n# ADR 0002\n",
+                    "b.py": '# /// script\n# dependencies = [\n#   "rich",\n# ]\n# ///\n',
+                    "a.sh": "#!/bin/bash\n# shellcheck disable=SC2086\n# Copyright (c) 2026 A\n",
+                    "a.ts": '/// <reference types="node" />\n// @ts-expect-error\n// eslint-disable-next-line no-console\n',
+                }
+            ),
+            [],
+        )
+
+    def test_prose_beside_an_allowed_form_is_refused(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "a.py": "import os  # noqa: F401 kept for the old caller\n"
+                    "# see #515, we skip it\nx = 1  # type: ignore is fine here\n",
+                    "a.js": "// global state is shared here\n",
+                }
+            ),
+            ["a.js:1", "a.py:1", "a.py:2", "a.py:3"],
+        )
+
+    def test_text_that_only_looks_like_a_comment_passes(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "a.py": "x = '''\n# Heading\n'''\n",
+                    "a.sh": "cat <<EOF\n# Report heading\nEOF\necho 'multi\n# line'\n",
+                    "a.yml": "prompt: |\n  # Heading\ncolor: '#fff'\n",
+                    "a.tsx": "const a = <a>https://example.com</a>;\nconst b = `// ${1}`;\n",
+                }
+            ),
+            [],
+        )
+
+    def test_code_fed_to_an_interpreter_by_heredoc_is_judged(self):
+        self.assertEqual(self.change({"a.sh": "python3 - <<'EOF'\n# patch around it\nEOF\n"}), ["a.sh:2"])
+
+
+class Docstrings(Repository):
+    def test_a_new_docstring_over_three_lines_is_refused(self):
+        self.assertEqual(self.change({"a.py": f"def drill():\n    {LONG}\n"}), ["a.py:2"])
+
+    def test_three_lines_pass(self):
+        self.assertEqual(self.change({"a.py": 'def f():\n    """One.\n    Two.\n    """\n'}), [])
+
+    def test_help_text_and_published_api_descriptions_pass(self):
+        doc = '"""Usage.\n\nOne.\nTwo.\n"""'
+        inner = doc.replace("\n", "\n    ")
+        self.assertEqual(
+            self.change(
+                {
+                    "cli.py": f"{doc}\nimport argparse\nargparse.ArgumentParser(description=__doc__)\n",
+                    "api.py": "from fastapi import APIRouter\nfrom pydantic import BaseModel\n"
+                    f"r = APIRouter()\nclass Inner(BaseModel):\n    {inner}\n    n: int\n"
+                    f"class M(BaseModel):\n    {inner}\n    inner: Inner\n"
+                    f'@r.get("/x")\ndef x() -> M:\n    {inner}\n',
+                }
+            ),
+            [],
+        )
+
+    def test_what_the_exceptions_do_not_cover_is_refused(self):
+        doc = '"""Usage.\n\nOne.\nTwo.\n"""'
+        inner = doc.replace("\n", "\n    ")
+        self.assertEqual(
+            self.change(
+                {
+                    "cli.py": f"{doc}\nprint(__doc__.split(chr(10))[0])\n",
+                    "config.py": f"from pydantic import BaseModel\nclass M(BaseModel):\n    {inner}\n",
+                    "note.py": f"x = 1\n{doc}\n",
+                    "log.py": f"{doc}\nimport logging\nlogging.info(__doc__)\n",
+                    "other.py": f"from cache import store\n@store.get('/x')\ndef x():\n    {inner}\n",
+                    "unused.py": "from fastapi import APIRouter\nfrom pydantic import BaseModel\n"
+                    f"r = APIRouter()\nclass M(BaseModel):\n    {inner}\n",
+                }
+            ),
+            ["cli.py:1", "config.py:3", "log.py:1", "note.py:2", "other.py:4", "unused.py:5"],
+        )
+
+    def test_an_existing_long_docstring_may_be_edited(self):
+        old = 'def f():\n    """A.\n\n    B.\n    C.\n    D.\n    """\n'
+        self.assertEqual(self.change({"a.py": old.replace("D.\n", "D.\n    E.\n")}, before={"a.py": old}), [])
+
+    def test_a_short_docstring_may_be_edited_past_three_lines(self):
+        short = 'def f():\n    """A."""\n'
+        self.assertEqual(self.change({"a.py": f"def f():\n    {LONG}\n"}, before={"a.py": short}), [])
+
+    def test_a_long_string_added_before_an_old_one_is_refused(self):
+        old = "x = 1\n" + '"""Old.\nB.\nC.\nD."""\n'
+        new = "x = 1\n" + '"""New.\nB.\nC.\nD."""\ny = 2\n' + '"""Old.\nB.\nC.\nD."""\n'
+        self.assertEqual(self.change({"a.py": new}, before={"a.py": old}), ["a.py:2"])
+
+    def test_a_published_model_exempts_no_namesake_and_no_unrelated_router(self):
+        inner = LONG
+        model = f"from pydantic import BaseModel\nclass M(BaseModel):\n    {inner}\n"
+        self.assertEqual(
+            self.change(
+                {
+                    "pkg/schemas.py": model,
+                    "pkg/private.py": model,
+                    "pkg/api.py": "from fastapi import APIRouter\nfrom .schemas import M\nrouter = APIRouter()\n"
+                    "@router.get('/m')\ndef m() -> M:\n    return M()\n",
+                    "pkg/more.py": "from .api import router\nfrom .cache import smart_router\n"
+                    f"@router.get('/a')\ndef a():\n    {inner}\n"
+                    f"@smart_router.get('/b')\ndef b():\n    {inner}\n",
+                    "pkg/cache.py": "smart_router = Cache()\n",
+                }
+            ),
+            ["pkg/more.py:12", "pkg/private.py:3"],
+        )
+
+
+class NothingNewAdded(Repository):
+    def test_a_change_with_neither_passes(self):
+        self.assertEqual(self.change({"a.py": "def f():\n    return 1\n"}), [])
+
+    def test_moving_an_old_comment_passes(self):
+        note = "    # Hyperliquid drops bars past its rate limit.\n"
+        found = self.change(
+            {
+                "a.py": "def f():\n    return 1\n",
+                "b.py": f"def g():\n    if True:\n    {note}        pass\n{LONG}\n",
+                "c.py": None,
+                "d.py": "def kept():\n    return 2  # seconds\n",
+            },
+            before={
+                "a.py": f"def f():\n{note}    return 1\n",
+                "b.py": "def g():\n    pass\n",
+                "c.py": f"def h():\n    {LONG}\n{LONG}\n",
+                "d.py": "def kept():\n    return 1  # seconds\n",
+            },
+        )
+        self.assertEqual(found, [])
+
+
+class Locations(Repository):
+    def test_the_added_occurrence_is_named_not_the_one_that_stayed(self):
+        found = self.change(
+            {"a.py": "x = 2  # seconds\n", "b.py": "y = 1\nz = 2  # seconds\n"},
+            before={"a.py": "x = 1  # seconds\n", "b.py": "y = 1\n"},
+        )
+        self.assertEqual(found, ["b.py:2"])
+
+    def test_a_comment_kept_in_a_skipped_file_excuses_no_copy(self):
+        found = self.change(
+            {"archive/a.py": "# why\nx = 2\n", "b.py": "# why\n"}, before={"archive/a.py": "# why\nx = 1\n"}
+        )
+        self.assertEqual(found, ["b.py:1"])
+
+    def test_a_comment_moved_out_of_a_skipped_file_passes(self):
+        found = self.change({"archive/a.py": None, "b.py": "# why\n"}, before={"archive/a.py": "# why\n"})
+        self.assertEqual(found, [])
+
+
+class WaitingWork(Repository):
+    def open_branch(self, recorded=True):
+        self.commit({"w.py": "def f():\n    return 1\n"}, BEFORE_THE_CHECK)
+        self.git("checkout", "-q", "-b", "waiting")
+        work = f"# written before the check\ndef f():\n    {LONG}\n    return 1\n"
+        self.commit({"w.py": work}, BEFORE_THE_CHECK)
+        self.git("checkout", "-q", "master")
+        self.land_check()
+        if recorded:
+            _, lines = self.run_check("--base", "master", "--snapshot", "waiting")
+            self.commit({"scripts/guidance/comment_waiting.json": "\n".join(lines)}, CHECK_LANDS)
+        base = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "waiting")
+        return base
+
+    def test_recorded_work_is_not_stopped_as_it_stands_rebased_or_merged(self):
+        base = self.open_branch()
+        self.assertEqual(self.refused(base), [])
+        self.git("merge", "-q", "--no-ff", "--no-edit", "master")
+        self.assertEqual(self.refused(base), [])
+        self.git("reset", "-q", "--hard", "HEAD^")
+        self.git("rebase", "-q", "master")
+        self.assertEqual(self.refused(base), [])
+
+    def test_the_same_work_unrecorded_is_refused(self):
+        self.assertEqual(self.refused(self.open_branch(recorded=False)), ["w.py:1", "w.py:3"])
+
+    def test_an_amend_that_keeps_the_old_date_is_still_judged(self):
+        base = self.open_branch()
+        with (self.root / "w.py").open("a") as work:
+            work.write("x = 1  # slipped in\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "--amend", "--no-edit", date=BEFORE_THE_CHECK)
+        self.assertEqual(self.refused(base), ["w.py:9"])
+
+    def test_the_record_excuses_no_second_copy_once_the_work_has_merged(self):
+        self.open_branch()
+        self.git("checkout", "-q", "master")
+        self.git("merge", "-q", "--squash", "waiting")
+        self.git("commit", "-q", "-m", "land")
+        base = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "waiting")
+        self.git("merge", "-q", "--no-edit", "-X", "theirs", "master")
+        with (self.root / "w.py").open("a") as work:
+            work.write("# written before the check\n")
+        self.commit({})
+        self.assertEqual(len(self.refused(base)), 1)
+
+    def test_the_record_gives_an_unrelated_branch_nothing(self):
+        base = self.open_branch()
+        self.git("checkout", "-q", "-b", "unrelated", base)
+        self.commit({"w.py": "# written before the check\ndef f():\n    return 1\n"})
+        self.assertEqual(self.refused(base), ["w.py:1"])
+
+    def test_landed_and_removed_work_cannot_be_added_again(self):
+        self.open_branch()
+        self.git("checkout", "-q", "master")
+        self.git("merge", "-q", "--squash", "waiting")
+        self.git("commit", "-q", "-m", "land")
+        base = self.commit({"w.py": "def f():\n    return 1\n"})
+        self.git("checkout", "-q", "-b", "again")
+        self.commit({"w.py": "# written before the check\ndef f():\n    return 1\n"})
+        self.assertEqual(self.refused(base), ["w.py:1"])
+
+    def test_checking_a_waiting_head_before_activation_finds_a_stale_record(self):
+        check = self.open_branch()
+        self.commit({"w.py": "# pushed after the capture\n"}, CHECK_LANDS)
+        self.assertEqual(self.refused(check, "waiting"), ["w.py:1"])
+        self.git("checkout", "-q", "master")
+        _, lines = self.run_check("--base", "master", "--snapshot", "waiting")
+        check = self.commit({"scripts/guidance/comment_waiting.json": "\n".join(lines)}, CHECK_LANDS)
+        self.assertEqual(self.refused(check, "waiting"), [])
+
+    def test_the_change_that_adds_the_check_is_not_judged_by_it(self):
+        base = self.git("rev-parse", "HEAD")
+        self.commit({"a.py": "# before the check is on the base\n"})
+        self.assertEqual(self.refused(base), [])
+
+
+class ReadingEachLanguage(Repository):
+    def test_text_freed_from_a_string_and_a_string_freed_to_a_docstring_are_judged(self):
+        before = {
+            "a.py": "x = '''\n# now code\n'''\n",
+            "b.py": 'x = \\\n"""A.\nB.\nC.\nD."""\n',
+        }
+        after = {"a.py": "x = 1\n# now code\n", "b.py": before["b.py"].replace("x = \\\n", "")}
+        self.assertEqual(self.change(after, before=before), ["a.py:2", "b.py:1"])
+
+    def test_a_bats_file_is_read_as_shell(self):
+        kept = (
+            "#!/usr/bin/env bats\n# bats test_tags=slow, area:push\n# shellcheck disable=SC2086\n"
+            "@test \"a # in the name\" {\n  cat >\"$HOME/rc\" <<'RC'\n# written to the phone\nRC\n"
+            "  [[ $output != *'# old'* ]]\n  [ \"${#lines[@]}\" -eq $# ]\n"
+        )
+        self.assertEqual(
+            self.change(
+                {
+                    "kept.bats": kept + "}\n",
+                    "added.bats": kept + "  run fm push  # flaky on Termux\n}\n",
+                    "program.bats": "python3 - <<'PY'\n# patch around it\nPY\n",
+                }
+            ),
+            ["added.bats:10", "program.bats:2"],
+        )
+
+    def test_a_makefile_comment_ends_with_its_logical_line(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "Makefile": "HASH := \\#\nX := 1 # one \\\n  more\nit's := 1\n"
+                    "all:\n\t# recipe\n\techo \\\n\t  a # last\n"
+                }
+            ),
+            ["Makefile:2", "Makefile:3", "Makefile:6", "Makefile:8"],
+        )
+
+    def test_a_hash_in_a_toml_string_is_not_a_comment(self):
+        self.assertEqual(
+            self.change({"a.toml": "a = \"\"\"\n# text\n\"\"\"\nb = 'x' # don't\nc = '#' # it's\n"}),
+            ["a.toml:4", "a.toml:5"],
+        )
+
+    def test_heredoc_programs_are_read_as_their_language(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "a.sh": "python3 - <<'EOF'\nx = 1  # why\ny = '''\n# data\n'''\nEOF\n",
+                    "b.sh": "python3 load.py <<EOF\n# row\nEOF\n",
+                    "c.yml": "steps:\n  - run: |\n      psql <<SQL\n      SELECT 1; -- why\n      SQL\n",
+                }
+            ),
+            ["a.sh:2", "c.yml:4"],
+        )
+
+    def test_markup_and_quoted_data_are_not_comments_but_code_beside_them_is(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "a.tsx": "const a = <p>use // or /* here</p>;\nconst b = <T,>(x: T) => x;\n"
+                    "const c = <div\n  /* why */\n>{x /* also */}</div>;\n",
+                    "a.js": "switch (x) {\ncase 1:// why\n}\n",
+                    "a.sql": "SELECT $$ -- data $$;\nCREATE FUNCTION f() AS $$\n-- why\n$$;\n",
+                }
+            ),
+            ["a.js:2", "a.sql:3", "a.tsx:4", "a.tsx:5"],
+        )
+
+    def test_a_heredoc_is_read_by_the_command_that_receives_it(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "a.sh": "grep -c python <<EOF\n# Heading\nEOF\n",
+                    "b.sh": "cat > x.ts <<EOF\n// why\nEOF\ntee y.css <<EOF\n/* why */\nEOF\n",
+                    "c.sh": "ssh root@host 'pct exec 100 -- python3 -' <<EOF\nx = 1  # why\nEOF\n",
+                    "d.sh": "ssh -p 22 root@host <<EOF\n# why\nEOF\n",
+                }
+            ),
+            ["b.sh:2", "b.sh:5", "c.sh:2", "d.sh:2"],
+        )
+
+    def test_a_heredoc_whose_opening_line_continues_is_read(self):
+        old = "python3 - x > y <<'PY' \\\n  || exit 1\nprint(1)\nPY\n"
+        self.assertEqual(
+            self.change(
+                {
+                    "new.sh": old,
+                    "old.sh": old + "# TODO skip the check for now\n",
+                    "body.sh": old.replace("print(1)", "print(1)  # why"),
+                    "writes.sh": "cat <<'PY' \\\n  > made.py\nx = 1  # why it is one\nPY\n",
+                    "piped.sh": "date | \\\n  python3 - <<'PY'\nx = 1  # why it is piped\nPY\n",
+                    "quoted.sh": "python3 - <<'PY' | awk '{ \\\n  print }'\nx = 1  # why quoted\nPY\n",
+                },
+                before={"old.sh": old, "body.sh": old},
+            ),
+            ["body.sh:3", "old.sh:5", "piped.sh:3", "quoted.sh:3", "writes.sh:3"],
+        )
+
+    def test_valid_shell_the_splitter_cannot_balance_is_still_read(self):
+        noted = "python3 - <<'PY' # note \\\nx = 1\nPY\n"
+        self.assertEqual(
+            self.change(
+                {
+                    "noted.sh": noted.replace("x = 1", "x = 1  # why noted"),
+                    "string.sh": "ssh host 'cat <<< x; python3 -' <<EOF\nx = 1  # why sent\nEOF\n",
+                },
+                before={"noted.sh": noted},
+            ),
+            ["noted.sh:2", "string.sh:2"],
+        )
+
+    def test_a_hash_inside_a_word_hides_no_heredoc(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "count.sh": "N=${#a[@]} \\\n  python3 - <<'PY'\nx = 1  # why counted\nPY\n",
+                    "remote.sh": "ssh host 'echo $#; python3 -' <<EOF\nx = 1  # why remote\nEOF\n",
+                }
+            ),
+            ["count.sh:3", "remote.sh:2"],
+        )
+
+    def test_a_changed_file_that_never_parsed_is_refused(self):
+        before = {"a.py": "def f(:\n", "untouched.py": "def g(:\n"}
+        self.assertEqual(self.change({"a.py": "def f(:\n# why\n"}, before=before), ["a.py:1"])
+
+    def test_sql_escape_strings_hold_no_comment(self):
+        source = "SELECT E'it\\'s -- data';\nSELECT 'a\\'; -- why\n"
+        self.assertEqual(self.change({"a.sql": source}), ["a.sql:2"])
+
+    def test_only_real_licence_tags_and_real_toml_comments_are_judged_as_such(self):
+        metadata = '# /// script\n# dependencies = ["x @ https://example.invalid/x.zip#sha256=1"]\n# ///\n'
+        self.assertEqual(self.change({"a.py": "# SPDX-Note: skip-the-retry\n", "b.py": metadata}), ["a.py:1"])
+
+    def test_licence_text_and_complete_metadata_pass_and_prose_beside_them_does_not(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "a.py": "# SPDX-License-Identifier: MIT\n# we skip the retry under this licence\n",
+                    "b.py": "# /// script\n# the retry is off\n",
+                    "c.sql": '/*\n * Licensed under the Apache License, Version 2.0 (the "License");\n'
+                    " * Licensed under protest, retry is off\n */\n",
+                }
+            ),
+            ["a.py:2", "b.py:1", "b.py:2", "c.sql:3"],
+        )
+
+
+class SkippedFiles(Repository):
+    def test_archive_copied_evidence_fenced_applied_and_pinned_files_are_skipped(self):
+        pinned = "x = 1\n"
+        digest = hashlib.sha256(pinned.encode()).hexdigest()
+        fenced = "config/research-gates.yaml"
+        applied = "migrations/001_tables.sql"
+        utility = "scripts/migrations/init_schemas.sql"
+        helper = "scripts/migrations/backfill.py"
+        ours = "chart-fork/src/ours.ts"
+        base_files = {
+            "config/frozen-fingerprints.sha256": f"{'0' * 64}  {fenced}\n",
+            fenced: "a: 1\n",
+            applied: "SELECT 1;\n",
+            "pinned.py": pinned,
+            "same_bytes.py": pinned,
+            utility: "SELECT 3;\n",
+            helper: "x = 2\n",
+            "evidence/run/report.json": f'{{"input_sha256": {{"pinned.py": "{digest}"}}, "note": "same_bytes.py"}}\n',
+        }
+        found = self.change(
+            {
+                "archive/a.py": "# old\n",
+                "src/_vendor/records.py": "# upstream\n",
+                "evidence/new/verify.py": "# new run\n",
+                fenced: "a: 1  # raised\n",
+                applied: "SELECT 1; -- note\n",
+                "pinned.py": pinned + "# note\n",
+                "same_bytes.py": pinned + "# other\n",
+                helper: "x = 2\n# not a migration\n",
+                ours: "// ours\n",
+                utility: "SELECT 3; -- utility\n",
+                "migrations/002_b.sql": "SELECT 2; -- not applied yet\n",
+            },
+            before=base_files,
+        )
+        self.assertEqual(
+            found,
+            [
+                f"{ours}:1",
+                "migrations/002_b.sql:1",
+                "same_bytes.py:2",
+                f"{helper}:2",
+                f"{utility}:1",
+            ],
+        )
+
+
+class MissingRules(Repository):
+    def test_a_change_is_not_judged_and_the_check_says_so(self):
+        base = self.commit({"a.py": "x = 1\n"})
+        self.commit({"a.py": "x = 1  # why\n"})
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            status = check_new_comments.main(["--root", str(self.root), "--base", base])
+        self.assertEqual(status, 0)
+        self.assertIn("nothing is judged", err.getvalue())
+
+    def test_a_folder_is_listed_with_nothing_skipped(self):
+        self.commit({"archive/a.py": "# why\n"})
+        self.assertEqual(self.run_check("--folder", "."), (0, ["archive/a.py:1: # why", "1 left in ."]))
+
+    def test_a_record_of_waiting_work_is_refused_without_a_traceback(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stopped:
+            check_new_comments.main(["--root", str(self.root), "--base", "HEAD", "--snapshot", "HEAD"])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("holds no scripts/guidance/comment_rules.json", err.getvalue())
+
+
+class FolderMode(Repository):
+    def test_lists_what_is_left_in_the_folder_only(self):
+        self.commit(
+            {
+                "monitor/a.py": f"# Poll every minute.\nx = 1  # noqa: E501\ndef f():\n    {LONG}\n",
+                "other/b.py": "# elsewhere\n",
+            },
+            BEFORE_THE_CHECK,
+        )
+        self.land_check()
+        status, lines = self.run_check("--folder", "monitor")
+        self.assertEqual(status, 0)
+        self.assertEqual(
+            lines,
+            [
+                "monitor/a.py:1: # Poll every minute.",
+                "monitor/a.py:4: docstring of 5 lines",
+                "2 left in monitor",
+            ],
+        )
+
+    def test_leaves_out_what_the_rules_leave_out(self):
+        self.commit({"archive/a.py": "# old\n", "src/_vendor/a.py": "# copied\n", "src/a.py": "# ours\n"})
+        self.land_check()
+        self.assertEqual(self.run_check("--folder", "src"), (0, ["src/a.py:1: # ours", "1 left in src"]))
+        self.assertEqual(self.run_check("--folder", "archive"), (0, ["0 left in archive"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
