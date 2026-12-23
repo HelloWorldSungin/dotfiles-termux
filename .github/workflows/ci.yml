@@ -44,7 +44,9 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 scripts/guidance/check_new_comments.py --base "$BASE_SHA" --head "$HEAD_SHA"
+        run: |
+          git show "$BASE_SHA:scripts/guidance/check_new_comments.py" > "$RUNNER_TEMP/check_new_comments.py"
+          python3 -B "$RUNNER_TEMP/check_new_comments.py" --base "$BASE_SHA" --head "$HEAD_SHA"
       - name: Lint and test under dash and bash
         if: ${{ !cancelled() && steps.tools.conclusion == 'success' }}
         run: make check
