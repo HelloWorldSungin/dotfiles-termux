@@ -47,6 +47,12 @@ jobs:
             exit 1
           fi
           make check-trailers RANGE="$range"
+      - name: No new comments or long docstrings
+        if: ${{ !cancelled() && steps.tools.conclusion == 'success' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 scripts/guidance/check_new_comments.py --base "$BASE_SHA" --head "$HEAD_SHA"
       # Runs even when the trailer check failed, so one run reports both.
       - name: Lint and test under dash and bash
         if: ${{ !cancelled() && steps.tools.conclusion == 'success' }}

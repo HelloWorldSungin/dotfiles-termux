@@ -1,0 +1,9 @@
+{
+  "skip_prefixes": [
+    "config/profiles/",
+    "config/fm.conf.example"
+  ],
+  "directives": [
+    "v\\d+(\\.\\d+)*"
+  ]
+}
