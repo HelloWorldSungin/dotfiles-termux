@@ -6,7 +6,6 @@ load helpers
 
 setup() {
   setup_sandbox
-  block_signals
 }
 
 teardown() {
@@ -471,7 +470,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [ -d "$(state_root)/board" ]
 }
 
-@test "fm never signals or scans processes: a sentinel process and kill-family fakes stay untouched" {
+@test "fm never signals a process or runs a process scanner: a sentinel process and kill-family fakes stay untouched" {
   write_config
   sleep 300 &
   sentinel=$!
@@ -671,7 +670,6 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
     BATS_TEST_TMPDIR=$(short_tmpdir_for_socket_limit) || exit
     export BATS_TEST_TMPDIR
     setup_sandbox || exit
-    block_signals || exit
     write_config
     "$FM" port add lavish 7431 7431 || exit
     "$FM" port list || exit

@@ -25,6 +25,7 @@ setup() {
 
 teardown() {
   chmod -R u+w "$BATS_TEST_TMPDIR" 2>/dev/null || true
+  no_signal_attempted
 }
 
 profile() { run "$FM" profile "$@"; }

@@ -36,7 +36,7 @@ case ${FAKE_SHARE:-ok} in
   ok) ;;
   fail) exit 1 ;;
   timeout) exit 124 ;;
-  interrupt) kill -TERM "$PPID" ;;
+  interrupt) LD_PRELOAD='' sh -c 'kill -TERM "$1"' sh "$PPID" ;;
   *) echo "fake termux-share: bad FAKE_SHARE $FAKE_SHARE" >&2; exit 96 ;;
 esac
 exit 0

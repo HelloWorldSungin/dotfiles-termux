@@ -6,7 +6,6 @@ load helpers
 
 setup() {
   setup_sandbox
-  block_signals
   make_termux
   BOOT=$HOME/.termux/boot/fm-boot
   write_config
@@ -148,7 +147,7 @@ tap() {
 
 @test "the boot run works with no PREFIX in its environment, and fails cleanly without Termux:API" {
   run "$FM" boot install
-  run env -i HOME="$HOME" FAKE_LOG="$FAKE_LOG" FAKE_STATE="$FAKE_STATE" PATH="$SANDBOX/shbin:$FIXTURES:$SANDBOX_SYSTEM_PATH" FAKE_ANDROID=1 "$BOOT"
+  run env -i LD_PRELOAD="$LD_PRELOAD" HOME="$HOME" FAKE_LOG="$FAKE_LOG" FAKE_STATE="$FAKE_STATE" PATH="$SANDBOX/shbin:$FIXTURES:$SANDBOX_SYSTEM_PATH" FAKE_ANDROID=1 "$BOOT"
   [ "$status" -eq 0 ]
   hide_fixture termux-notification
   reset_fakes

@@ -58,14 +58,13 @@ setup() {
   [ ! -e "$SANDBOX/path-without-jq/*" ]
 }
 
-@test "the sandbox keeps only the platform preload, and fault libraries add to it" {
-  [ "${LD_PRELOAD-}" = "$SANDBOX_LD_PRELOAD" ]
-  [ "$(SANDBOX_LD_PRELOAD='' fault_preload /f/fault.so)" = /f/fault.so ]
-  [ "$(SANDBOX_LD_PRELOAD=/p/libtermux-exec-ld-preload.so fault_preload /f/fault.so)" = /f/fault.so:/p/libtermux-exec-ld-preload.so ]
+@test "the sandbox preloads only the signal guard and the platform library, and fault libraries add to them" {
+  [ "${LD_PRELOAD-}" = "$BATS_RUN_TMPDIR/no-signals.so${SANDBOX_LD_PRELOAD:+:$SANDBOX_LD_PRELOAD}" ]
+  [ "$(SANDBOX_LD_PRELOAD='' fault_preload /f/fault.so)" = "/f/fault.so:$SIGNAL_GUARD" ]
+  [ "$(SANDBOX_LD_PRELOAD=/p/libtermux-exec-ld-preload.so fault_preload /f/fault.so)" = "/f/fault.so:$SIGNAL_GUARD:/p/libtermux-exec-ld-preload.so" ]
 }
 
-@test "block_signals stops the shell's own kill, and kill-family names resolve to fakes" {
-  block_signals
+@test "every sandbox stops the shell's own kill, and kill-family names resolve to fakes" {
   for tool in pkill pgrep killall fuser lsof; do
     [ "$(command -v "$tool")" = "$FIXTURES/$tool" ]
   done
@@ -80,6 +79,7 @@ setup() {
   wait "$sentinel" 2>/dev/null || true
   [ "$(cat "$FAKE_LOG.proc")" = "kill $sentinel 15" ]
   refute no_signal_attempted
+  rm "$FAKE_LOG.proc"
 }
 
 @test "the fake ssh, which runs file commands on this machine, refuses paths outside the sandbox" {

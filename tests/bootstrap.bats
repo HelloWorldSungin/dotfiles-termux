@@ -592,7 +592,7 @@ RC
   boot
   [ "$status" -eq 0 ]
   # shellcheck disable=SC2016 # the script is zsh code, expanded by zsh
-  run env -i HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c '
+  run env -i LD_PRELOAD="$LD_PRELOAD" FAKE_LOG="$FAKE_LOG" HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c '
     . "$HOME/.zshrc"; . "$HOME/.zshrc"
     print -r -- "${path[1]}"
     print -r -- "${(M)path:#*/bin}" | tr " " "\n" | grep -c -x -F "$DOTFILES_TERMUX_DIR/bin"
@@ -1042,12 +1042,12 @@ checkout_pinned_to_fake_herdr() {
   [ "$status" -eq 0 ]
   # shellcheck disable=SC2016 # the script is zsh code, expanded by zsh
   probe='. "$HOME/.zshrc"; print -r -- "${path[1]}|${path[2]}"; print -r -- ${#${(M)path:#$HOME/.local/bin}}'
-  run env -i HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c "$probe"
+  run env -i LD_PRELOAD="$LD_PRELOAD" FAKE_LOG="$FAKE_LOG" HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c "$probe"
   [ "$status" -eq 0 ]
   [[ ${lines[0]} == "$REPO/bin|"* ]]
   [ "${lines[1]}" = 0 ]
   mkdir -p "$HOME/.local/bin"
-  run env -i HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c "$probe"
+  run env -i LD_PRELOAD="$LD_PRELOAD" FAKE_LOG="$FAKE_LOG" HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c "$probe"
   [ "$status" -eq 0 ]
   [ "${lines[0]}" = "$REPO/bin|$HOME/.local/bin" ]
   [ "${lines[1]}" = 1 ]
@@ -1064,13 +1064,13 @@ checkout_pinned_to_fake_herdr() {
   chmod +x "$SANDBOX/starship-bin/starship"
   # shellcheck disable=SC2016 # the script is zsh code, expanded by zsh
   probe='. "$HOME/.zshrc"; print -r -- done'
-  run env -i HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c "$probe"
+  run env -i LD_PRELOAD="$LD_PRELOAD" FAKE_LOG="$FAKE_LOG" HOME="$HOME" PATH="$PATH" "$ZSH_BIN" -f -c "$probe"
   [ "$output" = "done" ]
-  run env -i HOME="$HOME" PATH="$SANDBOX/starship-bin:$PATH" "$ZSH_BIN" -f -c "$probe"
+  run env -i LD_PRELOAD="$LD_PRELOAD" FAKE_LOG="$FAKE_LOG" HOME="$HOME" PATH="$SANDBOX/starship-bin:$PATH" "$ZSH_BIN" -f -c "$probe"
   [ "$output" = "done" ]
   mkdir -p "$HOME/.config"
   cp "$REPO/config/starship.toml" "$HOME/.config/starship.toml"
-  run env -i HOME="$HOME" PATH="$SANDBOX/starship-bin:$PATH" "$ZSH_BIN" -f -c "$probe"
+  run env -i LD_PRELOAD="$LD_PRELOAD" FAKE_LOG="$FAKE_LOG" HOME="$HOME" PATH="$SANDBOX/starship-bin:$PATH" "$ZSH_BIN" -f -c "$probe"
   [ "$output" = $'starship-initialized\ndone' ]
 }
 

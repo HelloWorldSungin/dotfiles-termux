@@ -6,7 +6,6 @@ load helpers
 
 setup() {
   setup_sandbox
-  block_signals
   make_termux
   SC=$HOME/.shortcuts
   ROOT=$SANDBOX/fm-root

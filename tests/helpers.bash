@@ -24,7 +24,7 @@ if [ -n "$TERMUX_SYSTEM_BIN" ]; then
 fi
 
 fault_preload() {
-  printf '%s\n' "$1${SANDBOX_LD_PRELOAD:+:$SANDBOX_LD_PRELOAD}"
+  printf '%s\n' "$1${SIGNAL_GUARD:+:$SIGNAL_GUARD}${SANDBOX_LD_PRELOAD:+:$SANDBOX_LD_PRELOAD}"
 }
 
 link_system_tools() {
@@ -78,10 +78,10 @@ setup_sandbox() {
     FAKE_GIT_FAIL FAKE_GIT_HEAD FAKE_CURL_FAIL FAKE_CURL_PAYLOAD FAKE_CURL_DEB_PAYLOAD FAKE_CURL_INSTALL_PAYLOAD FAKE_ARCH TERMUX_VERSION \
     FAKE_KEYSTORE FAKE_ASKPASS SSH_ASKPASS SSH_ASKPASS_REQUIRE \
     FAKE_NOTIFY_FAIL FAKE_FINGERPRINT
-  [ -z "$SANDBOX_LD_PRELOAD" ] || export LD_PRELOAD=$SANDBOX_LD_PRELOAD
   ln -sf "$(command -v "${FM_TEST_SH:-sh}")" "$SANDBOX/shbin/sh"
   FIXTURES=$SANDBOX/fixtures
   cp -r "$REPO/tests/fixtures/bin" "$FIXTURES"
+  block_signals || return 1
   SANDBOX_SYSTEM_PATH=/usr/bin:/bin
   if [ -n "$TERMUX_SYSTEM_BIN" ]; then
     SANDBOX_SYSTEM_PATH=$(termux_tool_dir):$SANDBOX_SYSTEM_PATH || return 1
@@ -113,9 +113,11 @@ block_signals() {
     cc -shared -fPIC -o "$tmp" "$REPO/tests/fixtures/no-signals.c" -ldl || return 1
     mv "$tmp" "$lib" || return 1
   fi
-  LD_PRELOAD=$(fault_preload "$lib")
-  export LD_PRELOAD
+  SIGNAL_GUARD=$lib
+  export LD_PRELOAD=$SIGNAL_GUARD${SANDBOX_LD_PRELOAD:+:$SANDBOX_LD_PRELOAD}
 }
+
+teardown() { no_signal_attempted; }
 
 no_signal_attempted() {
   [ ! -e "$FAKE_LOG.proc" ] || { echo "a signal or process scan was attempted: $(cat "$FAKE_LOG.proc")" >&2; return 1; }
