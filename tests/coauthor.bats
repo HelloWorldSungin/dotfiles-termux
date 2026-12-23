@@ -10,7 +10,7 @@
 # shellcheck disable=SC2016 # a literal dollar sign in a revision is the point of one test
 REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 
-setup() {
+cut_off_caller_git_settings() {
   # shellcheck disable=SC2046 # one word per git-local variable name
   unset $(git rev-parse --local-env-vars)
   export HOME=$BATS_TEST_TMPDIR/home
@@ -18,6 +18,10 @@ setup() {
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=/dev/null
   export GIT_AUTHOR_NAME=Tester GIT_AUTHOR_EMAIL=tester@example.com
   export GIT_COMMITTER_NAME=Tester GIT_COMMITTER_EMAIL=tester@example.com
+}
+
+setup() {
+  cut_off_caller_git_settings
   R=$BATS_TEST_TMPDIR/repo
   git init -q "$R"
   commit "chore: base"

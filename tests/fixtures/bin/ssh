@@ -34,11 +34,11 @@ if [ -n "${SSH_ASKPASS_REQUIRE:-}${SSH_ASKPASS:-}" ]; then
 fi
 # A control request (-O) talks to an existing master and never authenticates,
 # so only connecting calls ask.
-fake_is_control=0
+fake_uses_existing_master=0
 for a in "$@"; do
-  [ "$a" != -O ] || fake_is_control=1
+  [ "$a" != -O ] || fake_uses_existing_master=1
 done
-if [ -n "${FAKE_ASKPASS:-}" ] && [ "$fake_is_control" -eq 0 ]; then
+if [ -n "${FAKE_ASKPASS:-}" ] && [ "$fake_uses_existing_master" -eq 0 ]; then
   fake_key=
   fake_prev=
   for a in "$@"; do
@@ -333,7 +333,7 @@ sys.exit(255)
       id_dup)
         # Malformed answer: the same name twice.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/a.sock","session_dir":"/x/a","instance_id":"%s"},{"name":"%s","default":false,"running":true,"socket_path":"/x/b.sock","session_dir":"/x/b","instance_id":"%s"}]}\n' "$session" "$instance_id" "$session" "$instance_id" ;;
-      id_space)
+      id_valid_if_space_stripped)
         # Malformed answer: two 16-hex halves separated by a space inside the
         # string. Stripping whitespace would turn this into a valid-looking id.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"0123456789abcdef 0123456789abcdef"}]}\n' "$session" ;;
@@ -413,7 +413,7 @@ sys.exit(255)
       id_trailing)
         # Malformed answer: a complete document followed by extra bytes.
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"}]}\nextra\n' "$session" "$instance_id" ;;
-      id_pretty)
+      id_pretty_with_connection_error)
         # Valid answer, pretty-printed, with a stopped neighbour that carries
         # connection_error (a field the native schema allows).
         cat <<PRETTY

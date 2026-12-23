@@ -54,7 +54,7 @@ PY
 
 # --- refusal outside Termux (before any effect) -----------------------------
 
-@test "refuses on a non-Termux Linux host with no effects" {
+@test "refuses on a non-Termux Linux host, even with a Termux-shaped PREFIX, with no effects" {
   # Termux-shaped PREFIX alone is not enough: uname must say Android.
   export PREFIX=$SANDBOX/data/data/com.termux/files/usr
   mkdir -p "$PREFIX/bin"
@@ -155,8 +155,8 @@ PY
         # shellcheck disable=SC2016
         export FAKE_CURL_PAYLOAD='#!/bin/sh
 echo "herdr $*" >>"$FAKE_LOG"'
-        herdr_checkout ;;
-      --claude) claude_checkout ;;
+        checkout_pinned_to_fake_herdr ;;
+      --claude) checkout_pinned_to_fake_claude ;;
     esac
     rm -rf "${SANDBOX:?}/home" "${SANDBOX:?}/data/data/com.termux/files/usr/etc"
     mkdir -p "$HOME/.ssh" "$PREFIX/etc/apt"
@@ -549,7 +549,7 @@ RC
 
 @test "a dangling link where bootstrap would install a file is left alone" {
   make_termux
-  herdr_checkout
+  checkout_pinned_to_fake_herdr
   mkdir -p "$HOME/.config/fm" "$HOME/.config/herdr" "$HOME/.local/bin"
   links='.config/fm/config .config/starship.toml .config/herdr/config.toml .local/bin/bats .local/bin/herdr'
   for link in $links; do ln -s "$SANDBOX/missing" "$HOME/$link"; done
@@ -927,7 +927,7 @@ HERDR_PIN=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
 
 # A private checkout whose herdr pin is the fake payload's checksum, so the
 # real download/verify/install path runs against the fake curl.
-herdr_checkout() {
+checkout_pinned_to_fake_herdr() {
   make_root "$SANDBOX/checkout"
   sum=$(printf '%s\n' "${FAKE_CURL_PAYLOAD:-fake herdr binary}" | sha256sum | cut -d' ' -f1)
   sed "s/^HERDR_SHA256=.*/HERDR_SHA256=$sum/" "$REPO/bootstrap.sh" >"$SANDBOX/checkout/bootstrap.sh"
@@ -953,7 +953,7 @@ herdr_checkout() {
 
 @test "--herdr installs starship, curl, the verified herdr and both configs" {
   make_termux
-  herdr_checkout
+  checkout_pinned_to_fake_herdr
   FAKE_ARCH=aarch64 boot --herdr
   [ "$status" -eq 0 ]
   [ "$(count_calls '^pkg install -y zsh openssh termux-api jq python starship curl$')" -eq 1 ]
@@ -973,7 +973,7 @@ herdr_checkout() {
 
 @test "--herdr rerun downloads nothing and keeps both files" {
   make_termux
-  herdr_checkout
+  checkout_pinned_to_fake_herdr
   FAKE_ARCH=aarch64 boot --herdr
   [ "$status" -eq 0 ]
   before=$(tree_sum "$HOME")
@@ -989,7 +989,7 @@ herdr_checkout() {
 
 @test "--herdr writes the Herdr config to HERDR_CONFIG_PATH when it is set" {
   make_termux
-  herdr_checkout
+  checkout_pinned_to_fake_herdr
   export HERDR_CONFIG_PATH=$SANDBOX/elsewhere/herdr.toml
   FAKE_ARCH=aarch64 boot --herdr
   [ "$status" -eq 0 ]
@@ -1009,7 +1009,7 @@ herdr_checkout() {
 
 @test "--herdr reports a failed download and installs nothing" {
   make_termux
-  herdr_checkout
+  checkout_pinned_to_fake_herdr
   FAKE_ARCH=aarch64 FAKE_CURL_FAIL=1 boot --herdr
   [ "$status" -eq 1 ]
   [[ $output == *"could not download herdr v0.9.5; nothing was installed"* ]]
@@ -1018,7 +1018,7 @@ herdr_checkout() {
 
 @test "--herdr skips herdr on a non-aarch64 device and still sets up the prompt" {
   make_termux
-  herdr_checkout
+  checkout_pinned_to_fake_herdr
   FAKE_ARCH=x86_64 boot --herdr
   [ "$status" -eq 0 ]
   [[ $output == *"pinned for aarch64, this device is x86_64; herdr was not installed"* ]]
@@ -1029,7 +1029,7 @@ herdr_checkout() {
 
 @test "--herdr leaves an existing herdr, starship and Herdr config alone" {
   make_termux
-  herdr_checkout
+  checkout_pinned_to_fake_herdr
   mkdir -p "$HOME/.local/bin" "$HOME/.config/herdr"
   printf 'my own herdr\n' >"$HOME/.local/bin/herdr"
   printf '%s\n' 'format = "custom"' >"$HOME/.config/starship.toml"
@@ -1056,7 +1056,7 @@ herdr_checkout() {
 
 @test "--dev and --herdr together install both package sets once" {
   make_termux
-  herdr_checkout
+  checkout_pinned_to_fake_herdr
   FAKE_ARCH=aarch64 boot --dev --herdr
   [ "$status" -eq 0 ]
   [ "$(count_calls '^pkg install -y zsh openssh termux-api jq python shellcheck git make clang starship curl$')" -eq 1 ]
@@ -1137,7 +1137,7 @@ CLAUDE_DEB_URL=https://github.com/gtbuchanan/claude-code-termux/releases/downloa
 
 # A private checkout whose claude pins are the fake payloads' checksums, so the
 # real download/verify/install path runs against the fake curl.
-claude_checkout() {
+checkout_pinned_to_fake_claude() {
   make_root "$SANDBOX/checkout"
   deb_sum=$(printf '%s\n' "${FAKE_CURL_DEB_PAYLOAD:-fake claude deb}" | sha256sum | cut -d' ' -f1)
   FAKE_LOG=$SANDBOX/payload.log "$FIXTURES/curl" -o "$SANDBOX/install.payload" https://x.test/install.sh
@@ -1166,7 +1166,7 @@ claude_checkout() {
 
 @test "--claude verifies both pinned files, then runs the installer on the verified .deb" {
   make_termux
-  claude_checkout
+  checkout_pinned_to_fake_claude
   FAKE_ARCH=aarch64 boot --claude
   [ "$status" -eq 0 ]
   [ "$(count_calls '^pkg install -y zsh openssh termux-api jq python curl bash$')" -eq 1 ]
@@ -1180,7 +1180,7 @@ claude_checkout() {
 
 @test "--claude refuses a .deb or install.sh whose checksum is not the pin, before running anything" {
   make_termux
-  claude_checkout
+  checkout_pinned_to_fake_claude
   FAKE_ARCH=aarch64 FAKE_CURL_DEB_PAYLOAD='tampered deb' boot --claude
   [ "$status" -eq 1 ]
   [[ $output == *"claude-code-termux v2026.11.104 has sha256 "*"; nothing was installed"* ]]
@@ -1196,12 +1196,12 @@ claude_checkout() {
 
 @test "--claude reports a failed download or installer and stops" {
   make_termux
-  claude_checkout
+  checkout_pinned_to_fake_claude
   FAKE_ARCH=aarch64 FAKE_CURL_FAIL=1 boot --claude
   [ "$status" -eq 1 ]
   [[ $output == *"could not download claude-code-termux v2026.11.104; nothing was installed"* ]]
   export FAKE_CURL_INSTALL_PAYLOAD='exit 3'
-  claude_checkout
+  checkout_pinned_to_fake_claude
   reset_fakes
   FAKE_ARCH=aarch64 boot --claude
   [ "$status" -eq 1 ]
@@ -1210,7 +1210,7 @@ claude_checkout() {
 
 @test "--claude leaves an installed claude-code-termux alone and skips other devices" {
   make_termux
-  claude_checkout
+  checkout_pinned_to_fake_claude
   FAKE_ARCH=aarch64 FAKE_PREINSTALLED='claude-code-termux' boot --claude
   [ "$status" -eq 0 ]
   [[ $output == *"claude-code-termux is already installed; update it with claude-code-termux-update"* ]]

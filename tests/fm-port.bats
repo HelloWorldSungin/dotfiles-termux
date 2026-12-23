@@ -19,6 +19,8 @@ state_root() { printf '%s/fm/ports' "$XDG_STATE_HOME"; }
 # Lines of the fake ssh log for a kind of call: start, check, exit.
 start_calls() { grep -E '\|-f\|' "$FAKE_LOG" || true; }
 check_calls() { grep -E '\|-O\|check\|' "$FAKE_LOG" || true; }
+shorten_socket_path() { cd "$SANDBOX" || return; }
+short_tmpdir_for_socket_limit() { mktemp -d "$BATS_RUN_TMPDIR/n.XXX"; }
 exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
 
 # --- dispatcher and usage -------------------------------------------------
@@ -98,19 +100,19 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   write_config
   # A PATH holding the ordinary utilities but no ssh anywhere. Removing the
   # fixture alone is not enough: the real /usr/bin/ssh must never be reached.
-  nopath=$SANDBOX/nopath
-  mkdir -p "$nopath"
+  path_without_ssh=$SANDBOX/path-without-ssh
+  mkdir -p "$path_without_ssh"
   for tool in sh dirname cat printf sed grep rm mv mkdir readlink touch sleep rmdir tr wc; do
-    ln -s "$(command -v "$tool")" "$nopath/$tool"
+    ln -s "$(command -v "$tool")" "$path_without_ssh/$tool"
   done
-  ssh_visible=$(env PATH="$nopath" sh -c 'command -v ssh') || true
-  [ -z "$ssh_visible" ]
-  run env PATH="$nopath" "$FM" port add lavish 7431 7431
+  ssh_visible=$(env PATH="$path_without_ssh" sh -c 'command -v ssh') || true
+  [ -z "$ssh_visible" ] || { echo "sandbox leak: a real ssh is reachable: $ssh_visible"; return 1; }
+  run env PATH="$path_without_ssh" "$FM" port add lavish 7431 7431
   [ "$status" -eq 5 ]
   [[ $output == *"ssh not found"* ]]
   "$FM" port add lavish 7431 7431
   rm "$FIXTURES/ssh"
-  run env PATH="$nopath" "$FM" port delete lavish
+  run env PATH="$path_without_ssh" "$FM" port delete lavish
   [ "$status" -eq 5 ]
   [ -d "$(state_root)/lavish" ]
 }
@@ -467,7 +469,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [[ $output == *"tunnel aaa kept as down, fm port renew retries"* ]]
   [ -f "$(state_root)/aaa/def" ] && [ -f "$(state_root)/bbb/def" ]
   # lock was released by the parent, not by a failed subshell
-  [ ! -e "$(state_root)/.lock" ]
+  [ ! -e "$(state_root)/.lock" ] || { echo "the failed renew kept its lock"; return 1; }
   run "$FM" port renew
   [ "$status" -eq 0 ]
   [ "$(start_calls | wc -l)" -eq 4 ]
@@ -521,7 +523,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   write_config
   # Relative to the sandbox so the control socket fits the 90-byte limit even
   # under a long temporary root such as Termux's $PREFIX/tmp.
-  cd "$SANDBOX"
+  shorten_socket_path
   export XDG_STATE_HOME="state with space"
   run "$FM" port add lavish 7431 7431
   [ "$status" -eq 0 ]
@@ -700,7 +702,7 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
     export XDG_STATE_HOME=$sentinel
     # A short nested root (bats removes it): the nested sandbox's own state
     # path must fit the socket limit under a long temporary root (Termux).
-    BATS_TEST_TMPDIR=$(mktemp -d "$BATS_RUN_TMPDIR/n.XXX") || exit
+    BATS_TEST_TMPDIR=$(short_tmpdir_for_socket_limit) || exit
     export BATS_TEST_TMPDIR
     setup_sandbox || exit
     write_config
@@ -813,7 +815,7 @@ PY
   write_config
   export FAKE_PORT_PEER=1 FM_STATE=owned
   # Relative to the sandbox so the socket fits under a long temporary root.
-  cd "$SANDBOX"
+  shorten_socket_path
   route_base=r
   export XDG_STATE_HOME=$route_base/owned/.local/state
   "$FM" port add lavish 7431 7431

@@ -121,10 +121,10 @@ attach_calls_ok() {
 # accepted by whitespace-stripping and fragment matching; all must now refuse
 # before any attach command can be sent.
 @test "malformed discovery documents are refused before any attach call" {
-  for mode in id_space id_newline id_truncated id_dup_stopped id_dupkey id_dup_sessions id_dup_sessions_nonempty id_dup_container id_missing_socket_path id_wrongtype_socket_path id_missing_session_dir id_wrongtype_session_dir id_wrongtype_connection_error id_neighbor_wrongtype id_trailing id_wrongtype id_malformed garbage empty; do
+  for mode in id_valid_if_space_stripped id_newline id_truncated id_dup_stopped id_dupkey id_dup_sessions id_dup_sessions_nonempty id_dup_container id_missing_socket_path id_wrongtype_socket_path id_missing_session_dir id_wrongtype_session_dir id_wrongtype_connection_error id_neighbor_wrongtype id_trailing id_wrongtype id_malformed garbage empty; do
     reset_fakes
     FAKE_LIST_SCRIPT=$mode attach_with_pty
-    [ "$status" -eq 3 ] || { echo "mode $mode -> $status: $output"; return 1; }
+    [ "$status" -eq 3 ] || { echo "mode $mode is not a session list Herdr would publish (SessionInfo in its src/session.rs), want exit 3, got $status: $output"; return 1; }
     [[ $output == *"malformed"* ]] || { echo "mode $mode did not report malformed discovery: $output"; return 1; }
     [ "$(count_calls '^ssh[|]')" -eq 1 ] || { echo "mode $mode made extra ssh calls"; calls; return 1; }
     refute grep -q 'attach-existing' "$FAKE_LOG"
@@ -132,7 +132,7 @@ attach_calls_ok() {
 }
 
 @test "a malformed discovery document is reported as malformed, not as a stopped session" {
-  FAKE_LIST_SCRIPT=id_space attach_with_pty
+  FAKE_LIST_SCRIPT=id_valid_if_space_stripped attach_with_pty
   [ "$status" -eq 3 ]
   [[ $output == *"malformed"* ]]
   [[ $output != *"is not running"* ]]
@@ -223,7 +223,7 @@ PY
 }
 
 @test "a valid pretty-printed discovery document with extra schema fields attaches" {
-  FAKE_LIST_SCRIPT=id_pretty attach_with_pty
+  FAKE_LIST_SCRIPT=id_pretty_with_connection_error attach_with_pty
   [ "$status" -eq 0 ]
   attach_calls_ok
   [[ $(grep 'attach-existing' "$FAKE_LOG") == *'--session|work|--instance-id|0123456789abcdef0123456789abcdef' ]]

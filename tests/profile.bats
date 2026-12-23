@@ -47,7 +47,7 @@ sum_of() { cksum <"$1"; }
 # model reads it. Unknown properties are rejected unless "loose" (user files may
 # hold anything Termux ignores).
 assert_layout() {
-  if [ "${2:-}" = loose ]; then run props_model layout "$PROPS"; else run props_model --strict layout "$PROPS"; fi
+  if [ "${2:-}" = allow-unknown-keys ]; then run props_model layout "$PROPS"; else run props_model --strict layout "$PROPS"; fi
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   case $1 in
     fold-cover) [ "$output" = "$COVER_1"$'\n'"$COVER_2" ] ;;
@@ -163,7 +163,7 @@ assert_layout() {
     for key in $output; do
       case $key in
         extra-keys | hide-soft-keyboard-on-startup) ;;
-        *) echo "$name sets $key"; return 1 ;;
+        *) echo "$name sets $key, which could change what the control keys send"; return 1 ;;
       esac
     done
   done
@@ -446,7 +446,7 @@ PY
     printf 'bell-character=ignore\n%s\n' "$form" >"$PROPS"
     profile apply fold-cover
     [ "$status" -eq 0 ] || { echo "refused: $form"; return 1; }
-    assert_layout fold-cover loose
+    assert_layout fold-cover allow-unknown-keys
   done
   # The continuation line is part of the other property's value, as Termux reads it.
   [[ $(props_model get "$PROPS" note) == *'extra-keys = [["ESC"]]'* ]]
@@ -800,7 +800,7 @@ FIXTURE
   for name in fold-cover fold-dex fold tablet; do
     profile apply "$name"
     [ "$status" -eq 0 ]
-    assert_layout "$name" loose
+    assert_layout "$name" allow-unknown-keys
     [ "$(props_model get "$PROPS" terminal-margin-horizontal)" = 6 ]
     [ "$(props_model get "$PROPS" note)" = "path\\" ]
   done
@@ -1306,7 +1306,7 @@ FIXTURE
   [ "$(props_model get "$PROPS" note)" = 'prefix# literalextra-keys=[["ESC"]]' ]
   profile apply tablet
   [ "$status" -eq 0 ]
-  assert_layout tablet loose
+  assert_layout tablet allow-unknown-keys
   profile reset
   [ "$status" -eq 0 ]
   [ "$(props_model get "$PROPS" note)" = 'prefix# literalextra-keys=[["ESC"]]' ]

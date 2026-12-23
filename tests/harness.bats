@@ -38,9 +38,9 @@ setup() {
   src=$SANDBOX/fake-prefix-bin
   mkdir -p "$src"
   for name in jq awk python3 mktemp \
-    ssh ssh-keygen sshd scp sftp mosh dbclient pkg apt apt-get dpkg dpkg-query \
+    ssh ssh-keygen sshd scp sftp mosh mosh-server dropbear dropbearkey dbclient pkg apt apt-get dpkg dpkg-query \
     chsh login su sudo am termux-clipboard-get termux-open termux-setup-storage \
-    herdr twingate uname timeout; do
+    herdr herdr-server twingate uname timeout; do
     : >"$src/$name"
   done
   link_system_tools "$src" "$SANDBOX/linked"
@@ -48,7 +48,7 @@ setup() {
   [ "$(readlink "$SANDBOX/linked/jq")" = "$src/jq" ]
 }
 
-@test "a removed Termux API or package fixture is not found instead of reaching a real command" {
+@test "a removed Termux API or package fixture is not found instead of reaching a real command (dpkg aside: Ubuntu ships it in /usr/bin)" {
   # dpkg is left out: Ubuntu ships /usr/bin/dpkg and the sandbox keeps /usr/bin.
   # On Termux the filtered tool directory excludes it (see link_system_tools).
   hide_fixture termux-clipboard-get termux-clipboard-set termux-share termux-storage-get termux-reload-settings pkg

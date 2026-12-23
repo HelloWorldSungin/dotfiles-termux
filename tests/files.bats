@@ -92,7 +92,7 @@ PYRESULT
   # parsed as an option
   printf 'rel' >"$HOME/src/rel.txt"
   ( cd "$RH" && "$FM" push "$HOME/src/rel.txt" '-dashdir' )
-  [ "$(cat "$RH/-dashdir/rel.txt")" = rel ]
+  [ "$(cat "$RH/-dashdir/rel.txt")" = rel ] || { echo "a relative destination with a leading dash was parsed as an option"; return 1; }
   no_tmp_left "$RH"
 }
 
@@ -133,7 +133,7 @@ PYRESULT
   [ "$status" -eq 1 ]
   [[ $output == *"pushing $HOME/a.txt failed"* ]]
   # the remote shell's own message passes through; dash and bash word it differently
-  [[ $output == *"cannot create"* || $output == *"No such file or directory"* ]]
+  [[ $output == *"cannot create"* || $output == *"No such file or directory"* ]] || { echo "neither dash's nor bash's own message passed through: $output"; return 1; }
   [ ! -e "$RH/nodir" ]
   no_tmp_left "$RH"
 }
@@ -643,7 +643,7 @@ PYRESULT
 
 # --- shot ----------------------------------------------------------------
 
-@test "shot: uploads the newest screenshot from either storage location" {
+@test "shot: uploads the newest screenshot across both storage folders and all formats, to the sub-second" {
   write_config "FM_UPLOAD_DIR=$UP"
   make_shot pictures old.png '2000-01-01 00:00'
   # Explicit mtimes define the newest-file contract across directories and

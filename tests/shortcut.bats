@@ -255,7 +255,7 @@ widget() {
     [[ $output == *"nothing was run"* ]]
   done
   [ ! -e "$SC" ]
-  [ "$(count_calls 'fm-port')" -eq 0 ]
+  [ "$(count_calls 'fm-port')" -eq 0 ] || { echo "a shortcut fell through to an fm-port on PATH"; return 1; }
   [ "$(ssh_calls)" -eq 0 ]
 }
 
