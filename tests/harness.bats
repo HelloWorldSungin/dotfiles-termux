@@ -82,6 +82,29 @@ setup() {
   refute no_signal_attempted
 }
 
+@test "the fake ssh, which runs file commands on this machine, refuses paths outside the sandbox" {
+  write_config
+  : >"$BATS_TEST_TMPDIR/outside"
+  run "$FM" pull "$BATS_TEST_TMPDIR/outside" "$HOME"
+  [ "$status" -ne 0 ]
+  [[ $output == *"outside the sandbox: '$BATS_TEST_TMPDIR/outside"* ]]
+  : >"$HOME/up"
+  run "$FM" push "$HOME/up" "$BATS_TEST_TMPDIR"
+  [ "$status" -ne 0 ]
+  [ ! -e "$BATS_TEST_TMPDIR/up" ]
+  mkdir "$SANDBOX/in"
+  cd "$SANDBOX/in"
+  for path in ../../outside "$SANDBOX/../outside"; do
+    run "$FM" pull "$path" "$HOME"
+    [ "$status" -ne 0 ]
+    [[ $output == *"outside the sandbox:"*"a path through .."* ]]
+  done
+  cd "$BATS_TEST_TMPDIR"
+  run "$FM" pull outside "$HOME"
+  [ "$status" -ne 0 ]
+  [ ! -e "$HOME/outside" ]
+}
+
 @test "fake uname reports the faked platform, never the host's" {
   unset FAKE_ANDROID
   [ "$(uname -o)" = GNU/Linux ]

@@ -17,8 +17,16 @@ setup() {
   cut_off_caller_git_settings
   R=$BATS_TEST_TMPDIR/repo
   git init -q "$R"
+  only_test_repository
   commit "chore: base"
   BASE=$(git -C "$R" rev-parse HEAD)
+}
+
+only_test_repository() {
+  [ "$(git -C "$R" rev-parse --absolute-git-dir)" = "$(cd "$R" && pwd -P)/.git" ] || {
+    echo "git would commit to the caller's repository, not the test's" >&2
+    return 1
+  }
 }
 
 commit() {
@@ -161,4 +169,16 @@ run_check() {
   run bash -c 'cd "$1" && make check-trailers RANGE='\''x"; touch injected; echo "'\'' ' _ "$R"
   [ "$status" -ne 0 ]
   [ ! -e "$R/injected" ]
+}
+
+@test "a caller's exported GIT_DIR, as in a git hook, never receives the test commits" {
+  other=$BATS_TEST_TMPDIR/caller.git
+  git init -q --bare "$other"
+  export GIT_DIR=$other
+  run only_test_repository
+  [ "$status" -eq 1 ]
+  rm -rf "$BATS_TEST_TMPDIR/repo"
+  setup
+  [ "$(git -C "$R" log --format=%s)" = "chore: base" ]
+  [ -z "$(git --git-dir="$other" rev-list --all)" ]
 }

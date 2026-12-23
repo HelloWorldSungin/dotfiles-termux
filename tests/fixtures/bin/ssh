@@ -168,11 +168,30 @@ if [ "$has_f" = 1 ] || [ "$has_N" = 1 ]; then
   esac
 fi
 
+refuse_outside_sandbox() {
+  sandbox=${FAKE_STATE%/state}
+  command -v grep >/dev/null || { echo "fake ssh: cannot check paths without grep" >&2; exit 98; }
+  outside=$(printf '%s\n' "$remote" | grep -o "'/[^']*" | grep -vF "'$sandbox/") || outside=
+  case $remote in
+    *"'../"* | *"/../"* | *"/..'"* | *"'..'"*) outside="$outside a path through .." ;;
+  esac
+  case $remote in
+    "cat '/"* | *"mktemp '/"*) ;;
+    *) case $PWD/ in "$sandbox"/*) ;; *) outside="$outside a relative path in $PWD" ;; esac ;;
+  esac
+  [ -z "$outside" ] || {
+    echo "UNEXPECTED path outside the sandbox: $outside" >>"$FAKE_LOG"
+    echo "fake ssh: refused, the fake would run this file command on this machine outside the sandbox: $outside" >&2
+    exit 98
+  }
+}
+
 session=${FAKE_SESSION:-work}
 instance_id=${FAKE_INSTANCE_ID:-0123456789abcdef0123456789abcdef}
 # shellcheck disable=SC2088 # the tilde is a literal part of the remote command
 case $remote in
   "command -v python3 "* | "cat '"*)
+    refuse_outside_sandbox
     case ${FAKE_FILE_MODE:-exec} in
       255) exit 255 ;;
       10) exit 10 ;;
