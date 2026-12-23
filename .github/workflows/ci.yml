@@ -31,14 +31,15 @@ jobs:
           PUSH_AFTER: ${{ github.sha }}
         run: |
           if [ -n "$PR_BASE" ]; then
-            range="$PR_BASE..$PR_HEAD"
+            base=$PR_BASE head=$PR_HEAD
           elif git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
-            range="$PUSH_BEFORE..$PUSH_AFTER"
+            base=$PUSH_BEFORE head=$PUSH_AFTER
           else
             echo "previous push tip $PUSH_BEFORE is unavailable, as after a force push; scanning only the new tip would miss earlier incoming commits" >&2
             exit 1
           fi
-          make check-trailers RANGE="$range"
+          git show "$base:scripts/check-no-ai-coauthor" > "$RUNNER_TEMP/check-no-ai-coauthor"
+          sh "$RUNNER_TEMP/check-no-ai-coauthor" "$base..$head"
       - name: No new comments or long docstrings
         if: ${{ !cancelled() && steps.tools.conclusion == 'success' }}
         env:
