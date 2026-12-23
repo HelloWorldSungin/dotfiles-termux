@@ -1,10 +1,5 @@
 #!/usr/bin/env bats
 
-# fm profile: explicit Termux presets. Every test runs the real bin/fm and
-# bootstrap.sh as subprocesses against a sandbox HOME and fake Termux commands;
-# rendered files are read back through the Termux settings model in
-# tests/termux_props.py. Nothing here proves how a real Fold or tablet behaves.
-
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 # shellcheck disable=SC2016 # literal property text is deliberately unexpanded
 load helpers
@@ -33,7 +28,6 @@ teardown() {
 }
 
 profile() { run "$FM" profile "$@"; }
-# pline "SUBCOMMAND WORDS": the same with the words split, for table-driven tests.
 pline() {
   # shellcheck disable=SC2086 # deliberate word split
   run "$FM" profile $1
@@ -43,9 +37,6 @@ reloads() { count_calls '^termux-reload-settings$'; }
 block_count() { grep -c -x -F '# >>> dotfiles-termux >>>' "$PROPS" || true; }
 sum_of() { cksum <"$1"; }
 
-# assert_layout NAME [loose]: the file configures exactly NAME's keys, as the
-# model reads it. Unknown properties are rejected unless "loose" (user files may
-# hold anything Termux ignores).
 assert_layout() {
   if [ "${2:-}" = allow-unknown-keys ]; then run props_model layout "$PROPS"; else run props_model --strict layout "$PROPS"; fi
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
@@ -58,8 +49,6 @@ assert_layout() {
     *) return 1 ;;
   esac
 }
-
-# --- listing, preview, usage --------------------------------------------
 
 @test "list names every preset; show prints the exact block without writing anything" {
   profile list
@@ -120,8 +109,6 @@ assert_layout() {
   [[ $output == *"state: absent"* ]]
 }
 
-# --- what each preset configures ----------------------------------------
-
 @test "each preset renders the layout it documents, through the Termux settings model" {
   for name in fold-cover fold-dex fold tablet; do
     rm -rf "$HOME/.termux"
@@ -152,10 +139,6 @@ assert_layout() {
     rm -rf "$HOME/.termux"
     profile apply "$name"
     [ "$status" -eq 0 ]
-    # CTRL stays one plain key (the model rejects a second one), no macro can
-    # synthesize a key combination, and only extra-keys layout and the
-    # soft-keyboard startup option are set: no shortcut, back-key, volume-key,
-    # char-input or Ctrl+Space setting can reinterpret the control keys.
     run props_model --strict layout "$PROPS"
     [ "$status" -eq 0 ]
     [[ $output == *CTRL* && $output == *ALT* && $output != *MACRO* ]]
@@ -190,8 +173,6 @@ PROBE
   [[ $output == *preserved* ]]
 }
 
-# --- preservation, reselection and reversal -----------------------------
-
 @test "apply keeps every unmanaged byte, reselection swaps only the block, reset restores the file" {
   mkdir -p "$HOME/.termux"
   printf 'bell-character=ignore\r\n# café ✓ my comment\n\nextra-keys-text-all-caps = true\nterminal-margin-horizontal : 6\n' >"$PROPS"
@@ -207,7 +188,6 @@ PROBE
     [ "$(props_model get "$PROPS" terminal-margin-horizontal)" = 6 ]
     [ "$(props_model get "$PROPS" extra-keys-text-all-caps)" = true ]
   done
-  # The first change saved the original once; later changes never rewrote it.
   cmp "$PROPS.dotfiles-termux.bak" "$SANDBOX/original"
   profile reset
   [ "$status" -eq 0 ]
@@ -293,8 +273,6 @@ PROBE
   [ "$(reloads)" -eq 0 ]
 }
 
-# --- drift: edits inside the block --------------------------------------
-
 @test "a hand edit inside the block is never discarded by apply or reset" {
   profile apply fold-dex
   [ "$status" -eq 0 ]
@@ -311,12 +289,10 @@ PROBE
   [ "$status" -eq 7 ]
   [[ $output == *"profile: fold-dex"* && $output == *"state: edited"* ]]
   [ "$(reloads)" -eq 0 ]
-  # bootstrap leaves a chosen profile alone even when it was edited.
   boot
   [ "$status" -eq 0 ]
   [[ $output == *"not the intact bootstrap layout"* ]]
   [ "$(cksum <"$PROPS")" = "$edited" ]
-  # Deleting the block by hand is the way out.
   python3 - "$PROPS" <<'PY'
 import sys
 path = sys.argv[1]
@@ -366,7 +342,6 @@ PY
   profile reset
   [ "$status" -eq 0 ]
   [ ! -s "$PROPS" ]
-  # A modified default block (edited, or written by another checkout) is not ours to replace.
   cp "$SANDBOX/bootstrap-block" "$PROPS"
   sed -i "s/'ESC'/'ESC','F1'/" "$PROPS"
   cp "$PROPS" "$SANDBOX/modified"
@@ -396,8 +371,6 @@ PY
   [[ $output == *"state: intact"* ]]
   [ "$(reloads)" -eq 1 ]
 }
-
-# --- unmanaged settings win ---------------------------------------------
 
 @test "an unmanaged setting of an option the preset sets refuses the whole apply" {
   forms=(
@@ -448,7 +421,6 @@ PY
     [ "$status" -eq 0 ] || { echo "refused: $form"; return 1; }
     assert_layout fold-cover allow-unknown-keys
   done
-  # The continuation line is part of the other property's value, as Termux reads it.
   [[ $(props_model get "$PROPS" note) == *'extra-keys = [["ESC"]]'* ]]
 }
 
@@ -474,17 +446,13 @@ PY
   profile apply tablet
   [ "$status" -eq 7 ]
   cmp "$PROPS" "$SANDBOX/before"
-  # The user's later line is what the model, like Termux, reads: ours never overrides it.
   [ "$(props_model get "$PROPS" extra-keys)" = '[["ESC"]]' ]
-  # A conflict on an option the block does not set is no obstacle to reselection.
   : >"$PROPS"
   profile apply fold-dex
   printf 'hide-soft-keyboard-on-startup = false\n' >>"$PROPS"
   profile apply fold-cover
   [ "$status" -eq 0 ]
 }
-
-# --- unsafe targets ------------------------------------------------------
 
 @test "symlinked, non-regular, and damaged targets are refused without changes" {
   mkdir -p "$HOME/.termux"
@@ -536,7 +504,6 @@ PY
   [[ $output == *"would hide"* && $output == *".config/termux/termux.properties"* ]]
   [ ! -e "$HOME/.termux/termux.properties" ]
   [ "$(cat "$HOME/.config/termux/termux.properties")" = 'bell-character=ignore' ]
-  # Once a primary file exists Termux reads it, so a profile can be applied to it.
   mkdir -p "$HOME/.termux"
   : >"$PROPS"
   profile apply tablet
@@ -564,8 +531,6 @@ PY
   [[ $output == *"termux-reload-settings failed"* ]]
   assert_layout tablet
 }
-
-# --- paths, identity, bootstrap ------------------------------------------
 
 @test "a HOME with spaces, quotes and Unicode works end to end" {
   export HOME="$SANDBOX/ho me ✓ 'q' \$x"
@@ -621,7 +586,6 @@ PY
   done
   [ "$(reloads)" -eq 0 ]
   [ "$(block_count)" -eq 1 ]
-  # Reset hands the file back to bootstrap, which then restores its default block.
   profile reset
   [ "$status" -eq 0 ]
   boot
@@ -643,8 +607,6 @@ PY
 }
 
 @test "standalone CR boundaries refuse status and all mutations with exact bytes preserved" {
-  # Oracle: java.util.Properties.load(Reader) defines CR, LF and CRLF as
-  # natural-line terminators. A comment cannot hide the next CR-delimited key.
   # https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Properties.html#load(java.io.Reader)
   mkdir -p "$HOME/.termux"
   for owned in no yes; do
@@ -657,7 +619,6 @@ PY
         fi
         if [ "$key" = extra-keys ]; then value='[["ESC"]]'; else value=false; fi
         printf '# preferences\r%s=%s%b' "$key" "$value" "$ending" >>"$PROPS"
-        # The independent consumer model must see the user's actual setting.
         [ "$(props_model get "$PROPS" "$key")" = "$value" ]
         rm -f "$PROPS.dotfiles-termux.bak"
         cp "$PROPS" "$SANDBOX/before"
@@ -716,7 +677,6 @@ PY
     [ "$status" -eq 0 ]
     [[ $output == *"state: absent"* ]]
   else
-    # No usable /tmp (Android): the /tmp fallback must refuse, never guess.
     [ "$status" -eq 1 ]
     [[ $output == *"cannot create a temporary directory"* ]]
   fi

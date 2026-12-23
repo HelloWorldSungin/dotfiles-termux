@@ -1,10 +1,5 @@
 #!/usr/bin/env bats
 
-# Files and photos slice: push, pull, pick, share, shot. Every test runs
-# against the fake ssh (which executes the remote command string against
-# sandbox paths) and fake Termux:API commands. Nothing here touches a real
-# host, the Android picker, the share sheet, or device storage.
-
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 # shellcheck disable=SC2016 # hostile and literal test strings are deliberately unexpanded
 load helpers
@@ -17,12 +12,9 @@ setup() {
 }
 
 no_tmp_left() {
-  # no hidden fm temp files anywhere under the given directory
   [ -z "$(find "$1" \( -name '.fm-*' -o -name 'fm-pick-*' -o -name 'fm-share-*' \) 2>/dev/null)" ]
 }
 
-# make_shot STORAGE NAME [DATE]: create a screenshot file with content
-# "shot NAME" and an optional explicit mtime.
 make_shot() {
   d=$HOME/storage/$1/Screenshots
   mkdir -p "$d"
@@ -50,8 +42,6 @@ elif sys.argv[2] != "cancel":
 PYRESULT
 }
 
-# --- push ----------------------------------------------------------------
-
 @test "push: one file with spaces, unicode and quotes lands byte-exact over the dedicated route" {
   write_config
   name=$'caf\xc3\xa9 photo \xe2\x9c\x93.txt'
@@ -60,9 +50,7 @@ PYRESULT
   [ "$status" -eq 0 ]
   [[ $output == *"pushed $UP/$name"* ]]
   cmp "$HOME/$name" "$UP/$name"
-  # source untouched
   [ "$(home_listing | grep -Fc "$name")" -ge 1 ]
-  # the route flags are the same dedicated ones status uses
   line=$(grep -m1 '^ssh' "$FAKE_LOG")
   [[ $line == *'|-F|none|'* && $line == *'|--|ct|'* ]]
   [[ $line == *'|-l|device|'* && $line == *"|-i|$HOME/.ssh/device-key|"* ]]
@@ -88,8 +76,6 @@ PYRESULT
     cmp "$HOME/src/$f" "$UP/$f"
   done
   [ ! -e "$SANDBOX/pwned" ] && [ ! -e "$RH/pwned" ] && [ ! -e "$HOME/src/pwned" ]
-  # a relative destination directory with a leading dash is prefixed, not
-  # parsed as an option
   printf 'rel' >"$HOME/src/rel.txt"
   ( cd "$RH" && "$FM" push "$HOME/src/rel.txt" '-dashdir' )
   [ "$(cat "$RH/-dashdir/rel.txt")" = rel ] || { echo "a relative destination with a leading dash was parsed as an option"; return 1; }
@@ -132,7 +118,6 @@ PYRESULT
   run "$FM" push "$HOME/a.txt" "$RH/nodir"
   [ "$status" -eq 1 ]
   [[ $output == *"pushing $HOME/a.txt failed"* ]]
-  # the remote shell's own message passes through; dash and bash word it differently
   [[ $output == *"cannot create"* || $output == *"No such file or directory"* ]] || { echo "neither dash's nor bash's own message passed through: $output"; return 1; }
   [ ! -e "$RH/nodir" ]
   no_tmp_left "$RH"
@@ -253,10 +238,6 @@ PYRESULT
   no_tmp_left "$UP"
 }
 
-# --- push --recent-download ---------------------------------------------
-
-# make_download NAME AGE_MINUTES: a file in ~/storage/downloads with content
-# "dl NAME", modified AGE_MINUTES ago.
 make_download() {
   mkdir -p "$HOME/storage/downloads"
   printf 'dl %s' "$1" >"$HOME/storage/downloads/$1"
@@ -292,7 +273,6 @@ make_download() {
   [ "$(printf '%s\n' "$output" | grep -c '^pushed ')" -eq 2 ]
   [ -e "$dest/c.txt" ] && [ -e "$dest/b.txt" ] && [ ! -e "$dest/a.txt" ]
   [ "$(find "$dest" -type f | wc -l)" -eq 2 ]
-  # more than available: pushes what exists and says so; collisions are exit 7
   run "$FM" push --recent-download --count=5 "$dest"
   [ "$status" -eq 7 ]
   [[ $output == *"only 3 recent download(s) found"* ]]
@@ -310,7 +290,6 @@ make_download() {
     run "$FM" push $args
     [ "$status" -eq 2 ]
   done
-  # no DEST_DIR and no FM_UPLOAD_DIR
   run "$FM" push --recent-download
   [ "$status" -eq 2 ]
   [[ $output == *"FM_UPLOAD_DIR is unset"* ]]
@@ -324,8 +303,6 @@ make_download() {
   [[ $output == *"no downloads found"* ]]
   [ "$(count_calls '^ssh')" -eq 0 ]
 }
-
-# --- pull ----------------------------------------------------------------
 
 @test "pull: binary and unicode content lands byte-exact with mode 644 and no leftovers" {
   write_config
@@ -348,10 +325,8 @@ make_download() {
   dl=$HOME/storage/downloads/termux-download
   [[ $output == *"pulled $UP/f.txt -> $dl/f.txt"* ]]
   [ "$(cat "$dl/f.txt")" = x ]
-  # the current directory is no longer the default
   ( cd "$HOME/dest" && "$FM" pull "$UP/f.txt" ) || [ "$?" -eq 7 ]
   [ ! -e "$HOME/dest/f.txt" ]
-  # pulling the same thing again collides, never overwrites
   run "$FM" pull "$UP/f.txt"
   [ "$status" -eq 7 ]
   no_tmp_left "$dl"
@@ -389,7 +364,7 @@ make_download() {
   run "$FM" pull "$UP/" "$HOME/x"
   [ "$status" -eq 2 ]
   run "$FM" pull "$UP" "$HOME/x"
-  [ "$status" -eq 1 ] # cat of a directory fails remotely
+  [ "$status" -eq 1 ]
   [ ! -e "$HOME/x" ]
 }
 
@@ -436,8 +411,6 @@ make_download() {
   ( cd "$RH" && "$FM" pull '-dd/-r.txt' "$HOME/r.txt" )
   [ "$(cat "$HOME/r.txt")" = relremote ]
 }
-
-# --- pick ----------------------------------------------------------------
 
 @test "pick save: delayed StorageGetAPI selection survives CLI exit without automatic upload" {
   run "$FM" pick save "$HOME/chosen name.jpg"
@@ -531,8 +504,6 @@ PYRESULT
   [ -z "$(find "$HOME" -name 'fm-pick-*')" ]
   [ "$(count_calls '^ssh')" -eq 0 ]
 }
-
-# --- share ---------------------------------------------------------------
 
 @test "share: ShareAPI delayed recipient gets original JPEG filename, MIME and bytes after CLI exit" {
   write_config
@@ -641,13 +612,9 @@ PYRESULT
   cmp "$UP/photo.png" "$HOME/-retained/photo.png"
 }
 
-# --- shot ----------------------------------------------------------------
-
 @test "shot: uploads the newest screenshot across both storage folders and all formats, to the sub-second" {
   write_config "FM_UPLOAD_DIR=$UP"
   make_shot pictures old.png '2000-01-01 00:00'
-  # Explicit mtimes define the newest-file contract across directories and
-  # formats, rejecting first-directory-only scans and second-level rounding.
   make_shot pictures newest.png '2020-01-01 00:00:00.100'
   make_shot pictures $'caf\xc3\xa9 shot.png' '2010-01-01 00:00'
   make_shot dcim older.JPG '2020-01-01 00:00:00.050'
@@ -763,8 +730,6 @@ PYRESULT
   run "$FM" shot a b
   [ "$status" -eq 2 ]
 }
-
-# --- shared config surface ----------------------------------------------
 
 @test "file commands do not require FM_SESSION" {
   cfg=$SANDBOX/nosession.conf

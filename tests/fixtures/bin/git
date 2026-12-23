@@ -1,6 +1,4 @@
 #!/bin/sh
-# Fake git for bootstrap --dev: records the call; clone makes a tiny bats-core
-# checkout whose install.sh installs a stub "Bats 1.10.0". No network.
 echo "git $*" >>"${FAKE_LOG:?}"
 while [ "${1:-}" = -c ]; do shift 2; done
 case ${1:-} in

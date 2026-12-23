@@ -1,9 +1,5 @@
 #!/usr/bin/env bats
 
-# fm note: dictated or typed notes saved locally, optionally uploaded. Runs
-# against the fake speech recognizer and the fake ssh (which executes the
-# remote command against sandbox paths). No microphone, Android API or host.
-
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 load helpers
 
@@ -20,7 +16,6 @@ speak() { printf '%s' "$1" >"$FAKE_STATE/speech"; }
 note_files() { find "$NOTES" -type f 2>/dev/null | LC_ALL=C sort; }
 saved_path() { printf '%s\n' "$output" | sed -n 's/^saved //p'; }
 
-# fixed_clock: make fm's `date` print one fixed stamp so names are predictable.
 fixed_clock() {
   printf '#!/bin/sh\necho 20260102-030405\n' >"$FIXTURES/date"
   chmod +x "$FIXTURES/date"

@@ -1,11 +1,3 @@
-# Attach tests: exact-instance attachment through the dedicated SSH route.
-#
-# Everything here runs against fakes (tests/fixtures/bin/ssh). The "herdr" on
-# the other side is scripted through FAKE_LIST_SCRIPT / FAKE_ATTACH_SCRIPT and
-# never a real binary; the fake exits 98 on any remote command fm is not
-# allowed to send. Cases needing a terminal run fm under `script` so stdin and
-# stdout are a PTY, like a real interactive session. Passing proves the CLI
-# paths only: no Android, SSH, Twingate or native Herdr behavior (NOT RUN).
 
 load helpers
 
@@ -14,15 +6,12 @@ setup() {
   write_config
 }
 
-# Run fm attach with a PTY (stdin and stdout are the pseudo-terminal).
 attach_with_pty() {
   command -v script >/dev/null || skip "script not installed"
   run script -q -e -c "${1:-$FM attach}" /dev/null
   [ -z "$(ls -A "$TMPDIR")" ]
 }
 
-# The single ssh call log line of an attach run, verified to be the exact
-# two-phase shape: read-only discovery, then the one allowed attach command.
 attach_calls_ok() {
   [ "$(count_calls '^ssh[|]')" -eq 2 ] || { echo "expected 2 ssh calls, got:"; calls; return 1; }
   list_line=$(grep -n 'session|list|--json' "$FAKE_LOG" | cut -d: -f1)
@@ -47,7 +36,6 @@ attach_calls_ok() {
   [ "$status" -eq 0 ]
   attach_calls_ok
   line=$(grep 'attach-existing' "$FAKE_LOG")
-  # The attach call: forced remote PTY, same dedicated route, exact words.
   [[ $line == *'|-tt|'* ]]
   [[ $line != *'|-T|'* ]]
   [[ $line == *'|-F|none|'* && $line == *'|HostName=ct110.twingate.test|'* ]]
@@ -55,7 +43,6 @@ attach_calls_ok() {
   [[ $line == *'|IdentitiesOnly=yes|'* && $line == *'|IdentityAgent=none|'* ]]
   [[ $line == *'|ClearAllForwardings=yes|'* ]]
   [[ $line == *'|--|ct|herdr|attach-existing|--session|work|--instance-id|0123456789abcdef0123456789abcdef' ]]
-  # Discovery stays read-only and terminal-less.
   dline=$(grep 'session|list' "$FAKE_LOG")
   [[ $dline == *'|-T|'* ]]
   [[ $dline == *'herdr|session|list|--json'* ]]
@@ -112,14 +99,6 @@ attach_calls_ok() {
   done
 }
 
-# Discovery answers that are not a complete, unambiguous Herdr session list.
-# The oracle is the native schema (SessionInfo in Herdr's src/session.rs and
-# `herdr session list --json`, read-only at the approved source commit): one
-# JSON document, {"sessions":[{name,default,running,[connection_error],
-# socket_path,session_dir,[instance_id]}]}, one entry per session name, and an
-# instance_id of exactly 32 lowercase hex characters. Each of these used to be
-# accepted by whitespace-stripping and fragment matching; all must now refuse
-# before any attach command can be sent.
 @test "malformed discovery documents are refused before any attach call" {
   for mode in id_valid_if_space_stripped id_newline id_truncated id_dup_stopped id_dupkey id_dup_sessions id_dup_sessions_nonempty id_dup_container id_missing_socket_path id_wrongtype_socket_path id_missing_session_dir id_wrongtype_session_dir id_wrongtype_connection_error id_neighbor_wrongtype id_trailing id_wrongtype id_malformed garbage empty; do
     reset_fakes
@@ -237,8 +216,6 @@ PY
   [ ! -s "$FAKE_LOG" ]
 }
 
-# Local route misconfiguration is a configuration error (exit 2), never a
-# remote query failure, and nothing is sent: no discovery, no attach.
 @test "a missing device key is a configuration error before any SSH call" {
   rm "$HOME/.ssh/device-key"
   FAKE_LIST_SCRIPT=id attach_with_pty
@@ -276,10 +253,6 @@ PY
 }
 
 @test "native exit statuses map onto the fm contract" {
-  # native -> fm: 0 detach -> 0; 3 target unavailable -> 3; 4 instance
-  # mismatch -> 3 (remote precondition: the expected instance is not there);
-  # 5 unsupported server -> 6; 6 handshake -> 1; 1 loss while attached -> 1;
-  # 2 usage -> 2; 255 ssh transport -> 4.
   for spec in 'detach:0' 'unavailable:3' 'mismatch:3' 'unsupported:6' 'handshake:1' 'loss:1' 'usage:2' 'fail255:4'; do
     mode=${spec%%:*}
     want=${spec##*:}
@@ -311,7 +284,6 @@ PY
   [[ $output == *"not the instance fm read a moment ago"* ]]
   [[ $output == *"did not attach"* ]]
   attach_calls_ok
-  # No second attach attempt and no other attach or launch shape, ever.
   [ "$(count_calls 'attach-existing')" -eq 1 ]
   refute grep -q '[|]ct[|]herdr$' "$FAKE_LOG"
   refute grep -q '[|]ct[|]herdr[|]session[|]attach' "$FAKE_LOG"

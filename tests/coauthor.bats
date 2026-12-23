@@ -1,12 +1,5 @@
 #!/usr/bin/env bats
 
-# Intent: "Never add an AI agent as a commit co-author" (standing direction),
-# enforced on new commits only by scripts/check-no-ai-coauthor. Each test builds
-# a throwaway git repository, so no real history is read or rewritten.
-
-# The shared sandbox hides git, which this test needs. Instead every git call,
-# the checker's included, runs with the caller's repository, config, hooks and
-# signing settings cut off.
 # shellcheck disable=SC2016 # a literal dollar sign in a revision is the point of one test
 REPO=$(cd "$BATS_TEST_DIRNAME/.." && pwd -P)
 
@@ -28,12 +21,10 @@ setup() {
   BASE=$(git -C "$R" rev-parse HEAD)
 }
 
-# commit MESSAGE: add an empty commit with the given full message.
 commit() {
   git -C "$R" commit -q --allow-empty -m "$1"
 }
 
-# run_check RANGE: the checker under the shell this bats pass selects.
 run_check() {
   (cd "$R" && "${FM_TEST_SH:-sh}" "$REPO/scripts/check-no-ai-coauthor" "$1")
 }

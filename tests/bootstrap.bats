@@ -10,11 +10,9 @@ setup() {
   BOOT=$REPO/bootstrap.sh
 }
 
-# Run bootstrap the way a user does: `sh bootstrap.sh`.
 boot() { run bootstrap_entry "$BOOT" "$@"; }
 
 snapshot() {
-  # Path, mode and content fingerprint of everything bootstrap may touch.
   (cd "$HOME" && find . -type f -o -type l | sort | while read -r f; do
     printf '%s %s %s\n' "$f" "$(stat -c %a "$f")" "$(cksum <"$f")"
   done)
@@ -52,10 +50,7 @@ else:
 PY
 }
 
-# --- refusal outside Termux (before any effect) -----------------------------
-
 @test "refuses on a non-Termux Linux host, even with a Termux-shaped PREFIX, with no effects" {
-  # Termux-shaped PREFIX alone is not enough: uname must say Android.
   export PREFIX=$SANDBOX/data/data/com.termux/files/usr
   mkdir -p "$PREFIX/bin"
   boot
@@ -98,8 +93,6 @@ PY
   [ -z "$(home_listing)" ]
 }
 
-# --- dry run -----------------------------------------------------------------
-
 @test "--dry-run reports the plan and changes nothing" {
   make_termux
   boot --dry-run
@@ -117,8 +110,6 @@ PY
   [ -z "$(home_listing)" ]
   [ -z "$(ls -A "$TMPDIR")" ]
 }
-
-# --- fresh run -----------------------------------------------------------------
 
 @test "fresh run installs missing packages, sets zsh, writes managed blocks and the fm config" {
   make_termux
@@ -139,7 +130,6 @@ PY
   [ "$(stat -c %a "$HOME/.config/fm/config")" = 600 ]
   [ "$(stat -c %a "$HOME/.config/fm")" = 700 ]
   [[ $output == *"Manual steps"* && $output == *"does not"*"generate keys"* ]]
-  # No stray shell errors in the output, and every progress line is prefixed.
   [[ $output != *"No such file"* && $output != *"cannot open"* && $output != *"not found"* ]]
   refute grep -v -E '^(bootstrap: |$|Manual steps|  )' <<<"$output"
   [ -z "$(ls -A "$TMPDIR")" ]
@@ -202,8 +192,6 @@ echo "herdr $*" >>"$FAKE_LOG"'
   [ "$(wc -l <"$FAKE_STATE/python.calls")" -eq 1 ]
 }
 
-# Oracle: setup requires the Termux-owned python package AND a working Python 3
-# executable. A preexisting executable alone must not bypass package selection.
 @test "only Python missing installs python, then verifies it" {
   make_termux
   export FAKE_PREINSTALLED="zsh openssh termux-api jq"
@@ -371,8 +359,6 @@ echo "herdr $*" >>"$FAKE_LOG"'
   [ "$(readlink "$HOME/.termux/shell")" = "$PREFIX/bin/zsh" ]
 }
 
-# --- idempotence ------------------------------------------------------------------
-
 @test "a second run changes nothing and calls nothing mutating" {
   make_termux
   boot
@@ -395,11 +381,9 @@ echo "herdr $*" >>"$FAKE_LOG"'
   [ "$(grep -c -x '# >>> dotfiles-termux >>>' "$HOME/.termux/termux.properties")" -eq 1 ]
 }
 
-# --- preserving user files ---------------------------------------------------------
-
 @test "existing ~/.zshrc content is kept, backed up once, and the block appended" {
   make_termux
-  printf 'export KEEP=1\nalias ll="ls -l"' >"$HOME/.zshrc" # no trailing newline
+  printf 'export KEEP=1\nalias ll="ls -l"' >"$HOME/.zshrc"
   boot
   [ "$status" -eq 0 ]
   head -2 "$HOME/.zshrc" | grep -q 'export KEEP=1'
@@ -452,7 +436,6 @@ RC
   [[ $output == *"is a symlink; leaving it alone"* ]]
   [ -L "$HOME/.zshrc" ]
   [ "$(cat "$SANDBOX/real.zshrc")" = "managed elsewhere" ]
-  # the rest of bootstrap still ran
   grep -q '^extra-keys' "$HOME/.termux/termux.properties"
 }
 
@@ -571,8 +554,6 @@ RC
   [ ! -e "$HOME/.config" ]
 }
 
-# --- paths --------------------------------------------------------------------------
-
 @test "a checkout path with spaces and quotes is written safely into ~/.zshrc" {
   make_termux
   odd="$SANDBOX/it's a \"repo\" \$HOME"
@@ -580,7 +561,6 @@ RC
   cp -r "$REPO/bootstrap.sh" "$REPO/config" "$REPO/lib" "$odd/"
   run bootstrap_entry "$odd/bootstrap.sh"
   [ "$status" -eq 0 ]
-  # The export line must round-trip the exact path through a POSIX shell.
   grep '^export DOTFILES_TERMUX_DIR=' "$HOME/.zshrc" >"$SANDBOX/export.sh"
   out=$(sh -c '. "$1"; printf %s "$DOTFILES_TERMUX_DIR"' sh "$SANDBOX/export.sh")
   [ "$out" = "$odd" ]
@@ -605,8 +585,6 @@ RC
   [ ! -s "$FAKE_LOG" ]
   [ -z "$(home_listing)" ]
 }
-
-# --- the installed zsh config -----------------------------------------------------------
 
 @test "the generated ~/.zshrc puts fm on PATH under zsh, once" {
   [ -n "$ZSH_BIN" ] || skip "zsh not installed"
@@ -841,8 +819,6 @@ PY
   done
 }
 
-# --- --dev: check tools --------------------------------------------------------
-
 BATS_PIN=f7defb94362f2053a3e73d13086a167448ea9133
 
 @test "without --dev no check tools are installed and git is never called" {
@@ -921,12 +897,8 @@ BATS_PIN=f7defb94362f2053a3e73d13086a167448ea9133
   [ -z "$(home_listing)" ]
 }
 
-# --- --herdr: Herdr client and prompt -------------------------------------------
-
 HERDR_PIN=17d7536f2da50859523680ef279dffcac8e4a235f4e46fe8da6c2ec44141897c
 
-# A private checkout whose herdr pin is the fake payload's checksum, so the
-# real download/verify/install path runs against the fake curl.
 checkout_pinned_to_fake_herdr() {
   make_root "$SANDBOX/checkout"
   sum=$(printf '%s\n' "${FAKE_CURL_PAYLOAD:-fake herdr binary}" | sha256sum | cut -d' ' -f1)
@@ -1063,8 +1035,6 @@ checkout_pinned_to_fake_herdr() {
   [ -x "$HOME/.local/bin/bats" ] && [ -x "$HOME/.local/bin/herdr" ]
 }
 
-# --- the installed zsh config: ~/.local/bin and starship ---------------------------
-
 @test "the zsh config adds ~/.local/bin only when it exists, after fm" {
   [ -n "$ZSH_BIN" ] || skip "zsh not installed"
   make_termux
@@ -1129,14 +1099,10 @@ PROBE
   [[ $output == *preserved* ]]
 }
 
-# --- --claude: Claude Code through claude-code-termux --------------------------
-
 CLAUDE_DEB_PIN=2ec95c145da5c193c7d41d8021e1f808c98e30f848859ade6818c1335a3a0945
 CLAUDE_INSTALL_PIN=fe31165565ec0c0bfefdbc2ac3503056cab570c282f74eefc4a3f70f32b858e9
 CLAUDE_DEB_URL=https://github.com/gtbuchanan/claude-code-termux/releases/download/v2026.11.104/claude-code-termux_2026.11.104_aarch64.deb
 
-# A private checkout whose claude pins are the fake payloads' checksums, so the
-# real download/verify/install path runs against the fake curl.
 checkout_pinned_to_fake_claude() {
   make_root "$SANDBOX/checkout"
   deb_sum=$(printf '%s\n' "${FAKE_CURL_DEB_PAYLOAD:-fake claude deb}" | sha256sum | cut -d' ' -f1)

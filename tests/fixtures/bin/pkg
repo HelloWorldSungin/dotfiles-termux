@@ -1,5 +1,4 @@
 #!/bin/sh
-# Fake Termux pkg: records the call and marks packages installed. No network.
 echo "pkg $*" >>"${FAKE_LOG:?}"
 [ "${FAKE_PKG_FAIL:-}" != 1 ] || exit 1
 [ "$#" -ge 3 ] && [ "$1" = install ] && [ "$2" = -y ] || exit 99

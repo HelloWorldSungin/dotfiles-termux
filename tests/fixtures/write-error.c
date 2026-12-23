@@ -9,9 +9,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* Fail writes to an fm staging file (".fm-*" under FAKE_WRITE_ROOT) once three
- * bytes are in, with ENOSPC or, for FAKE_WRITE_ERROR=quota, EDQUOT. Returns -1
- * with errno set to refuse, otherwise the byte count the caller may write. */
 static ssize_t staging_limit(int fd, size_t count) {
     const char *root = getenv("FAKE_WRITE_ROOT");
     char descriptor[64], path[PATH_MAX];
@@ -46,7 +43,6 @@ ssize_t write(int fd, const void *buffer, size_t count) {
     return native(fd, buffer, (size_t)allowed);
 }
 
-/* Termux's GNU cat moves pipe input with splice(2) instead of write(2). */
 ssize_t splice(int fd_in, off_t *off_in, int fd_out, off_t *off_out, size_t len,
                unsigned int flags) {
     ssize_t (*native)(int, off_t *, int, off_t *, size_t, unsigned int) =

@@ -1,6 +1,4 @@
 #!/bin/sh
-# Python process boundary for bootstrap only, never used by native-publication
-# tests. Accept the isolated Python 3 execution probe, not a version-only check.
 printf '%s\n' "$*" >>"${FAKE_STATE:?}/python.calls"
 [ "${FAKE_PYTHON_FAIL:-}" != 1 ] || exit 1
 [ "$#" -eq 3 ] && [ "$1" = -I ] && [ "$2" = -c ] &&

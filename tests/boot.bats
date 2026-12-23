@@ -1,10 +1,5 @@
 #!/usr/bin/env bats
 
-# fm boot: the attended Termux:Boot handoff. Tests install the real script into a
-# sandbox ~/.termux/boot, run it the way Termux:Boot does (executing the file),
-# then "tap" the notification buttons by running their recorded actions, against
-# the fake ssh, termux-notification and termux-fingerprint.
-
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 # shellcheck disable=SC2016 # literal text is deliberately unexpanded
 load helpers
@@ -23,12 +18,9 @@ teardown() {
 
 note() { cat "$FAKE_STATE/notification-$1"; }
 
-# tap BUTTON: run a notification button's action as Termux would (sh -c).
 tap() {
   run sh -c "$(note "$1-action")"
 }
-
-# --- install, status, remove, ownership ----------------------------------
 
 @test "nothing creates the boot script implicitly; status reports missing" {
   run "$FM" boot status
@@ -98,7 +90,6 @@ tap() {
 @test "a script written for another checkout is refreshed, never duplicated" {
   run "$FM" boot install
   sed "s#$REPO#/old/checkout#" "$BOOT" >"$SANDBOX/old"
-  # Re-mark it so it is ours but stale (as an older checkout would have written it).
   body=$(sed 2d "$SANDBOX/old")
   sum=$(printf '%s\n' "$body" | cksum | { read -r c s _; printf '%s %s' "$c" "$s"; })
   { printf '%s\n' "$body" | sed -n 1p; printf '# dotfiles-termux boot: fm-boot %s\n' "$sum"; printf '%s\n' "$body" | sed 1d; } >"$BOOT"
@@ -137,8 +128,6 @@ tap() {
   [[ $output == *boot* ]]
 }
 
-# --- the boot run: notification only ---------------------------------------
-
 @test "the boot script posts one notification and makes no ssh, Keystore, fingerprint or wake-lock call" {
   run "$FM" boot install
   run "$BOOT"
@@ -165,8 +154,6 @@ tap() {
   [ "$status" -eq 5 ]
   [ ! -s "$FAKE_LOG" ]
 }
-
-# --- Connect ---------------------------------------------------------------
 
 @test "Connect asks for a fingerprint, runs status, opens Lavish and reports it" {
   run "$FM" boot notify
@@ -218,8 +205,6 @@ tap() {
   [ "$(note title)" = 'CT110: unlock needed' ]
   [ "$(note button1)" = Retry ]
   [ "$(count_calls '[|]-L[|]')" -eq 0 ]
-  # Unlocking (the Keystore signs again) and tapping Retry once the askpass
-  # cooldown has passed connects.
   export FAKE_KEYSTORE=ok
   echo $(($(date +%s) - 11)) >"$XDG_STATE_HOME/fm/askpass-refused"
   tap button1

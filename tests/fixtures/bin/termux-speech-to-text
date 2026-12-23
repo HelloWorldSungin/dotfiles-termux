@@ -1,9 +1,4 @@
 #!/bin/sh
-# Fake Termux:API speech recognizer, shaped like the real `-p` output seen on
-# a Galaxy Fold (Termux:API 0.60.0): blank lines, then one growing partial
-# result per line; the last non-blank line is the transcript. FAKE_STATE/speech
-# is printed verbatim (tests write partials or an error object into it).
-# FAKE_SPEECH_RC overrides the exit status (default 0).
 echo "termux-speech-to-text $*" >>"${FAKE_LOG:?}"
 printf '\n\n'
 [ ! -f "${FAKE_STATE:?}/speech" ] || cat "$FAKE_STATE/speech"

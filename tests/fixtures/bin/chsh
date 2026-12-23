@@ -1,5 +1,4 @@
 #!/bin/sh
-# Fake Termux chsh: records the call and links ~/.termux/shell like the real one.
 echo "chsh $*" >>"${FAKE_LOG:?}"
 [ "${1:-}" = "-s" ] && [ "$#" -eq 2 ] && [ -x "${PREFIX:?}/bin/$2" ] || exit 2
 [ "${FAKE_CHSH_FAIL:-}" != 1 ] || exit 1

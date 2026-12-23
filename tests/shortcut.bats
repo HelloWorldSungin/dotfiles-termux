@@ -1,9 +1,5 @@
 #!/usr/bin/env bats
 
-# fm shortcut: Termux:Widget scripts that run existing fm commands. Tests install
-# real scripts into a sandbox ~/.shortcuts and run them as the widget would
-# (executing the file directly), against the fake ssh and Termux:API commands.
-
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 # shellcheck disable=SC2016 # literal text is deliberately unexpanded
 load helpers
@@ -27,14 +23,11 @@ ssh_calls() { count_calls '^ssh'; }
 tunnel_starts() { count_calls '[|]-L[|]'; }
 remove_fm_port() { rm "$ROOT/libexec/fm-port"; }
 
-# widget ID [ARGS...]: run an installed script the way Termux:Widget does.
 widget() {
   id=$1
   shift
   run "$SC/fm-$id" "$@"
 }
-
-# --- catalogue ------------------------------------------------------------
 
 @test "list shows every shortcut with its capability and install state" {
   remove_fm_port
@@ -64,8 +57,6 @@ widget() {
   [ ! -s "$FAKE_LOG" ]
 }
 
-# --- install and the widget script ----------------------------------------
-
 @test "single-ID installs write owner-only regular scripts for available commands" {
   remove_fm_port
   for id in status attach clip-show; do
@@ -93,14 +84,12 @@ widget() {
   [ "$status" -eq 0 ]
   [ "$output" = 'session work on ct: running' ]
   [ "$(ssh_calls)" -eq 1 ]
-  # Effective OpenSSH view of the call: only the device route, no inherited agent or config.
   grep -qx 'hostname ct110.twingate.test' "$FAKE_STATE/ssh-effective"
   grep -qx 'user device' "$FAKE_STATE/ssh-effective"
   grep -qx "identityfile $HOME/.ssh/device-key" "$FAKE_STATE/ssh-effective"
   grep -qx 'identitiesonly yes' "$FAKE_STATE/ssh-effective"
   grep -qx 'identityagent none' "$FAKE_STATE/ssh-effective"
   [[ $(grep '^ssh' "$FAKE_LOG") == *'|-F|none|'* ]]
-  # The only remote word is the read-only list: nothing starts or attaches.
   [ "$(grep -c 'UNEXPECTED' "$FAKE_LOG" || true)" -eq 0 ]
   [[ $(grep '^ssh' "$FAKE_LOG") == *'|herdr|session|list|--json' ]]
 }
@@ -134,8 +123,6 @@ widget() {
 @test "the attach widget delegates exact-instance attach and its refusals" {
   sc install attach
   [ "$status" -eq 0 ]
-  # Oracle: docs/interfaces.md's exact-instance contract. The installed public
-  # script must preserve discovery refusal and mismatch, never retry or launch.
   FAKE_LIST_SCRIPT=running run script -q -e -c "'$SC/fm-attach'" /dev/null
   [ "$status" -eq 6 ]
   [[ $output == *"publishes no instance id"* ]]
@@ -194,8 +181,6 @@ widget() {
   command -v script >/dev/null || skip "script not installed"
   sc install status
   sc install attach
-  # Under a pty the prompt follows fm's output; Enter (or EOF) closes it and
-  # the shortcut exits with fm's own status.
   run timeout 10 script -q -e -c "$SC/fm-status" /dev/null </dev/null
   [[ $output == *"session work on ct: running"* ]]
   [[ $output == *"[fm shortcut status finished with exit 0; press Enter to close]"* ]]
@@ -208,8 +193,6 @@ widget() {
   run timeout 10 script -q -e -c "$SC/fm-attach" /dev/null </dev/null
   [[ $output != *"press Enter to close"* ]]
 }
-
-# --- tunnel shortcuts: capability gate and composition --------------------
 
 @test "the Lavish shortcuts open and close one real fm port tunnel, 14387 to 4387" {
   sc install lavish-open
@@ -243,7 +226,6 @@ widget() {
 
 @test "tunnel shortcuts are refused while fm port is not installed, with nothing run" {
   remove_fm_port
-  # A decoy fm-port on PATH must never be what a shortcut falls through to.
   printf '#!/bin/sh\necho "decoy fm-port $*" >>"$FAKE_LOG"\n' >"$FIXTURES/fm-port"
   chmod +x "$FIXTURES/fm-port"
   for id in tunnel-list tunnel-add tunnel-delete; do
@@ -318,14 +300,12 @@ widget() {
   [ "$status" -eq 0 ]
   [[ $output == *"stopped tunnel lavish: 127.0.0.1:8080 -> ct loopback:9000"* ]]
   reset_fakes
-  # No terminal on stdin and no arguments: usage error, nothing run.
   widget tunnel-add </dev/null
   [ "$status" -eq 2 ]
   [[ $output == *"tunnel-add needs NAME LOCAL_PORT REMOTE_PORT"* ]]
   widget tunnel-delete </dev/null
   [ "$status" -eq 2 ]
   [[ $output == *"tunnel-delete needs NAME"* ]]
-  # An empty answer is refused before fm port is called.
   run script -q -e -c "$SC/fm-tunnel-delete" /dev/null <<<''
   [ "$status" -eq 2 ]
   [[ $output == *"tunnel-delete: empty or option-like value refused"* ]]
@@ -342,8 +322,6 @@ widget() {
   done
   [ "$(ssh_calls)" -eq 0 ]
 }
-
-# --- ownership: only unmodified scripts written by fm are touched ---------
 
 @test "install leaves another user's scripts, folders and links in ~/.shortcuts alone" {
   mkdir -p "$SC/tasks" "$SC/icons"
@@ -458,8 +436,6 @@ widget() {
   [ "$status" -eq 0 ]
   [ -z "$(find "$SC" -mindepth 1)" ]
 }
-
-# --- environment refusals -------------------------------------------------
 
 @test "install and remove refuse outside Termux, and with an unusable PREFIX or ~/.shortcuts" {
   unset FAKE_ANDROID

@@ -1,9 +1,5 @@
 #!/usr/bin/env bats
 
-# The sandbox itself: fakes first, real tools only from fixed system
-# directories, and nothing a removed fixture could fall through to. These hold
-# on Ubuntu CI and on a Termux device, whose tools live in $PREFIX/bin.
-
 # shellcheck disable=SC2030,SC2031 # bats runs each test in a subshell on purpose
 load helpers
 
@@ -49,8 +45,6 @@ setup() {
 }
 
 @test "a removed Termux API or package fixture is not found instead of reaching a real command (dpkg aside: Ubuntu ships it in /usr/bin)" {
-  # dpkg is left out: Ubuntu ships /usr/bin/dpkg and the sandbox keeps /usr/bin.
-  # On Termux the filtered tool directory excludes it (see link_system_tools).
   hide_fixture termux-clipboard-get termux-clipboard-set termux-share termux-storage-get termux-reload-settings pkg
   for name in termux-clipboard-get termux-clipboard-set termux-share termux-storage-get termux-reload-settings pkg; do
     refute command -v "$name"
