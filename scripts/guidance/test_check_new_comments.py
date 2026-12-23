@@ -29,13 +29,43 @@ AFTER_THE_CHECK = "2026-12-24T00:00:00Z"
 LONG = '"""Run the drill.\n\n    Restores the newest dump.\n    Counts the rows.\n    """'
 
 
+def leave_out_outside_git_settings(test):
+    outside = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    none = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "XDG_CONFIG_HOME": os.devnull}
+    environment = mock.patch.dict(os.environ, outside | none, clear=True)
+    environment.start()
+    test.addCleanup(environment.stop)
+
+
+class OutsideGitSettings(unittest.TestCase):
+    def test_signing_hooks_and_ignores_of_whoever_runs_the_tests_are_left_out(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name)
+        refuse = home / "hooks/pre-commit"
+        for path, text in (
+            (refuse, "#!/bin/sh\nexit 1\n"),
+            (home / ".config/git/ignore", "*\n"),
+            (
+                home / ".gitconfig",
+                f"[commit]\ngpgsign = true\n[gpg]\nprogram = {refuse}\n[core]\nhooksPath = {refuse.parent}\n",
+            ),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        refuse.chmod(0o755)
+        with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": ""}):
+            scratch = Repository()
+            self.addCleanup(scratch.doCleanups)
+            scratch.setUp()
+            scratch.commit({"a.py": "x = 1\n"})
+            self.assertEqual(scratch.git("ls-files"), "README.md\na.py")
+            scratch.doCleanups()
+
+
 class Repository(unittest.TestCase):
     def setUp(self):
-        outside_git = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        no_settings = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-        environment = mock.patch.dict(os.environ, outside_git | no_settings, clear=True)
-        environment.start()
-        self.addCleanup(environment.stop)
+        leave_out_outside_git_settings(self)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
@@ -114,15 +144,26 @@ class PlantedComments(Repository):
             "a.css": "a { background: url(http://x); }\n/* legacy */\n",
             "a.service": "[Service]\n# restart hides the leak\n",
             "a.timer": "[Timer]\n; weekly for now\n",
+            "a.html": '<a title="<!-- shown -->">x</a>\n<!-- wraps on phones -->\n',
+            "text.html": "<p>// text, {/* text */}</p>\n<!-- hidden for now -->\n",
+            "a.htm": "<p>\n<!-- drop after launch --></p>\n",
+            "a.svg": '<svg xmlns="http://www.w3.org/2000/svg">\n<!-- keep in step --></svg>\n',
+            ".htaccess": "RewriteEngine On\n# loops without this\n",
+            "a.xml": '<?xml version="1.0"?>\n<!-- for the old reader -->\n',
+            "a.astro": "---\nconst t = '<!-- text -->'; // drop after launch\n---\n",
             "a.bats": "load helpers\n# the runner is slow, so allow a retry\n",
             "config/zshrc": "path=(${path:#$HOME} $path)\nalias ll='ls'  # shorter\n",
             "Makefile": "check:\n\t@echo '#' $$# # skipped on the phone\n",
+            "rules.mk": "X := 1\nY := 2 # raise later\n",
             "a.toml": "colour = '#fff'\nwidth = 2  # wide enough for now\n",
             "fm.conf.example": "FM_HOST=a#b\n# ask before changing\n",
             "a.properties": "extra-keys = [['#']]\n! stock layout\n",
             ".gitignore": "/build\n# local files\n",
             ".editorconfig": "root = true\n; two spaces\n",
             "a.c": "char *u = \"/* no */ // no\";\nint q = '\"'; // why\n",
+            "a.h": "int f(void);\n/* old name */\n",
+            "a.nix": '{ url = "github:a/b#c";\n  x = 1; # pinned for now\n}\n',
+            "a.lua": "local s = '--'\nlocal n = 1 -- raise later\n",
         }
         found = self.change(planted)
         self.assertEqual(
@@ -148,7 +189,7 @@ class PlantedComments(Repository):
                     "# https://github.com/python/cpython/issues/1\n# #515\n# ADR 0002\n",
                     "b.py": '# /// script\n# dependencies = [\n#   "rich",\n# ]\n# ///\n',
                     "a.sh": "#!/bin/bash\n# shellcheck disable=SC2086\n# Copyright (c) 2026 A\n",
-                    "a.ts": '/// <reference types="node" />\n// @ts-expect-error\n// eslint-disable-next-line no-console\n',
+                    "a.ts": '/// <reference types="node" />\n// @ts-expect-error\n// eslint-disable-next-line no-console\n/*\n#515\n*/\n',
                 }
             ),
             [],
@@ -161,9 +202,10 @@ class PlantedComments(Repository):
                     "a.py": "import os  # noqa: F401 kept for the old caller\n"
                     "# see #515, we skip it\nx = 1  # type: ignore is fine here\n",
                     "a.js": "// global state is shared here\n",
+                    "b.js": "/*\n#515 is why\n*/\n",
                 }
             ),
-            ["a.js:1", "a.py:1", "a.py:2", "a.py:3"],
+            ["a.js:1", "a.py:1", "a.py:2", "a.py:3", "b.js:2"],
         )
 
     def test_text_that_only_looks_like_a_comment_passes(self):
@@ -179,8 +221,46 @@ class PlantedComments(Repository):
             [],
         )
 
+    def test_ignore_patterns_that_hold_a_hash_pass(self):
+        self.assertEqual(self.change({".gitignore": "\\#backup#\n*.log#old\n  #spaced\n"}), [])
+
     def test_code_fed_to_an_interpreter_by_heredoc_is_judged(self):
         self.assertEqual(self.change({"a.sh": "python3 - <<'EOF'\n# patch around it\nEOF\n"}), ["a.sh:2"])
+
+
+ASTRO_PAGE = """---
+import Base from './Base.astro';
+const url = 'https://example.com'; // planted in frontmatter
+---
+<!-- planted in markup
+     on two lines -->
+<Base title="a // b" {/* planted in a tag */} href={`/x/${1 /* planted in an attribute */}`}>
+  <p>https://example.com // text, not a comment</p>
+  {rows.map((row) => (
+    <!-- planted in an expression -->
+    <img src="/a.png">
+    <br>
+    <span>Don't /* text */ {row}</span>
+  ))}
+  {/* planted in braces */}
+</Base>
+<script>
+  start(); // planted in a script
+</script>
+<style>
+  a { color: red; } /* planted in a style */
+</style>
+"""
+
+
+class AstroPages(Repository):
+    def test_a_comment_in_every_part_of_a_page_is_refused_and_its_text_is_not(self):
+        found = self.change({"a.astro": ASTRO_PAGE})
+        self.assertEqual(found, [f"a.astro:{line}" for line in (3, 5, 6, 7, 7, 10, 15, 18, 21)])
+
+    def test_directives_and_links_in_markup_pass(self):
+        page = "<!-- prettier-ignore -->\n<!-- https://github.com/withastro/astro/issues/1 -->\n<p>a</p>\n"
+        self.assertEqual(self.change({"a.astro": page}), [])
 
 
 class Docstrings(Repository):
@@ -387,6 +467,27 @@ class ReadingEachLanguage(Repository):
         after = {"a.py": "x = 1\n# now code\n", "b.py": before["b.py"].replace("x = \\\n", "")}
         self.assertEqual(self.change(after, before=before), ["a.py:2", "b.py:1"])
 
+    def test_unit_drop_ins_are_read(self):
+        path = "systemd/eth0.network.d/10-routing.conf"
+        self.assertEqual(
+            self.change({path: "[Route]\n# route the runner\n", "a.conf": "# nginx\n"}),
+            ["a.conf:1", f"{path}:2"],
+        )
+
+    def test_pages_are_read_with_their_styles_and_scripts(self):
+        page = (
+            "<!doctype html>\n<!-- paste inside main\n     then fill the slots -->\n"
+            '<style media="screen">\na { color: red; }\n/* page glue */\n</style>\n'
+            "<script>\nconst u = '<!-- data -->';\nsend(); // hack\n</script>\n"
+            '<script type="application/ld+json">{"url": "https://example.com"}</script>\n'
+            "<p>Issue #1 /* shown */ // shown</p>\n"
+        )
+        self.assertEqual(self.change({"a.html": page}), ["a.html:2", "a.html:3", "a.html:6", "a.html:10"])
+        self.assertEqual(self.change({"a.svg": "<svg>\n<!-- drawn by hand -->\n</svg>\n"}), ["a.svg:2"])
+
+    def test_ignore_files_are_read(self):
+        self.assertEqual(self.change({".gitignore": "dist/\n# built\n\\#kept\n"}), [".gitignore:2"])
+
     def test_a_bats_file_is_read_as_shell(self):
         kept = (
             "#!/usr/bin/env bats\n# bats test_tags=slow, area:push\n# shellcheck disable=SC2086\n"
@@ -445,6 +546,22 @@ class ReadingEachLanguage(Repository):
             ),
             ["a.js:2", "a.sql:3", "a.tsx:4", "a.tsx:5"],
         )
+
+    def test_code_inside_a_page_is_read_as_its_own_language(self):
+        page = (
+            "<!-- one\n     two -->\n"
+            "<style>\na { color: red; } /* why */\n</style>\n"
+            "<script>\nconst u = '<!-- text -->'; // why\n</script>\n"
+            '<script type="application/ld+json">\n{"url": "a // b"}\n</script>\n'
+            "<textarea><!-- typed --></textarea>\n"
+            "<!-- https://example.com/issue/1 -->\n"
+            "<!-- #18 -->\n<!-- #18 is why -->\n"
+        )
+        self.assertEqual(self.change({"a.html": page}), [f"a.html:{line}" for line in (1, 2, 4, 7, 15)])
+
+    def test_a_host_rules_comment_runs_on_after_a_backslash(self):
+        rules = "RewriteRule a \\\n#b\n# why \\\nit is here\nRewriteRule c d\n"
+        self.assertEqual(self.change({"site/.htaccess": rules}), ["site/.htaccess:3", "site/.htaccess:4"])
 
     def test_a_heredoc_is_read_by_the_command_that_receives_it(self):
         self.assertEqual(
@@ -523,6 +640,83 @@ class ReadingEachLanguage(Repository):
                 }
             ),
             ["a.py:2", "b.py:1", "b.py:2", "c.sql:3"],
+        )
+
+    def test_nix_comments_are_told_from_strings_and_interpolations(self):
+        source = (
+            "{ pkgs, ... }:\n"
+            "/* why\n"
+            "   it is here */\n"
+            "{\n"
+            '  a = "# text ${toString 1 /* why */} \\" # text";\n'
+            "  b = ''\n"
+            "    # Heading ''${x} ''' # still text\n"
+            "    ${pkgs.lib.optionalString true # why\n"
+            '      "x"}\n'
+            "  ''; # why\n"
+            "}\n"
+        )
+        self.assertEqual(self.change({"a.nix": source}), [f"a.nix:{n}" for n in (2, 3, 5, 8, 10)])
+
+    def test_shell_inside_a_nix_string_is_judged_and_other_text_is_not(self):
+        source = (
+            "{ lib, pkgs, ... }:\n"
+            "let\n"
+            "  run = pkgs.writeShellScript \"run\" ''\n"
+            "    echo ${pkgs.jq}#x # why run\n"
+            "  '';\n"
+            "  tool = pkgs.writeShellApplication {\n"
+            '    name = "tool";\n'
+            "    text = ''\n"
+            "      # why tool\n"
+            "    '';\n"
+            "  };\n"
+            "in {\n"
+            "  programs.zsh.initContent = lib.mkMerge [\n"
+            "    (lib.mkOrder 560 ''\n"
+            "      echo \"''${HOME}\" # why first\n"
+            "    '')\n"
+            "    ''\n"
+            "      # why second\n"
+            "    ''\n"
+            "  ];\n"
+            "  home.activation.x = lib.hm.dag.entryAfter [ \"y\" ] ''\n"
+            "    # why activated\n"
+            "  '';\n"
+            "  home.file.\"notes.md\".text = ''\n"
+            "    # Heading\n"
+            "  '';\n"
+            "  home.file.\"hook\".text = ''\n"
+            "    #!/bin/sh\n"
+            "    # why hooked\n"
+            "  '';\n"
+            "}\n"
+        )
+        self.assertEqual(self.change({"a.nix": source}), [f"a.nix:{n}" for n in (4, 9, 15, 18, 22, 29)])
+
+    def test_lua_long_brackets_are_text_or_a_comment_by_what_opens_them(self):
+        source = (
+            "#!/usr/bin/env lua\n"
+            "local a = [==[\n"
+            "text ]] then -- still text\n"
+            "]==]\n"
+            "--[[ why\n"
+            "it is off ]] local b = 'it\\'s -- text'\n"
+            "--[=[ why ]] still ]=]\n"
+            'vim.keymap.set("n", "x", "-- text") --why\n'
+        )
+        self.assertEqual(self.change({"a.lua": source}), [f"a.lua:{n}" for n in (5, 6, 7, 8)])
+
+    def test_lua_tool_directives_pass_and_prose_beside_them_does_not(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "a.lua": "---@diagnostic disable-next-line: undefined-field\n---@type string[]\n"
+                    "-- luacheck: ignore 211\n-- stylua: ignore start\n",
+                    "b.lua": "---@type string the folder we fall back to\n-- stylua: ignore this mess\n",
+                }
+            ),
+            ["b.lua:1", "b.lua:2"],
         )
 
 

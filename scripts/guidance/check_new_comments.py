@@ -44,16 +44,22 @@ LANGUAGES = {
         ("service", "timer", "socket", "mount", "path", "target", "network", "netdev", "link"),
         "systemd",
     ),
+    **dict.fromkeys(("html", "htm", "svg", "xml"), "markup"),
     **dict.fromkeys(("c", "h"), "c"),
-    **dict.fromkeys(("conf", "gitignore", "editorconfig"), "settings"),
+    **dict.fromkeys(("conf", "editorconfig"), "settings"),
     "properties": "properties",
+    "gitignore": "gitignore",
+    "htaccess": "apache",
     "toml": "toml",
     "mk": "make",
+    "astro": "astro",
+    "nix": "nix",
+    "lua": "lua",
     "sql": "sql",
     "css": "css",
 }
 WHOLE_NAMES = {"makefile": "make", "zshrc": "shell"}
-READABLE_AS_TEMPLATE = {"shell", "yaml", "systemd", "settings", "properties", "toml", "make"}
+READABLE_AS_TEMPLATE = {"shell", "yaml", "systemd", "settings", "properties", "gitignore", "toml", "make"}
 LINE_MARKERS = {"systemd": ("#", ";"), "settings": ("#", ";"), "properties": ("#", "!")}
 
 DIRECTIVES = (
@@ -81,6 +87,10 @@ DIRECTIVES = (
     r"[#@] ?sourceMappingURL=\S+",
     r"(istanbul|c8|v8) ignore( (next|if|else|file|start|stop))?( \d+)?",
     r"@(jsx|jsxImportSource|jsxRuntime|vitest-environment|jest-environment) \S+",
+    r"-@diagnostic (disable|enable)(-next-line|-line)?(: ?[\w\-]+(, ?[\w\-]+)*)?",
+    r"-@type [\w.|?<>\[\],]+",
+    r"luacheck: ?(ignore|globals|push|pop)( [\w/]+)*",
+    r"stylua: ?ignore( (start|end))?",
 )
 REFERENCE = (
     r"(https?://\S+|([\w.\-]+/[\w.\-]+)?#\d+|GH-\d+|issue #?\d+|ADR[ \-]?\d+"
@@ -113,7 +123,7 @@ WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License
 specific language governing permissions and limitations under the License.""".split()
 )
 HELP_CALLS = {"ArgumentParser", "add_parser", "print", "exit", "SystemExit", "write"}
-MARKER = re.compile(r"^(///|//|#|--|;|/\*+|\*+(?!/))\s*|\s*\*+/$")
+MARKER = re.compile(r"^(///|//|#(?!\d)|--|;|/\*+|\*+(?!/))\s*|\s*\*+/$")
 ROUTE_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace", "api_route"}
 
 
@@ -536,6 +546,303 @@ class Scanner:
         return i
 
 
+FRONTMATTER = re.compile(r"\s*---[ \t]*\n([\s\S]*?)^---[ \t]*$", re.MULTILINE)
+TAG = re.compile(r"<([A-Za-z][\w.:\-]*)")
+VOID_TAGS = frozenset("area base br col embed hr img input link meta source track wbr".split())
+
+
+class AstroScanner(Scanner):
+    """Comments in an Astro page: its frontmatter, markup, expressions, scripts and styles."""
+
+    def scan(self) -> list[Comment]:
+        i = 0
+        if fence := FRONTMATTER.match(self.source):
+            self.embedded("script", fence.start(1), fence.end(1))
+            i = fence.end()
+        while i < len(self.source):
+            i = self.markup(i)
+        return self.found
+
+    def comment(self, i: int) -> int | None:
+        end = self.markup_comment(i)
+        return super().comment(i) if end is None else end
+
+    def markup_comment(self, i: int) -> int | None:
+        source = self.source
+        if not source.startswith("<!--", i):
+            return None
+        end = source.find("-->", i + 4)
+        end = len(source) if end < 0 else end + 3
+        first = source.count("\n", 0, i) + 1
+        for offset, part in enumerate(source[i:end].split("\n")):
+            words = re.sub(r"^\s*<!--|-->\s*$", "", part).strip()
+            if words:
+                self.found.append(Comment(first + offset, part.strip(), self.rules.allows(words)))
+        return end
+
+    def embedded(self, language: str, start: int, end: int) -> None:
+        inner = Scanner(self.source[start:end], self.rules, language, jsx=False)
+        inner.code(0)
+        above = self.source.count("\n", 0, start)
+        self.found += [c._replace(line=c.line + above) for c in inner.found]
+
+    def markup(self, i: int) -> int:
+        """Past the comment, tag, expression or single character at i."""
+        if (end := self.markup_comment(i)) is not None:
+            return end
+        if self.source[i] == "{":
+            return self.code(i + 1, "}")
+        if tag := TAG.match(self.source, i):
+            return self.tag(tag)[0]
+        return i + 1
+
+    def tag(self, tag: re.Match) -> tuple[int, bool]:
+        """Where the opening tag ends, with any script or style body, and whether it awaits a closing tag."""
+        source, i = self.source, tag.end()
+        while i < len(source) and source[i] != ">":
+            if source.startswith("/>", i):
+                return i + 2, False
+            if (end := self.comment(i)) is not None:
+                i = end
+            elif source[i] == "{":
+                i = self.code(i + 1, "}")
+            elif source[i] == "`":
+                i = self.template(i + 1)
+            elif source[i] in "'\"":
+                end = source.find(source[i], i + 1)
+                i = len(source) if end < 0 else end + 1
+            else:
+                i += 1
+        i += 1
+        if tag[1] not in ("script", "style"):
+            return i, tag[1] not in VOID_TAGS
+        close = re.compile(rf"</{tag[1]}\s*>", re.IGNORECASE).search(source, i)
+        end = close.start() if close else len(source)
+        self.embedded("css" if tag[1] == "style" else "script", i, end)
+        return close.end() if close else end, False
+
+    def element(self, i: int) -> int:
+        source, depth = self.source, 0
+        while i < len(source):
+            if source.startswith("</", i):
+                end = source.find(">", i)
+                i, depth = len(source) if end < 0 else end + 1, depth - 1
+            elif source.startswith("<>", i):
+                i, depth = i + 2, depth + 1
+            elif tag := TAG.match(source, i):
+                i, opened = self.tag(tag)
+                depth += opened
+            else:
+                i = self.markup(i)
+                continue
+            if depth <= 0:
+                return i
+        return i
+
+
+def astro_comments(source: str, rules: Rules) -> list[Comment]:
+    return AstroScanner(source, rules, "script", jsx=True).scan()
+
+
+MARKUP_TOKEN = re.compile(
+    r"""<!--(?P<comment>.*?)(?:--!?>|\Z)
+    |<(?P<raw>script|style|textarea|title)\b(?:[^>"']|"[^"]*"|'[^']*')*>
+        (?P<body>.*?)(?:</(?P=raw)\b|\Z)
+    |</?[a-z](?:[^>"']|"[^"]*"|'[^']*')*>""",
+    re.DOTALL | re.IGNORECASE | re.VERBOSE,
+)
+
+
+def markup_comments(source: str, rules: Rules) -> list[Comment]:
+    found: list[Comment] = []
+    for token in MARKUP_TOKEN.finditer(source):
+        if token["comment"] is not None:
+            first_line = source.count("\n", 0, token.start()) + 1
+            for line, text in enumerate(token["comment"].split("\n"), first_line):
+                if text.strip():
+                    found.append(Comment(line, text.strip(), rules.allows(text)))
+            continue
+        element = (token["raw"] or "").lower()
+        if element == "style":
+            language = "css"
+        elif element == "script":
+            language = "script"
+        else:
+            continue
+        lines_before = source.count("\n", 0, token.start("body"))
+        inner = comments_in(language, token["body"], rules)
+        found += [c._replace(line=c.line + lines_before) for c in inner]
+    return found
+
+
+def apache_comments(source: str, rules: Rules) -> list[Comment]:
+    found: list[Comment] = []
+    continues = in_comment = False
+    for line, text in enumerate(source.split("\n"), 1):
+        in_comment = in_comment if continues else text.lstrip().startswith("#")
+        if in_comment and text.strip():
+            found.append(Comment(line, text.strip(), rules.allows(text)))
+        continues = text.endswith("\\")
+    return found
+
+
+NIX_WORD = re.compile(r"[A-Za-z_][\w'\-]*")
+NIX_BOUND_NAME = re.compile(r"([\w'\-]+)\s*=(?!=)")
+NIX_SHELL_OPTION = re.compile(
+    r"script|shellHook|buildCommand|initContent|completionInit"
+    r"|(init|env|profile|login|logout|bashrc)Extra|((interactive|login)S|s)hellInit"
+    r"|(pre|post)(Start|Stop)|\w+Phase|(pre|post)(Unpack|Patch|Configure|Build|Check|Install|Fixup)"
+)
+NIX_SHELL_CALL = re.compile(r"\b(writeShell\w*|runCommand\w*|entry(After|Before|Between|Anywhere))\b")
+
+
+class NixScanner:
+    """Comments in Nix, and in the shell its indented strings hold."""
+
+    def __init__(self, source: str, rules: Rules) -> None:
+        self.source, self.rules = source, rules
+        self.found: list[Comment] = []
+
+    def line(self, i: int) -> int:
+        return self.source.count("\n", 0, i) + 1
+
+    def code(self, i: int, closer: str = "", script_set: bool = False) -> int:
+        source, head = self.source, ""
+        outer: list[str] = []
+        while i < len(source):
+            char = source[i]
+            if char == closer:
+                return i + 1
+            if char == "#":
+                end = source.find("\n", i)
+                end = len(source) if end < 0 else end
+                text = source[i:end].strip()
+                allowed = self.rules.allows(text) or (i == 0 and text.startswith("#!"))
+                self.found.append(Comment(self.line(i), text, allowed))
+                i = end
+            elif source.startswith("/*", i):
+                end = source.find("*/", i + 2)
+                end = len(source) if end < 0 else end + 2
+                self.found += block_pieces(self.line(i), source[i:end], self.rules)
+                i = end
+            elif char == '"':
+                i, _ = self.string(i + 1, '"')
+                head += '""'
+            elif source.startswith("''", i):
+                opened = self.line(i)
+                i, body = self.string(i + 2, "''")
+                self.embedded(body, opened, self.holds_shell(head, script_set))
+                head += '""'
+            elif char == "{":
+                i = self.code(i + 1, "}", "writeShellApplication" in head)
+                head += "{}"
+            elif word := NIX_WORD.match(source, i):
+                i = word.end()
+                if word[0] == "let":
+                    outer.append(head)
+                elif word[0] == "in":
+                    head = outer.pop() if outer else ""
+                else:
+                    head += word[0]
+            else:
+                i += 1
+                if char == "(":
+                    outer.append(head)
+                elif char == ")":
+                    head = outer.pop() if outer else ""
+                head = "" if char == ";" else head + char
+        return i
+
+    def holds_shell(self, head: str, script_set: bool) -> bool:
+        names = NIX_BOUND_NAME.findall(head)
+        named = bool(names) and (
+            NIX_SHELL_OPTION.fullmatch(names[-1]) is not None or (script_set and names[-1] == "text")
+        )
+        return named or NIX_SHELL_CALL.search(head) is not None
+
+    def string(self, i: int, closer: str) -> tuple[int, str]:
+        """Past the string whose text starts at i, and that text with each ${...} as one word."""
+        source, body = self.source, ""
+        while i < len(source):
+            if closer == "''" and source.startswith(("'''", "''$"), i):
+                body += "''" if source[i + 2] == "'" else "$"
+                i += 3
+            elif closer == "''" and source.startswith("''\\", i):
+                body += "\n" if source[i + 3 : i + 4] == "\n" else " "
+                i += 4
+            elif source.startswith(closer, i):
+                return i + len(closer), body
+            elif closer == '"' and source[i] == "\\":
+                i += 2
+            elif source.startswith("$$", i):
+                body += "$$"
+                i += 2
+            elif source.startswith("${", i):
+                end = self.code(i + 2, "}")
+                body += "_" + "\n" * source.count("\n", i, end)
+                i = end
+            else:
+                body += source[i]
+                i += 1
+        return i, body
+
+    def embedded(self, body: str, opened: int, shell: bool) -> None:
+        lines = body.split("\n")
+        while lines and not lines[0].strip():
+            lines, opened = lines[1:], opened + 1
+        margin = min((len(b) - len(b.lstrip()) for b in lines if b.strip()), default=0)
+        lines = [b[margin:] for b in lines]
+        language = "shell" if shell else language_of("", "\n".join(lines))
+        if language:
+            self.found += heredoc_comments(lines, language, opened, self.rules)
+
+
+def nix_comments(source: str, rules: Rules) -> list[Comment]:
+    scanner = NixScanner(source, rules)
+    scanner.code(0)
+    return scanner.found
+
+
+LUA_LONG = re.compile(r"\[(=*)\[")
+LUA_QUOTED = re.compile(r"""(["'])(\\z\s*|\\[\s\S]|(?!\1)[^\\\n])*\1""")
+
+
+def lua_comments(source: str, rules: Rules) -> list[Comment]:
+    found: list[Comment] = []
+    i = 0
+    if source.startswith("#"):
+        i = source.find("\n")
+        i = len(source) if i < 0 else i
+        found.append(Comment(1, source[:i].strip(), source.startswith("#!")))
+    while i < len(source):
+        noted = source.startswith("--", i)
+        line = source.count("\n", 0, i) + 1 if noted else 0
+        if opened := LUA_LONG.match(source, i + 2 if noted else i):
+            end = source.find(f"]{opened[1]}]", opened.end())
+            end = len(source) if end < 0 else end
+            if noted:
+                for offset, part in enumerate(source[opened.end() : end].split("\n")):
+                    if text := part.strip():
+                        found.append(Comment(line + offset, text, rules.allows(text)))
+            i = end + len(opened[0])
+        elif noted:
+            end = source.find("\n", i)
+            end = len(source) if end < 0 else end
+            text = source[i:end].strip()
+            found.append(Comment(line, text, rules.allows(text)))
+            i = end
+        elif quoted := LUA_QUOTED.match(source, i):
+            i = quoted.end()
+        else:
+            i += 1
+    return found
+
+
+def gitignore_comments(source: str, rules: Rules) -> list[Comment]:
+    lines = enumerate(source.split("\n"), 1)
+    return [Comment(n, text.strip(), rules.allows(text)) for n, text in lines if text.startswith("#")]
+
+
 def toml_comments(source: str, rules: Rules) -> list[Comment]:
     return [
         Comment(source.count("\n", 0, found.start()) + 1, found[0].strip(), rules.allows(found[0]))
@@ -589,8 +896,14 @@ def comments_in(language: str, source: str, rules: Rules, path: str = "") -> lis
         "python": python_comments,
         "shell": shell_comments,
         "yaml": yaml_comments,
+        "markup": markup_comments,
+        "gitignore": gitignore_comments,
+        "apache": apache_comments,
         "toml": toml_comments,
         "make": make_comments,
+        "astro": astro_comments,
+        "nix": nix_comments,
+        "lua": lua_comments,
     }
     if language in LINE_MARKERS:
         return line_comments(source, rules, LINE_MARKERS[language])
