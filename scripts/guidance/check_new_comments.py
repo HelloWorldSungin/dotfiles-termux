@@ -112,7 +112,6 @@ writing, software distributed under the License is distributed on an "AS IS" BAS
 WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
 specific language governing permissions and limitations under the License.""".split()
 )
-DROP_IN = re.compile(r"\.(service|timer|socket|mount|path|target|network|netdev|link)\.d/[^/]+\.conf$")
 HELP_CALLS = {"ArgumentParser", "add_parser", "print", "exit", "SystemExit", "write"}
 MARKER = re.compile(r"^(///|//|#|--|;|/\*+|\*+(?!/))\s*|\s*\*+/$")
 ROUTE_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace", "api_route"}
@@ -568,8 +567,6 @@ def line_comments(source: str, rules: Rules, markers: tuple[str, ...]) -> list[C
 
 
 def language_of(path: str, source: str) -> str | None:
-    if DROP_IN.search(path):
-        return "systemd"
     name = PurePosixPath(path).name
     stem = re.sub(r"\.(template|example)$", "", name)
     suffix = stem.rpartition(".")[2].lower()

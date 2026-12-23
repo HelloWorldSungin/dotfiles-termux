@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import check_new_comments
 
@@ -30,6 +31,11 @@ LONG = '"""Run the drill.\n\n    Restores the newest dump.\n    Counts the rows.
 
 class Repository(unittest.TestCase):
     def setUp(self):
+        outside_git = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        no_settings = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        environment = mock.patch.dict(os.environ, outside_git | no_settings, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
@@ -38,7 +44,7 @@ class Repository(unittest.TestCase):
 
     def git(self, *args, date=AFTER_THE_CHECK):
         env = {
-            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+            **os.environ,
             "GIT_AUTHOR_NAME": "Test",
             "GIT_AUTHOR_EMAIL": "test@example.invalid",
             "GIT_COMMITTER_NAME": "Test",
@@ -380,13 +386,6 @@ class ReadingEachLanguage(Repository):
         }
         after = {"a.py": "x = 1\n# now code\n", "b.py": before["b.py"].replace("x = \\\n", "")}
         self.assertEqual(self.change(after, before=before), ["a.py:2", "b.py:1"])
-
-    def test_unit_drop_ins_are_read(self):
-        path = "systemd/eth0.network.d/10-routing.conf"
-        self.assertEqual(
-            self.change({path: "[Route]\n; route the runner\n"}),
-            [f"{path}:2"],
-        )
 
     def test_a_bats_file_is_read_as_shell(self):
         kept = (
