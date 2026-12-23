@@ -89,6 +89,7 @@ b_need_termux() {
   esac
 }
 
+# b_check_dirs: ~/.termux and ~/.termux/boot must be plain directories (or absent).
 b_check_dirs() {
   for b_d in "$HOME/.termux" "$(b_dir)"; do
     if [ -L "$b_d" ]; then
@@ -217,6 +218,7 @@ b_do_connect() {
     b_fail "$FM_E_FAIL" 'CT110: not connected' 'Fingerprint not confirmed; nothing was connected.'
   fi
 
+  # 2. The route and session, through fm itself (same route contract).
   b_out=$(sh "$FM_ROOT/bin/fm" status 2>&1)
   b_rc=$?
   printf '%s\n' "$b_out"
@@ -231,6 +233,7 @@ b_do_connect() {
     *) b_fail "$b_rc" 'CT110: status failed' "fm status exited $b_rc; see fm status in Termux." ;;
   esac
 
+  # 3. The Lavish tunnel, reported separately from the successful status.
   if [ ! -f "$FM_ROOT/libexec/fm-port" ]; then
     b_done 'CT110 connected' 'Session running. This checkout has no fm port, so no Lavish tunnel was opened.' || true
     exit 0

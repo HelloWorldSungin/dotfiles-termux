@@ -198,6 +198,8 @@ fm_port_establish() {
         fm_die "$FM_E_FAIL" "tunnel $1 is running; its original route cannot be verified; fm port delete $1 first, then add the desired route"
       fi
       [ "$fm_ck_rc" -ne 2 ] || fm_die "$FM_E_FAIL" "master for $1 answered in an unrecognized form; refusing; inspect $fm_ctl"
+      # Master not answering: stale state. The add below reconnects fresh;
+      # renew keeps the definition so a failed reconnect can be retried.
       if [ "${fm_keep_def:-0}" -eq 1 ]; then
         rm -f "$fm_ctl" "$fm_dir/pid" "$fm_dir/start.err"
       else
@@ -247,6 +249,9 @@ fm_port_establish() {
   fi
   rm -f "$fm_err_file"
 
+  # The master answers on its control socket as soon as -f returns, but allow a
+  # short grace period rather than racing a just-forked mux listener. An
+  # unrecognized answer (rc 2) is never retried or adopted.
   fm_ck_rc=1
   fm_try=0
   while [ "$fm_try" -lt 6 ]; do

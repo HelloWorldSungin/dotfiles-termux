@@ -18,7 +18,7 @@ export FM_ROOT
 . "$FM_ROOT/lib/fm-common.sh"
 
 FM_ASKPASS_CHALLENGE_VERSION=v1
-FM_ASKPASS_RSA_2048_SIG_HEX=512
+FM_ASKPASS_MIN_RSA_2048_SIG_HEX=512
 FM_ASKPASS_COOLDOWN=10
 FM_ASKPASS_FINGERPRINT_TIMEOUT=60
 
@@ -77,7 +77,7 @@ fm_sign() {
   case $fm_sig in
     *[!0-9a-f]*) return 1 ;;
   esac
-  [ "${#fm_sig}" -ge "$FM_ASKPASS_RSA_2048_SIG_HEX" ]
+  [ "${#fm_sig}" -ge "$FM_ASKPASS_MIN_RSA_2048_SIG_HEX" ]
 }
 
 fm_fingerprint() {
