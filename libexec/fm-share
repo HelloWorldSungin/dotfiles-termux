@@ -1,6 +1,4 @@
 # shellcheck shell=sh
-# fm share REMOTE LOCAL_DIR: download one remote file and offer it to Android apps
-# through the system share sheet (Termux:API).
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"

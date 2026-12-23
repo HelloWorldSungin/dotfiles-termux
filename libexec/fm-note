@@ -1,15 +1,4 @@
 # shellcheck shell=sh
-# fm note [--stdin] [--upload [REMOTE_DIR]]: save a dictated or typed note.
-#
-# Dictation uses the Termux:API speech recognizer (termux-speech-to-text -p:
-# one partial result per line, the last non-blank line is the transcript;
-# output that starts with '{' is a Termux:API error object, never a note). --stdin reads typed text instead, so the same flow works without
-# a microphone. The note is always written first to a private local directory
-#   ${XDG_DATA_HOME:-~/.local/share}/fm/notes/note-YYYYmmdd-HHMMSS.txt
-# with exclusive create (never overwrites; a same-second name gets -1..-99).
-# --upload then sends that saved file through the same no-replace transfer as
-# fm push/shot to REMOTE_DIR or FM_UPLOAD_DIR, retrying a remote collision with
-# the same numbered suffix. The local note is kept whatever the upload outcome.
 # Nothing runs in the background and nothing syncs later.
 
 set -u
@@ -33,7 +22,6 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-# Validate the upload route before asking anyone to speak.
 if [ "$n_upload" -eq 1 ]; then
   fm_load_config
   fm_require_route
@@ -91,7 +79,6 @@ n_name=$n_stem.txt
 n_suffix=1
 while :; do
   n_path=$n_notes/$n_name
-  # noclobber: the redirection fails instead of replacing an existing name.
   if (set -C; printf '%s\n' "$n_text" >"$n_path") 2>/dev/null; then
     break
   fi

@@ -1,5 +1,4 @@
 # shellcheck shell=sh
-# fm status: read-only check that the configured Herdr session is running.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"

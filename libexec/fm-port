@@ -1,13 +1,4 @@
 # shellcheck shell=sh
-# fm port add|list|renew|delete: named loopback-only SSH tunnels from this device to
-# host dev ports (Lavish). LOCAL loopback -> REMOTE loopback, nothing else.
-#
-# This is the one fm command allowed to enable SSH forwarding. It never uses
-# fm_ssh (which pins ClearAllForwardings=yes); it builds its own ssh call with
-# an explicit -L 127.0.0.1:<local>:127.0.0.1:<remote>, -F none, and the same
-# literal route values from the device config, so no general SSH config, agent
-# identity or wildcard rule can add, widen or inherit a forwarding.
-#
 # Ownership model: one directory per tunnel under
 # ${XDG_STATE_HOME:-~/.local/state}/fm/ports/<name> holds the definition, the
 # ControlMaster socket fm started, and the master pid as reported by
@@ -33,8 +24,6 @@ takes over an existing listener.
 EOF
 }
 
-# fm_port_valid_name NAME: 1-32 chars, [a-z0-9] first, then [a-z0-9-]. Safe as
-# one path component under the state root and as a label in every message.
 fm_port_valid_name() {
   case $1 in
     [a-z0-9]*) ;;
@@ -46,8 +35,6 @@ fm_port_valid_name() {
   [ "${#1}" -le 32 ]
 }
 
-# fm_port_valid_port VALUE: plain digits, no leading zero, 1-65535. Anything
-# else (0, 65536+, signs, spaces, octal/hex looks) is refused before ssh.
 fm_port_valid_port() {
   case $1 in
     '' | 0* | *[!0-9]*) return 1 ;;
@@ -91,9 +78,6 @@ fm_port_husk() {
   [ ! -e "$1/def" ] && [ ! -e "$1/pid" ] && [ ! -e "$1/c" ]
 }
 
-# fm_port_check CTL ALIAS -> 0 live (fm_port_pid set), 1 not running, 2 the
-# master answered in a form fm cannot attribute. `ssh -O` never opens a
-# connection to ALIAS; it only talks to the control socket CTL.
 fm_port_check() {
   fm_port_pid=''
   fm_ck_out=$(command ssh -F none -T -o ProxyCommand=false -S "$1" -O check -- "$2" 2>&1)
@@ -116,8 +100,6 @@ fm_port_check() {
   return 0
 }
 
-# fm_port_exit_master CTL ALIAS: ask the master itself to exit over fm's own
-# control socket. Never a signal, never by pid.
 fm_port_exit_master() {
   command ssh -F none -T -o ProxyCommand=false -S "$1" -O exit -- "$2" 2>/dev/null
 }
@@ -141,14 +123,6 @@ fm_port_stop() {
   [ "$fm_stop_rc" -eq 1 ]
 }
 
-# fm_port_ssh_start LOCAL REMOTE CTL: the only place fm enables forwarding.
-# Same explicit route as fm_ssh (no general config, no agent), plus an exact
-# -L, ExitOnForwardFailure (a refused bind must fail, not silently continue),
-# GatewayPorts=no and an fm-owned ControlMaster so list/delete can attribute
-# the connection. The socket path is passed as a separate -S argument to
-# preserve spaces without SSH configuration quoting.
-# ClearAllForwardings is explicitly "no" on purpose: "yes" would also
-# clear the -L passed on this very command line.
 fm_port_ssh_start() {
   fm_ssh_run -F none -T -f -N \
     -o ClearAllForwardings=no \
@@ -211,9 +185,6 @@ fm_port_add() {
   fm_port_establish "$1" "$2" "$3"
 }
 
-# fm_port_establish NAME LOCAL_PORT REMOTE_PORT: with the lock held and the
-# route loaded, replace stale state for NAME and start a fresh master. Exits
-# through fm_die on any refusal, so renew calls it in a subshell per tunnel.
 fm_port_establish() {
   fm_dir=$fm_root_dir/$1
   fm_ctl=$fm_dir/c
@@ -227,8 +198,6 @@ fm_port_establish() {
         fm_die "$FM_E_FAIL" "tunnel $1 is running; its original route cannot be verified; fm port delete $1 first, then add the desired route"
       fi
       [ "$fm_ck_rc" -ne 2 ] || fm_die "$FM_E_FAIL" "master for $1 answered in an unrecognized form; refusing; inspect $fm_ctl"
-      # Master not answering: stale state. The add below reconnects fresh;
-      # renew keeps the definition so a failed reconnect can be retried.
       if [ "${fm_keep_def:-0}" -eq 1 ]; then
         rm -f "$fm_ctl" "$fm_dir/pid" "$fm_dir/start.err"
       else
@@ -255,8 +224,6 @@ fm_port_establish() {
     fm_die "$FM_E_FAIL" "cannot write tunnel state in $fm_dir"
   fi
 
-  # The master's stderr (auth and bind diagnostics) is the user's diagnostic;
-  # capture it for the message and show it.
   fm_err_file=$fm_dir/start.err
   if ! fm_port_ssh_start "$2" "$3" "$fm_ctl" 2>"$fm_err_file"; then
     fm_err_txt=$(fm_trim "$(cat "$fm_err_file" 2>/dev/null)" || printf '%s' '?')
@@ -280,9 +247,6 @@ fm_port_establish() {
   fi
   rm -f "$fm_err_file"
 
-  # The master answers on its control socket as soon as -f returns, but allow a
-  # short grace period rather than racing a just-forked mux listener. An
-  # unrecognized answer (rc 2) is never retried or adopted.
   fm_ck_rc=1
   fm_try=0
   while [ "$fm_try" -lt 6 ]; do

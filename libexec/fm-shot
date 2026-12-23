@@ -1,6 +1,4 @@
 # shellcheck shell=sh
-# fm shot [REMOTE_DIR]: upload the newest device screenshot.
-#
 # Screenshot directory assumptions need device verification; see the
 # files-and-photos checklist in docs/tracer.md. Unlike push, a name collision is
 # resolved by retrying with name-1.ext up to name-99.ext instead of failing:

@@ -1,20 +1,4 @@
 # shellcheck shell=sh
-# fm profile: explicit, reversible Termux presets for ~/.termux/termux.properties.
-#
-#   fm profile list | show NAME | status | apply NAME | reset
-#
-# A preset is a static file under config/profiles/. Applying one writes it into the
-# same marked block bootstrap.sh owns, preceded by a header that records the
-# preset name and a checksum of the body. Ownership rules:
-#   - preserve bytes outside the block except its separator boundary, described
-#     in docs/profiles.md; settings Termux would also read must survive;
-#   - a setting the preset also sets OUTSIDE the block is the user's: apply
-#     refuses instead of overriding it, there is no force option;
-#   - a block whose body no longer matches its recorded checksum was edited by
-#     hand: apply and reset refuse instead of discarding the edit;
-#   - a symlinked or non-regular file, damaged markers, or an XDG settings file
-#     that Termux would stop reading are refused, never worked around.
-# Nothing here selects a profile by itself: no hardware detection, no daemon.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
@@ -53,7 +37,6 @@ p_valid_name() {
   [ "${#1}" -le 32 ]
 }
 
-# p_source NAME: path of the preset file; refuses an unknown or malformed name.
 p_source() {
   p_valid_name "$1" || fm_die "$FM_E_USAGE" "invalid profile name '$1' (see: fm profile list)"
   p_src=$FM_ROOT/config/profiles/$1.properties
@@ -74,13 +57,10 @@ p_describe() {
   sed -n "1s/^# $1: //p" "$p_src"
 }
 
-# p_body SOURCE: the preset text, newline-terminated.
 p_body() { awk '{ print }' "$1"; }
 
-# p_sum FILE: "crc size" of FILE.
 p_sum() { cksum <"$1"; }
 
-# p_render NAME: the complete marked block for a preset.
 p_render() {
   p_source "$1"
   p_body "$p_src" >"$p_work/body" || return 1
@@ -91,10 +71,6 @@ p_render() {
     printf '%s\n' "$END_MARK"
 }
 
-# p_scan FILE USEMARKS: "LINE<TAB>KEY" for properties outside the managed block
-# when USEMARKS=1. Match Android's java.util.Properties for supported input;
-# refuse unsupported whitespace and ambiguous continuations rather than miss
-# a user-owned key. See docs/profiles.md for the refusal boundaries.
 p_scan() {
   LC_ALL=C awk -F'\t' -v b="$BEGIN_MARK" -v e="$END_MARK" -v usemarks="$2" '
     function hexval(h,   i, c, v, d) {
@@ -168,7 +144,6 @@ p_scan() {
   ' "$1"
 }
 
-# p_inside FILE: the lines between the markers (header included).
 p_inside() {
   awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
     $0 == b { inb = 1; next }
@@ -177,10 +152,6 @@ p_inside() {
   ' "$1"
 }
 
-# p_inspect: examine the target and set
-#   p_tgt, p_state (absent intact outdated edited modified unknown conflict
-#   damaged unsafe shadowed), p_profile, p_detail, p_have_block, p_bl, p_el, p_conflicts
-# without changing anything.
 p_inspect() {
   p_tgt=${HOME:?HOME is not set}/.termux/termux.properties
   p_state=absent p_profile=none p_detail='' p_have_block=0 p_bl='' p_el='' p_conflicts=''
@@ -216,8 +187,6 @@ p_inspect() {
   }
   p_nb=$(grep -c -x -F -e "$BEGIN_MARK" "$p_tgt" || true)
   p_ne=$(grep -c -x -F -e "$END_MARK" "$p_tgt" || true)
-  # A marker with a carriage return (an editor converted the file to CRLF) is
-  # not recognized as ours; refuse rather than treat the block as unmanaged text.
   p_nb_lf=$(tr -d '\r' <"$p_tgt" | grep -c -x -F -e "$BEGIN_MARK" || true)
   p_ne_lf=$(tr -d '\r' <"$p_tgt" | grep -c -x -F -e "$END_MARK" || true)
   if [ "$p_nb_lf" -ne "$p_nb" ] || [ "$p_ne_lf" -ne "$p_ne" ]; then
@@ -295,8 +264,6 @@ p_inspect() {
   return 0
 }
 
-# p_find_conflicts PRESET: "LINE<TAB>KEY" for settings the preset also sets that
-# appear in the target outside the managed block.
 p_find_conflicts() {
   [ -f "$p_tgt" ] || return 0
   for p_scan_src in "$@"; do p_scan "$p_scan_src" 0 || return 1; done >"$p_work/preset.keys" || return 1
@@ -306,7 +273,6 @@ p_find_conflicts() {
 p_say() { printf 'fm profile: %s\n' "$*"; }
 p_warn() { printf 'fm: warning: %s\n' "$*" >&2; }
 
-# p_refuse_state: turn an unusable inspected state into a refusal.
 p_refuse_state() {
   case $p_state in
     unsafe | damaged | shadowed | edited | modified | unknown)
@@ -314,9 +280,6 @@ p_refuse_state() {
   esac
 }
 
-# p_commit CANDIDATE: write CANDIDATE over the target atomically, saving the
-# first-change copy <file>.dotfiles-termux.bak like bootstrap.sh (never
-# overwritten later; fm has no restore command, see docs/profiles.md).
 p_commit() {
   p_dir=${p_tgt%/*}
   mkdir -p "$p_dir" || fm_die "$FM_E_FAIL" "cannot create $p_dir"
@@ -417,7 +380,6 @@ p_do_reset() {
     p_say "no managed block in $p_tgt; nothing to reset"
     return 0
   fi
-  # Drop the block and the one blank separator line apply put in front of it.
   p_skip_from=$p_bl
   if [ "$p_bl" -gt 1 ]; then
     p_previous=$(sed -n "$((p_bl - 1))p" "$p_tgt") || fm_die "$FM_E_FAIL" "cannot read settings boundary; nothing was changed"

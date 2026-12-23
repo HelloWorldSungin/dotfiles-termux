@@ -1,5 +1,4 @@
 # shellcheck shell=sh
-# fm config: print the resolved configuration. Never touches the network.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
