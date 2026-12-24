@@ -377,6 +377,8 @@ sys.exit(255)
         printf '{"sessions":[{"name":"%s","default":false,"running":false,"socket_path":"/x/a.sock","session_dir":"/x/a"},{"name":"%s","default":false,"running":true,"socket_path":"/x/b.sock","session_dir":"/x/b","instance_id":"%s"}]}\n' "$session" "$session" "$instance_id" ;;
       id_dupkey)
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s","instance_id":"%s"}]}\n' "$session" "$instance_id" "$instance_id" ;;
+      id_second_document)
+        printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"}]}\ntrue\n' "$session" "$instance_id" ;;
       id_trailing)
         printf '{"sessions":[{"name":"%s","default":false,"running":true,"socket_path":"/x/s.sock","session_dir":"/x/s","instance_id":"%s"}]}\nextra\n' "$session" "$instance_id" ;;
       id_pretty_with_connection_error)

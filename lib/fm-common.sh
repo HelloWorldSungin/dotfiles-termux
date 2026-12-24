@@ -1,5 +1,4 @@
 # shellcheck shell=sh
-#   - every remote word and ssh option is validated before it reaches ssh
 
 # shellcheck disable=SC2034
 FM_E_OK=0
@@ -118,8 +117,6 @@ fm_validate_config() {
     esac
   fi
   if [ -n "$FM_SESSION" ]; then
-    # Mirrors Herdr's session-name rule, and additionally refuses a leading
-    # '-' or '.' so the name can never be parsed as an option or path.
     case $FM_SESSION in
       [!A-Za-z0-9]* | *[!A-Za-z0-9._-]*)
         fm_die "$FM_E_USAGE" "FM_SESSION may only contain letters, digits, . _ - and must start with a letter or digit" ;;
@@ -200,8 +197,6 @@ fm_askpass_preload() {
   done
 }
 
-# Callers must validate session words or shell-quote transfer paths before
-# passing them here: ssh joins remote arguments into a shell command string.
 fm_ssh() {
   fm_ssh_with -T "$@"
 }

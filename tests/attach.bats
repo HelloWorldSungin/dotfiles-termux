@@ -100,12 +100,27 @@ attach_calls_ok() {
 }
 
 @test "malformed discovery documents are refused before any attach call" {
-  for mode in id_valid_if_space_stripped id_newline id_truncated id_dup_stopped id_dupkey id_dup_sessions id_dup_sessions_nonempty id_dup_container id_missing_socket_path id_wrongtype_socket_path id_missing_session_dir id_wrongtype_session_dir id_wrongtype_connection_error id_neighbor_wrongtype id_trailing id_wrongtype id_malformed garbage empty; do
+  for mode in id_second_document id_valid_if_space_stripped id_newline id_truncated id_dup_stopped id_dupkey id_dup_sessions id_dup_sessions_nonempty id_dup_container id_missing_socket_path id_wrongtype_socket_path id_missing_session_dir id_wrongtype_session_dir id_wrongtype_connection_error id_neighbor_wrongtype id_trailing id_wrongtype id_malformed garbage empty; do
     reset_fakes
     FAKE_LIST_SCRIPT=$mode attach_with_pty
     [ "$status" -eq 3 ] || { echo "mode $mode is not a session list Herdr would publish (SessionInfo in its src/session.rs), want exit 3, got $status: $output"; return 1; }
     [[ $output == *"malformed"* ]] || { echo "mode $mode did not report malformed discovery: $output"; return 1; }
     [ "$(count_calls '^ssh[|]')" -eq 1 ] || { echo "mode $mode made extra ssh calls"; calls; return 1; }
+    refute grep -q 'attach-existing' "$FAKE_LOG"
+  done
+}
+
+@test "a parser fault cannot put a malformed id into the remote command" {
+  real_jq=$(command -v jq)
+  for bad in '0123456789abcdef0123456789abcde;' '0123'; do
+    reset_fakes
+    printf '#!/bin/sh\ncase " $* " in\n  *" --arg name "*) "%s" "$@" | sed "s/^id:.*/id:%s/" ;;\n  *) exec "%s" "$@" ;;\nesac\n' \
+      "$real_jq" "$bad" "$real_jq" >"$FIXTURES/jq"
+    chmod +x "$FIXTURES/jq"
+    FAKE_LIST_SCRIPT=id attach_with_pty
+    [ "$status" -eq 3 ] || { echo "id $bad -> $status: $output"; return 1; }
+    [[ $output == *"malformed instance id"* ]]
+    [ "$(count_calls '^ssh[|]')" -eq 1 ]
     refute grep -q 'attach-existing' "$FAKE_LOG"
   done
 }

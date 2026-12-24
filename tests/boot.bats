@@ -14,6 +14,7 @@ setup() {
 teardown() {
   "$FM" port delete lavish >/dev/null 2>&1 || true
   chmod -R u+w "$BATS_TEST_TMPDIR" 2>/dev/null || true
+  [ ! -e "$FAKE_LOG.wake" ] || { echo "a wake lock was taken" >&2; return 1; }
   no_signal_attempted
 }
 
@@ -86,6 +87,13 @@ tap() {
   [ ! -e "$SANDBOX/fm-boot" ]
   run "$FM" boot status
   [[ $output == *": blocked"* ]]
+  rm "$HOME/.termux/boot"
+  : >"$HOME/.termux/boot"
+  for op in install remove; do
+    run "$FM" boot "$op"
+    [ "$status" -eq 7 ]
+    [[ $output == *"is not a directory"* ]]
+  done
 }
 
 @test "a script written for another checkout is refreshed, never duplicated" {
@@ -191,6 +199,8 @@ tap() {
   [[ $(note content) == *Twingate* ]]
   [ "$(note button1)" = Retry ]
   [ "$(count_calls '[|]-L[|]')" -eq 0 ]
+  [ "$(count_calls '^termux-fingerprint[|]')" -eq 1 ]
+  [ "$(count_calls '^ssh[|]')" -eq 1 ]
   unset FAKE_LIST_SCRIPT
   tap button1
   [ "$status" -eq 0 ]

@@ -16,6 +16,23 @@ speak() { printf '%s' "$1" >"$FAKE_STATE/speech"; }
 note_files() { find "$NOTES" -type f 2>/dev/null | LC_ALL=C sort; }
 saved_path() { printf '%s\n' "$output" | sed -n 's/^saved //p'; }
 
+run_until_background_children_exit() {
+  local seen left eof=0
+  exec {left}< <(exec sh -c '"$@" 9>&1 >"$0" 2>&1; echo "$?"' "$BATS_TEST_TMPDIR/out" "$@" 3>&-)
+  IFS= read -r -t 20 -d '' seen <&"$left" || eof=$?
+  exec {left}<&-
+  [ "$eof" -eq 1 ] || {
+    if [ -z "$seen" ]; then
+      echo "the command did not return within 20 seconds" >&2
+    else
+      echo "a background child outlived the command by 20 seconds" >&2
+    fi
+    return 1
+  }
+  status=${seen%$'\n'}
+  output=$(cat "$BATS_TEST_TMPDIR/out")
+}
+
 fixed_clock() {
   printf '#!/bin/sh\necho 20260102-030405\n' >"$FIXTURES/date"
   chmod +x "$FIXTURES/date"
@@ -165,11 +182,14 @@ fixed_clock() {
 @test "a failed upload keeps the local note and says where it is" {
   write_config "FM_UPLOAD_DIR=$UP"
   speak 'keep me'
-  FAKE_FILE_MODE=255 run "$FM" note --upload
+  FAKE_FILE_MODE=255 run_until_background_children_exit "$FM" note --upload
   [ "$status" -eq 4 ]
+  [ "$(count_calls '^ssh[|]')" -eq 1 ]
   [[ $output == *"outcome unknown"*"kept at $NOTES/note-"* ]]
-  FAKE_FILE_MODE=11 run "$FM" note --upload
+  reset_fakes
+  FAKE_FILE_MODE=11 run_until_background_children_exit "$FM" note --upload
   [ "$status" -eq 1 ]
+  [ "$(count_calls '^ssh[|]')" -eq 1 ]
   [[ $output == *"kept at $NOTES/note-"* ]]
   [ "$(note_files | wc -l)" -eq 2 ]
   [ -z "$(find "$UP" -type f)" ]

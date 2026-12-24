@@ -398,6 +398,17 @@ make_download() {
   [ ! -e "$UP/pwned2" ] && [ ! -e "$HOME/pwned2" ]
 }
 
+@test "pull: a destination folder named like a shell command is never run by the temp file cleanup" {
+  write_config
+  printf 'payload' >"$UP/a.txt"
+  mkdir -p "$SANDBOX/x;touch injected;"
+  cd "$SANDBOX"
+  run "$FM" pull "$UP/a.txt" "$SANDBOX/x;touch injected;/"
+  [ "$status" -eq 0 ]
+  cmp "$UP/a.txt" "$SANDBOX/x;touch injected;/a.txt"
+  [ ! -e "$SANDBOX/injected" ]
+}
+
 @test "pull: a leading-dash local name and a leading-dash relative remote path are safe" {
   write_config
   printf 'dash' >"$UP/-weird.txt"

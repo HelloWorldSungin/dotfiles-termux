@@ -1,5 +1,4 @@
 # shellcheck shell=sh
-# Nothing runs in the background and nothing syncs later.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
