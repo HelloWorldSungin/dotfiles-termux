@@ -18,7 +18,7 @@ saved_path() { printf '%s\n' "$output" | sed -n 's/^saved //p'; }
 
 run_until_background_children_exit() {
   local seen left eof=0
-  exec {left}< <(exec 3>&-; st=0; "$@" 9>&1 >"$BATS_TEST_TMPDIR/out" 2>&1 || st=$?; echo "$st")
+  exec {left}< <(exec sh -c '"$@" 9>&1 >"$0" 2>&1; echo "$?"' "$BATS_TEST_TMPDIR/out" "$@" 3>&-)
   IFS= read -r -t 20 -d '' seen <&"$left" || eof=$?
   exec {left}<&-
   [ "$eof" -eq 1 ] || {
