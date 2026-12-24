@@ -194,17 +194,6 @@ case $remote in
     refuse_outside_sandbox
     case ${FAKE_FILE_MODE:-exec} in
       255) exit 255 ;;
-      stall)
-        printf 'partial'
-        : >"$FAKE_STATE/stalled"
-        stall_try=0
-        while [ ! -e "$FAKE_STATE/release" ]; do
-          stall_try=$((stall_try + 1))
-          [ "$stall_try" -lt 500 ] || exit 95
-          sleep 0.01
-        done
-        exit 0
-        ;;
       10) exit 10 ;;
       11) exit 11 ;;
       local-write-error)

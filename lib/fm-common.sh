@@ -323,6 +323,10 @@ fm_upload_one() {
   return $?
 }
 
+# fm_cleanup_on_signal TMP: arm traps so an interrupted transfer removes
+# its own local temp file. EXIT covers normal failure paths too. The path is
+# kept in a fixed global and referenced from single-quoted traps, so nothing
+# from the path is ever interpolated into a command string.
 fm_cleanup_on_signal() {
   FM_CLEANUP_FILE=$1
   trap 'rm -f "$FM_CLEANUP_FILE"' EXIT

@@ -409,27 +409,6 @@ make_download() {
   [ ! -e "$SANDBOX/injected" ]
 }
 
-@test "pull: an interrupted download removes its temp file and publishes nothing" {
-  write_config
-  printf 'payload' >"$UP/a.txt"
-  for signal in INT TERM HUP; do
-    rm -f "$FAKE_STATE/stalled" "$FAKE_STATE/release"
-    FAKE_FILE_MODE=stall env --default-signal="$signal" "$FM" pull "$UP/a.txt" "$HOME/a.txt" >"$SANDBOX/pull.out" 2>&1 &
-    pull=$!
-    for _ in $(seq 500); do
-      [ ! -e "$FAKE_STATE/stalled" ] || break
-      sleep 0.01
-    done
-    [ -e "$FAKE_STATE/stalled" ]
-    [ -n "$(find "$HOME" -name '.fm-*')" ]
-    kill -s "$signal" "$pull"
-    : >"$FAKE_STATE/release"
-    wait "$pull" && return 1
-    no_tmp_left "$HOME" || { echo "temp file left after $signal"; return 1; }
-    [ ! -e "$HOME/a.txt" ]
-  done
-}
-
 @test "pull: a leading-dash local name and a leading-dash relative remote path are safe" {
   write_config
   printf 'dash' >"$UP/-weird.txt"

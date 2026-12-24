@@ -14,6 +14,7 @@ setup() {
 teardown() {
   "$FM" port delete lavish >/dev/null 2>&1 || true
   chmod -R u+w "$BATS_TEST_TMPDIR" 2>/dev/null || true
+  [ ! -e "$FAKE_LOG.wake" ] || { echo "a wake lock was taken" >&2; return 1; }
   no_signal_attempted
 }
 
@@ -171,7 +172,6 @@ tap() {
   [ "$(sed -n 1p "$FAKE_LOG" | cut -d '|' -f 1)" = termux-fingerprint ]
   grep -qF 'termux-fingerprint|-t|Connect to CT110|' "$FAKE_LOG"
   grep -q '^ssh|.*|herdr|session|list|--json$' "$FAKE_LOG"
-  refute grep '^termux-wake' "$FAKE_LOG"
   grep -q -- '^ssh|.*|-L|127.0.0.1:14387:127.0.0.1:4387|' "$FAKE_LOG"
   [ "$(note title)" = 'CT110 connected' ]
   [[ $(note content) == *'http://127.0.0.1:14387'* ]]

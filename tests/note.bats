@@ -17,7 +17,13 @@ note_files() { find "$NOTES" -type f 2>/dev/null | LC_ALL=C sort; }
 saved_path() { printf '%s\n' "$output" | sed -n 's/^saved //p'; }
 
 run_until_background_children_exit() {
-  run sh -c 'exec "$@" 9>&1' _ "$@"
+  local seen left eof=0
+  exec {left}< <(st=0; "$@" 9>&1 >"$BATS_TEST_TMPDIR/out" 2>&1 3>&- || st=$?; echo "$st")
+  IFS= read -r -t 20 -d '' seen <&"$left" || eof=$?
+  exec {left}<&-
+  [ "$eof" -eq 1 ] || { echo "a background child outlived the command by 20 seconds" >&2; return 1; }
+  status=${seen%$'\n'}
+  output=$(cat "$BATS_TEST_TMPDIR/out")
 }
 
 fixed_clock() {
@@ -173,8 +179,10 @@ fixed_clock() {
   [ "$status" -eq 4 ]
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
   [[ $output == *"outcome unknown"*"kept at $NOTES/note-"* ]]
-  FAKE_FILE_MODE=11 run "$FM" note --upload
+  reset_fakes
+  FAKE_FILE_MODE=11 run_until_background_children_exit "$FM" note --upload
   [ "$status" -eq 1 ]
+  [ "$(count_calls '^ssh[|]')" -eq 1 ]
   [[ $output == *"kept at $NOTES/note-"* ]]
   [ "$(note_files | wc -l)" -eq 2 ]
   [ -z "$(find "$UP" -type f)" ]
