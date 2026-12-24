@@ -1,0 +1,2 @@
+#!/bin/sh
+printf 'termux-wake-lock\n' >>"${FAKE_LOG:?}"

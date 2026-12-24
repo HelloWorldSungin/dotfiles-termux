@@ -392,6 +392,23 @@ exit_calls() { grep -E '\|-O\|exit\|' "$FAKE_LOG" || true; }
   [ "$status" -eq 2 ]
   [[ $output == *"unreadable"* ]]
   [ -d "$(state_root)/lavish" ]
+  printf 'local=7431\nremote=7431\nalias=ct\nextra=1\n' >"$(state_root)/lavish/def"
+  run "$FM" port delete lavish
+  [ "$status" -eq 2 ]
+  [[ $output == *"unreadable"* ]]
+  [ -d "$(state_root)/lavish" ]
+}
+
+@test "state with a pid or a socket but no definition is never discarded" {
+  write_config
+  for left in pid c; do
+    mkdir -p "$(state_root)/half"
+    : >"$(state_root)/half/$left"
+    run "$FM" port delete half
+    [ "$status" -eq 2 ]
+    [ -e "$(state_root)/half/$left" ]
+    rm -r "$(state_root)/half"
+  done
 }
 
 @test "reconnect: add over dead state re-establishes the same tunnel" {

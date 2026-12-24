@@ -209,6 +209,15 @@ fingerprint_calls() { count_calls '^termux-fingerprint[|]'; }
   [ ! -e "$COOL" ]
 }
 
+@test "a refusal writes nothing through a symlinked state folder" {
+  keystore_config
+  mkdir -p "$SANDBOX/elsewhere" "$XDG_STATE_HOME"
+  ln -s "$SANDBOX/elsewhere" "$XDG_STATE_HOME/fm"
+  FAKE_KEYSTORE=expired run --separate-stderr "$ASKPASS" "$PROMPT"
+  [ "$status" -eq 1 ]
+  [ -z "$(ls -A "$SANDBOX/elsewhere")" ]
+}
+
 @test "the cooldown ignores garbage and future times, never follows a symlink, and prompt refusals do not start it" {
   keystore_config
   run --separate-stderr "$ASKPASS" "Are you sure you want to continue connecting (yes/no/[fingerprint])? "

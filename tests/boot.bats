@@ -86,6 +86,13 @@ tap() {
   [ ! -e "$SANDBOX/fm-boot" ]
   run "$FM" boot status
   [[ $output == *": blocked"* ]]
+  rm "$HOME/.termux/boot"
+  : >"$HOME/.termux/boot"
+  for op in install remove; do
+    run "$FM" boot "$op"
+    [ "$status" -eq 7 ]
+    [[ $output == *"is not a directory"* ]]
+  done
 }
 
 @test "a script written for another checkout is refreshed, never duplicated" {
@@ -164,6 +171,7 @@ tap() {
   [ "$(sed -n 1p "$FAKE_LOG" | cut -d '|' -f 1)" = termux-fingerprint ]
   grep -qF 'termux-fingerprint|-t|Connect to CT110|' "$FAKE_LOG"
   grep -q '^ssh|.*|herdr|session|list|--json$' "$FAKE_LOG"
+  refute grep '^termux-wake' "$FAKE_LOG"
   grep -q -- '^ssh|.*|-L|127.0.0.1:14387:127.0.0.1:4387|' "$FAKE_LOG"
   [ "$(note title)" = 'CT110 connected' ]
   [[ $(note content) == *'http://127.0.0.1:14387'* ]]
@@ -191,6 +199,8 @@ tap() {
   [[ $(note content) == *Twingate* ]]
   [ "$(note button1)" = Retry ]
   [ "$(count_calls '[|]-L[|]')" -eq 0 ]
+  [ "$(count_calls '^termux-fingerprint[|]')" -eq 1 ]
+  [ "$(count_calls '^ssh[|]')" -eq 1 ]
   unset FAKE_LIST_SCRIPT
   tap button1
   [ "$status" -eq 0 ]

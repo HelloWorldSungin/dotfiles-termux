@@ -165,8 +165,10 @@ fixed_clock() {
 @test "a failed upload keeps the local note and says where it is" {
   write_config "FM_UPLOAD_DIR=$UP"
   speak 'keep me'
-  FAKE_FILE_MODE=255 run "$FM" note --upload
+  # run returns only once every process holding fd 9 has exited, background ones included.
+  FAKE_FILE_MODE=255 run sh -c 'exec "$1" note --upload 9>&1' _ "$FM"
   [ "$status" -eq 4 ]
+  [ "$(count_calls '^ssh[|]')" -eq 1 ]
   [[ $output == *"outcome unknown"*"kept at $NOTES/note-"* ]]
   FAKE_FILE_MODE=11 run "$FM" note --upload
   [ "$status" -eq 1 ]

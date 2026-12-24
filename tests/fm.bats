@@ -118,22 +118,31 @@ CFG
   [ "$status" -eq 2 ]
 }
 
-@test "hostile values are rejected, never executed, and never reach ssh" {
-  export FM_CONFIG=$SANDBOX/fm.conf
+@test "hostile values are rejected by name, never executed, and never reach ssh" {
   for host in '-oProxyCommand=touch$IFS'"$SANDBOX"/pwned 'ct;touch pwned' '$(touch '"$SANDBOX"'/pwned)' 'a b' '`touch x`' 'ct|x' 'ct&' '.hidden' 'user@host' ''; do
-    printf 'FM_HOST=%s\nFM_SESSION=work\n' "$host" >"$FM_CONFIG"
-    run "$FM" attach
-    [ "$status" -eq 2 ] || { echo "accepted host: $host"; return 1; }
+    write_config "FM_HOST=$host
+"
+    run "$FM" status
+    [[ $status -eq 2 && $output == *FM_HOST* ]] || { echo "accepted host: $host"; return 1; }
   done
   for sess in 'a b' 'x;y' '$(id)' '-x' '.x' '../x' 'a/b' "$(printf 'a%.0s' $(seq 65))"; do
-    printf 'FM_HOST=ct\nFM_SESSION=%s\n' "$sess" >"$FM_CONFIG"
-    run "$FM" attach
-    [ "$status" -eq 2 ] || { echo "accepted session: $sess"; return 1; }
+    write_config "FM_SESSION=$sess
+"
+    run "$FM" status
+    [[ $status -eq 2 && $output == *FM_SESSION* ]] || { echo "accepted session: $sess"; return 1; }
   done
   for bin in 'herdr;id' '-x' 'a b' '$(id)'; do
-    printf 'FM_HOST=ct\nFM_SESSION=work\nFM_HERDR_BIN=%s\n' "$bin" >"$FM_CONFIG"
-    run "$FM" attach
-    [ "$status" -eq 2 ] || { echo "accepted herdr bin: $bin"; return 1; }
+    write_config "FM_HERDR_BIN=$bin
+"
+    run "$FM" status
+    [[ $status -eq 2 && $output == *FM_HERDR_BIN* ]] || { echo "accepted herdr bin: $bin"; return 1; }
+  done
+  for key in '-x' '.x' 'a b' '../other'; do
+    write_config "FM_KEY_NAME=$key
+"
+    : >"$HOME/.ssh/$key"
+    run "$FM" status
+    [[ $status -eq 2 && $output == *FM_KEY_NAME* ]] || { echo "accepted key name: $key"; return 1; }
   done
   [ ! -e "$SANDBOX/pwned" ] && [ ! -e pwned ]
   [ "$(count_calls '^ssh')" -eq 0 ]
