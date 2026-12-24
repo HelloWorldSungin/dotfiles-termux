@@ -18,10 +18,17 @@ saved_path() { printf '%s\n' "$output" | sed -n 's/^saved //p'; }
 
 run_until_background_children_exit() {
   local seen left eof=0
-  exec {left}< <(st=0; "$@" 9>&1 >"$BATS_TEST_TMPDIR/out" 2>&1 3>&- || st=$?; echo "$st")
+  exec {left}< <(exec 3>&-; st=0; "$@" 9>&1 >"$BATS_TEST_TMPDIR/out" 2>&1 || st=$?; echo "$st")
   IFS= read -r -t 20 -d '' seen <&"$left" || eof=$?
   exec {left}<&-
-  [ "$eof" -eq 1 ] || { echo "a background child outlived the command by 20 seconds" >&2; return 1; }
+  [ "$eof" -eq 1 ] || {
+    if [ -z "$seen" ]; then
+      echo "the command did not return within 20 seconds" >&2
+    else
+      echo "a background child outlived the command by 20 seconds" >&2
+    fi
+    return 1
+  }
   status=${seen%$'\n'}
   output=$(cat "$BATS_TEST_TMPDIR/out")
 }
