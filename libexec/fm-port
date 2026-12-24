@@ -1,13 +1,4 @@
 # shellcheck shell=sh
-# Ownership model: one directory per tunnel under
-# ${XDG_STATE_HOME:-~/.local/state}/fm/ports/<name> holds the definition, the
-# ControlMaster socket fm started, and the master pid as reported by
-# `ssh -O check`. fm never signals by pid (a recorded pid can be reused by an
-# unrelated process): the only way fm stops a master is `ssh -O exit` over its
-# own control socket, and only after `ssh -O check` confirmed a live master
-# whose reported pid matches the recorded one. A busy local port is never
-# authority to stop a process or take over its listener; fm reports the
-# conflict and leaves every existing listener alone.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
@@ -51,9 +42,6 @@ fm_port_root() {
   printf '%s/fm/ports\n' "$fm_state_root"
 }
 
-# fm_port_def_read DIR: read the definition file into fm_def_local,
-# fm_def_remote and fm_def_alias. Refuses a missing or unparsable definition:
-# fail closed rather than guessing what a tunnel forwards.
 fm_port_def_read() {
   fm_def_local='' fm_def_remote='' fm_def_alias=''
   [ -f "$1/def" ] || return 1
@@ -72,8 +60,6 @@ fm_port_def_read() {
     esac
 }
 
-# fm_port_husk DIR: a state directory with neither definition, pid nor socket.
-# Only an interrupted add leaves that; safe for fm to discard.
 fm_port_husk() {
   [ ! -e "$1/def" ] && [ ! -e "$1/pid" ] && [ ! -e "$1/c" ]
 }
@@ -144,10 +130,6 @@ fm_port_ssh_start() {
     -- "$FM_HOST"
 }
 
-# fm_port_live_elsewhere LOCAL EXCLUDE_NAME: does a live fm-managed tunnel
-# already bind LOCAL? On success sets fm_other_name to its name and returns 0;
-# returns 1 otherwise. Only fm's own state is consulted; a foreign listener
-# is ssh's to refuse at bind time, never fm's to signal.
 fm_port_live_elsewhere() {
   fm_other_name=''
   fm_pe_root=$(fm_port_root) || exit "$?"
@@ -198,8 +180,6 @@ fm_port_establish() {
         fm_die "$FM_E_FAIL" "tunnel $1 is running; its original route cannot be verified; fm port delete $1 first, then add the desired route"
       fi
       [ "$fm_ck_rc" -ne 2 ] || fm_die "$FM_E_FAIL" "master for $1 answered in an unrecognized form; refusing; inspect $fm_ctl"
-      # Master not answering: stale state. The add below reconnects fresh;
-      # renew keeps the definition so a failed reconnect can be retried.
       if [ "${fm_keep_def:-0}" -eq 1 ]; then
         rm -f "$fm_ctl" "$fm_dir/pid" "$fm_dir/start.err"
       else

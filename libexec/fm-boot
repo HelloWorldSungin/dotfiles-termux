@@ -1,12 +1,4 @@
 # shellcheck shell=sh
-# Attendance is structural. Termux:Boot runs its scripts after the first unlock,
-# when a recent-unlock Keystore window would already be open, so the boot script
-# itself must never use a credential: `notify` never calls ssh, termux-keystore,
-# termux-fingerprint or termux-wake-lock, starts no tunnel and no loop. Only a tap
-# on Connect runs `connect`: a fingerprint presence check (a confirmation against
-# a stray tap, not a security boundary), then `fm status`, then the Lavish tunnel
-# (`fm port add lavish 14387 4387`). The notification is replaced with the outcome
-# and a Retry button. Nothing retries by itself and no wake lock is taken.
 
 set -u
 . "${FM_ROOT:?run through bin/fm}/lib/fm-common.sh"
@@ -89,7 +81,6 @@ b_need_termux() {
   esac
 }
 
-# b_check_dirs: ~/.termux and ~/.termux/boot must be plain directories (or absent).
 b_check_dirs() {
   for b_d in "$HOME/.termux" "$(b_dir)"; do
     if [ -L "$b_d" ]; then

@@ -44,8 +44,6 @@ fm_unlock_hint="the Android Keystore did not sign: lock and unlock the phone, th
 fm_cool_dir=${XDG_STATE_HOME:-$HOME/.local/state}/fm
 fm_cool_file=$fm_cool_dir/askpass-refused
 
-# fm_cool_refuse [REASON]: remember a Keystore refusal (best effort; never a
-# symlink) and exit with the unlock hint.
 fm_cool_refuse() {
   if [ ! -L "$fm_cool_dir" ] && [ ! -L "$fm_cool_file" ] &&
     (umask 077 && mkdir -p "$fm_cool_dir") 2>/dev/null; then

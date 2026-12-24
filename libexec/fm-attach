@@ -22,15 +22,6 @@ fm_rc=$?
 [ "$fm_rc" -ne 255 ] || fm_die "$FM_E_CONNECT" "could not reach $FM_HOST over SSH"
 [ "$fm_rc" -eq 0 ] || fm_die "$FM_E_REMOTE" "herdr could not be queried on $FM_HOST (exit $fm_rc); check FM_HERDR_BIN"
 
-# The answer is one complete JSON document of the shape Herdr prints:
-#   {"sessions":[{"name":str,"default":bool,"running":bool,
-#                 ["connection_error":str,] "socket_path":str,
-#                 "session_dir":str, ["instance_id":str]}, ...]}
-# Anything else is refused whole: truncated or trailing text, a repeated key,
-# a repeated session name, or an entry of the wrong shape. No part of a bad
-# document is ever selected from, and values are checked as published (nothing
-# is stripped or normalized). Verdict, one of:
-#   malformed | absent (no such session, or not running) | noid | id:<32 hex>
 fm_text_jq='
   if all(scan("\\\\(?:u[dD][89aAbB][0-9a-fA-F]{2}\\\\u[dD][c-fC-F][0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|.)"; "s");
          length == 12 or (test("\\A\\\\u[dD][89a-fA-F]") | not))
@@ -74,7 +65,6 @@ case $fm_verdict in
   noid) fm_die "$FM_E_UNSUPPORTED" "the Herdr server for session $FM_SESSION on $FM_HOST publishes no instance id (its Herdr predates exact-instance attach); fm refuses to attach without one" ;;
   *) fm_die "$FM_E_REMOTE" "Herdr on $FM_HOST returned a malformed session list; fm refuses to guess" ;;
 esac
-# Defence in depth: the id becomes a remote word, so re-check its shape.
 case $fm_id in
   *[!0-9a-f]*) fm_die "$FM_E_REMOTE" "Herdr published a malformed instance id for session $FM_SESSION on $FM_HOST; fm refuses to guess" ;;
 esac
