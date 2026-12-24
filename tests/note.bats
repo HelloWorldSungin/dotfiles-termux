@@ -16,6 +16,10 @@ speak() { printf '%s' "$1" >"$FAKE_STATE/speech"; }
 note_files() { find "$NOTES" -type f 2>/dev/null | LC_ALL=C sort; }
 saved_path() { printf '%s\n' "$output" | sed -n 's/^saved //p'; }
 
+run_until_background_children_exit() {
+  run sh -c 'exec "$@" 9>&1' _ "$@"
+}
+
 fixed_clock() {
   printf '#!/bin/sh\necho 20260102-030405\n' >"$FIXTURES/date"
   chmod +x "$FIXTURES/date"
@@ -165,8 +169,7 @@ fixed_clock() {
 @test "a failed upload keeps the local note and says where it is" {
   write_config "FM_UPLOAD_DIR=$UP"
   speak 'keep me'
-  # run returns only once every process holding fd 9 has exited, background ones included.
-  FAKE_FILE_MODE=255 run sh -c 'exec "$1" note --upload 9>&1' _ "$FM"
+  FAKE_FILE_MODE=255 run_until_background_children_exit "$FM" note --upload
   [ "$status" -eq 4 ]
   [ "$(count_calls '^ssh[|]')" -eq 1 ]
   [[ $output == *"outcome unknown"*"kept at $NOTES/note-"* ]]
