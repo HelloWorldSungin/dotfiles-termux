@@ -135,6 +135,17 @@ assert_layout() {
   [ "$output" = extra-keys ]
 }
 
+@test "the Termux settings model run with --strict refuses a key Termux does not know" {
+  profile apply fold-dex
+  [ "$status" -eq 0 ]
+  printf 'hide-soft-keyboard-on-start=true\n' >>"$PROPS"
+  for command in keys layout; do
+    run props_model --strict "$command" "$PROPS"
+    [ "$status" -eq 3 ] || { echo "--strict $command accepted hide-soft-keyboard-on-start: exit $status, $output"; return 1; }
+    [[ $output == *"unknown Termux property 'hide-soft-keyboard-on-start'"* ]]
+  done
+}
+
 @test "no preset can change what Ctrl+C or Ctrl+V sends" {
   for name in fold-cover fold-dex fold tablet; do
     rm -rf "$HOME/.termux"
