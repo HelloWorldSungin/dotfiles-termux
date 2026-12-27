@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tokenize
 import tomllib
+from bisect import bisect_left
 from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import PurePosixPath
@@ -63,11 +64,12 @@ WHOLE_NAMES = {"makefile": "make", "zshrc": "shell"}
 READABLE_AS_TEMPLATE = {"shell", "yaml", "systemd", "settings", "properties", "gitignore", "toml", "make"}
 LINE_MARKERS = {"systemd": ("#", ";"), "settings": ("#", ";"), "properties": ("#", "!")}
 
+IGNORED_CODES = r"\s*\[\s*[\w\-]+(\s*,\s*[\w\-]+)*\s*,?\s*\]"
 DIRECTIVES = (
     r"noqa(: ?[A-Z]+\d+([, ]+[A-Z]+\d+)*)?",
     r"(ruff|flake8): ?noqa(: ?[A-Z]+\d+([, ]+[A-Z]+\d+)*)?",
-    r"type: ?ignore(\[[\w\-]+(, ?[\w\-]+)*\])?",
-    r"pyright: ?(ignore(\[[\w\-]+(, ?[\w\-]+)*\])?|basic|strict|\w+=\w+)",
+    rf"type:\s*ignore({IGNORED_CODES})?",
+    rf"pyright:\s*(ignore({IGNORED_CODES})?|basic|strict|\w+=\w+)",
     r"mypy: ?(ignore-errors|(enable|disable)-error-code=[\w\-,]+)",
     r"pylint: ?(disable|enable)(-next)?=[\w\-,]+",
     r"(fmt|isort): ?(off|on|skip|skip_file)",
@@ -91,24 +93,53 @@ DIRECTIVES = (
     r"-@type [\w.|?<>\[\],]+",
     r"luacheck: ?(ignore|globals|push|pop)( [\w/]+)*",
     r"stylua: ?ignore( (start|end))?",
-    r"(?i:requires)( -[A-Za-z]+( [\w.\-:@{}=,;\"']+)?)+",
 )
 REFERENCE = (
     r"(https?://\S+|([\w.\-]+/[\w.\-]+)?#\d+|GH-\d+|issue #?\d+|ADR[ \-]?\d+"
     r"|\S*(adr|decisions)/\S+\.md)"
 )
-TRIPLE_SLASH_DIRECTIVE = re.compile(r"""<(reference|amd-\w+)( [\w\-]+=(?:"[^"<>]+"|'[^'<>]+'))+ ?/>""")
+TRIPLE_SLASH_TAG = re.compile(
+    r"""<(reference|amd-module|amd-dependency)((?:\s+[\w\-]+\s*=\s*(?:"[^"<>]+"|'[^'<>]+'))+)\s*/>"""
+)
+TRIPLE_SLASH_ATTRIBUTE = re.compile(r"""([\w\-]+)\s*=\s*(?:"([^"]+)"|'([^']+)')""")
+TRIPLE_SLASH_VALUES = {
+    "path": re.compile(r"\S+|[^\s/]*/.*|.*\.\w+"),
+    "types": re.compile(r"\S+"),
+    "lib": re.compile(r"\S+"),
+    "name": re.compile(r"\S+"),
+    "no-default-lib": re.compile("true"),
+    "preserve": re.compile("true"),
+    "resolution-mode": re.compile("import|require"),
+}
+TRIPLE_SLASH_SHAPES = {
+    "reference": (
+        ({"path"}, {"preserve"}),
+        ({"types"}, {"preserve", "resolution-mode"}),
+        ({"lib"}, {"preserve"}),
+        ({"no-default-lib"}, set()),
+    ),
+    "amd-module": (({"name"}, set()),),
+    "amd-dependency": (({"path"}, {"name"}),),
+}
+COPYRIGHT_YEARS = r"\d{4}(?:[-, ]+(?:\d{4}|present))*,?"
+COPYRIGHT_NAME = r"(?:(?=[a-z_.\-&'(),]*[^\Wa-z_])[\w.\-&'(),]+|<[^<>\s]+>)"
+COPYRIGHT_JOINER = r"(?:of|and|the|for|in|by|at|de|van|von|der|la|le|&)"
+COPYRIGHT_NAMES = rf"{COPYRIGHT_NAME}(?: (?:{COPYRIGHT_NAME}|{COPYRIGHT_JOINER})){{0,8}}"
+COPYRIGHT_OTHERS = (
+    r"(?:,? (?:(?:and|and/or|&) (?:(?:its|the|all|other) )*(?:project )?"
+    r"(?:others|affiliates|authors|contributors|developers|maintainers)|(?:project )?(?:authors|contributors)))"
+)
 COPYRIGHT_HOLDER = (
-    r"(?:"
-    r"(?i:the original author(?:\(s\)|s| or authors))"
-    r"|[a-z][\w.\-]*"
-    r"|[^\Wa-z_][\w.\-&'(),]*(?: (?:[^\Wa-z_][\w.\-&'(),]*|<[^<>\s]+>|of|and|the|for|in|by|de|van|von|der|la|le|&)){0,7}"
-    r")"
+    r"(?:(?i:the original author(?:\(s\)|s| or authors))"
+    rf"|[a-z][\w.\-&']*(?: <[^<>\s]+>|,? (?:Inc|LLC|Ltd|GmbH|Corp|Co)\.?{COPYRIGHT_OTHERS}?)?"
+    rf"|{COPYRIGHT_NAMES}{COPYRIGHT_OTHERS}?[.,]?"
+    rf"|(?:by the|by|the) (?:{COPYRIGHT_NAME}{COPYRIGHT_OTHERS}"
+    rf"|(?=(?:[A-Z][\w.&]* ){{0,2}}[\w.]*[^\Wa-z_]\w*[a-z]){COPYRIGHT_NAMES}{COPYRIGHT_OTHERS}?)[.,]?)"
 )
 LICENCE_LINE = re.compile(
     r"(?i:SPDX-License-Identifier: ?[\w.\-+()]+( (AND|OR|WITH) [\w.\-+()]+)*)"
-    rf"|(?i:SPDX-(?:File|Snippet)CopyrightText: ?(?:Copyright )?(?:\(c\) |© )?)\d{{4}}(?:[-, ]+\d{{4}})*,?(?: {COPYRIGHT_HOLDER})?\.?"
-    rf"|(?i:Copyright(?: \(c\)| ©)?) \d{{4}}(?:[-, ]+\d{{4}})*,?(?: {COPYRIGHT_HOLDER})?\.?(?i: All rights reserved\.)?"
+    r"|(?i:SPDX-(?:File|Snippet)CopyrightText: ?(?:Copyright )?(?:\(c\) |© )?|Copyright(?: \(c\)| ©)? )"
+    rf"{COPYRIGHT_YEARS}(?: {COPYRIGHT_HOLDER})?\.?(?i: All rights reserved\.)?"
     r"|(?i:MIT License|All rights reserved\.)",
 )
 LICENCE_TEXT = " ".join(
@@ -154,6 +185,25 @@ class Docstring(NamedTuple):
         return self.end - self.line + 1
 
 
+def fits(pairs: list[tuple[str, str]], shapes: tuple, values: dict[str, re.Pattern]) -> bool:
+    """Whether the names, each given once, make up one of the shapes, and each value is one its name takes."""
+    given = {name for name, _ in pairs}
+    return (
+        len(given) == len(pairs)
+        and any(needed <= given <= needed | optional for needed, optional in shapes)
+        and all(values[name].fullmatch(value) for name, value in pairs)
+    )
+
+
+def is_typescript_directive(tag: str) -> bool:
+    """Whether a triple-slash tag names one thing TypeScript reads, with only the attributes that go with it."""
+    parts = TRIPLE_SLASH_TAG.fullmatch(tag)
+    if not parts:
+        return False
+    pairs = [(name.lower(), one or other) for name, one, other in TRIPLE_SLASH_ATTRIBUTE.findall(parts[2])]
+    return fits(pairs, TRIPLE_SLASH_SHAPES[parts[1]], TRIPLE_SLASH_VALUES)
+
+
 class Rules:
     def __init__(self, data: dict) -> None:
         self.data = data
@@ -164,15 +214,31 @@ class Rules:
     def allows(self, raw: str) -> bool:
         stripped = raw.strip()
         body = MARKER.sub("", stripped).strip()
-        if stripped.startswith("///") and TRIPLE_SLASH_DIRECTIVE.fullmatch(body):
-            return True
-        if self.reference.fullmatch(body) or LICENCE_LINE.fullmatch(body):
+        if stripped.startswith("///") and is_typescript_directive(body):
             return True
         words = " ".join(body.split())
+        if self.reference.fullmatch(body) or LICENCE_LINE.fullmatch(words):
+            return True
         if len(words) > 3 and words in LICENCE_TEXT:
             return True
         parts = re.split(r"\s+(?:#|//)\s*", body)
         return all(self.directive.fullmatch(part.strip()) for part in parts)
+
+
+def newlines_in(source: str) -> list[int]:
+    return [m.start() for m in re.finditer("\n", source)]
+
+
+def unix_lines(source: str) -> str:
+    """The source without Windows line ends, when all its lines have them; a lone carriage return is text."""
+    lines = source.split("\n")
+    if len(lines) == 1 or not all(line.endswith("\r") for line in lines[:-1]):
+        return source
+    return "\n".join(line.removesuffix("\r") for line in lines)
+
+
+def line_at(newlines: list[int], position: int) -> int:
+    return bisect_left(newlines, position) + 1
 
 
 def block_pieces(line: int, raw: str, rules: Rules) -> list[Comment]:
@@ -224,40 +290,30 @@ def python_comments(source: str, rules: Rules) -> list[Comment]:
     return [c._replace(allowed=True) if c.line in metadata else c for c in found]
 
 
-HEREDOC = re.compile(r"""<<-?[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\[^\n]|[^\s;|&()<>"'\\#])+)""")
-COMMAND_BEFORE = re.compile(r"(?:^|[\n;&|({)]|(?:^|[\s;&|({)])(?:do|then|else|elif|!))[ \t]*$")
-QUOTED_WORD_OP = re.compile(r"(?:[A-Za-z_]\w*|\d+|[*@#?$!-]):?[-=?+]")
-CASE_START = re.compile(r"case(?=[\s;|&()])")
-CASE_END = re.compile(r"esac(?=$|[\s;|&)])")
+HEREDOC = re.compile(
+    r"""<<-?(?:[ \t]|\\\n)*((?:\$'(?:\\.|[^'\\\n])*'|'[^'\n]*'|"(?:\\[\s\S]|[^"\\\n])*"|\\[\s\S]|[^ \t\n;|&()<>"'\\])+)"""
+)
+DELIMITER_QUOTES = re.compile(r"""\$'((?:\\.|[^'\\])*)'|'([^']*)'|\$?"((?:\\.|[^"\\])*)"|\\(.)""")
+ANSI_ESCAPE = re.compile(
+    rb"\\(?:x(\{[\da-fA-F]*\}?|[\da-fA-F]{1,2})|([0-7]{1,3})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|c(\\\\|.)|(.))",
+    re.DOTALL,
+)
+ANSI_CONTROLS = {name.encode(): code.encode() for name, code in zip("abeEfnrtv", "\a\b\x1b\x1b\f\n\r\t\v")}
 INTERPRETER = re.compile(r"(python3?(\.\d+)?|bash|sh|zsh|ksh|psql)$")
 WRAPPERS = {"sudo", "env", "exec", "time", "timeout", "nohup", "command"}
-SEPARATORS = {"|", "||", "&&", ";", "&", "(", ")", "|&", ";;"}
+RUNS_OTHER = {"python": re.compile(r"-[A-Za-z]*[cm]"), "shell": re.compile(r"-[A-Za-z]*c[A-Za-z]*")}
+READS_STDIN = {"python": re.compile("-"), "shell": re.compile(r"-[A-Za-z]*s[A-Za-z]*")}
 
 
 def shell_words(command: str) -> list[str]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    return list(lexer)
-
-
-def heredoc_owner(command: str) -> list[str]:
-    """The words of the simple command that reads the heredoc."""
-    try:
-        words = shell_words(command)
-    except ValueError:
-        words = shell_words(re.sub(r"[\"'\\]", " ", command))
-    segment: list[str] = []
-    owns = False
-    for word in words:
-        if word in SEPARATORS:
-            if owns:
-                break
-            segment = []
+    for text in (command, re.sub(r"[\"'\\]", " ", command)):
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\n", True, ""
+        try:
+            return list(lexer)
+        except ValueError:
             continue
-        owns = owns or word == "<<"
-        segment.append(word)
-    return segment
+    return []
 
 
 def written_language(words: list[str]) -> str | None:
@@ -278,43 +334,64 @@ def run_language(words: list[str]) -> str | None:
     name, arguments = PurePosixPath(words[0]).name, words[1:]
     arguments = arguments[: next((i for i, w in enumerate(arguments) if w[:1] in "<>"), len(arguments))]
     if name in ("ssh", "pct", "docker", "kubectl"):
-        if "--" in arguments:
-            remote = arguments[arguments.index("--") + 1 :]
-        elif name != "ssh":
-            return None
+        if name != "ssh":
+            remote = arguments[arguments.index("--") + 1 :] if "--" in arguments else None
         else:
             while arguments and arguments[0].startswith("-"):
                 arguments = arguments[2 if re.fullmatch(r"-[bcDEeFIiJLlmOopQRSWw]", arguments[0]) else 1 :]
             remote = arguments[1:]
         if not remote:
-            return "shell"
-        inner = heredoc_owner(f"{' '.join(remote)} <<_")
-        return written_language(inner) or run_language(inner[: inner.index("<<")])
+            return None if remote is None else "shell"
+        command = " ".join(remote) + " "
+        scanner = ShellScanner(f"{command}<<_\n", Rules({}))
+        scanner.scan()
+        return scanner.readers.get(len(command), (False, None))[1]
     if not INTERPRETER.match(name):
         return None
-    if name.startswith("python"):
-        runs_other = any(a in ("-c", "-m") or a.endswith(".py") for a in arguments)
-        return None if runs_other else "python"
     if name == "psql":
         return "sql"
-    return None if any(a == "-c" or a.endswith(".sh") for a in arguments) else "shell"
+    language = "python" if name.startswith("python") else "shell"
+    for argument in arguments:
+        if RUNS_OTHER[language].fullmatch(argument):
+            return None
+        if READS_STDIN[language].fullmatch(argument):
+            return language
+        if LANGUAGES.get(PurePosixPath(argument).suffix[1:]) == language:
+            return None
+    return language
+
+
+def ansi_text(quoted: str) -> str:
+    """The text $'...' stands for in bash."""
+
+    def decoded(escape: re.Match) -> bytes:
+        byte, octal, short, long, control, other = escape.groups()
+        if short or long:
+            return chr(min(int(short or long, 16), sys.maxunicode)).encode("utf-8", "surrogatepass")
+        if control:
+            return b"\x7f" if control == b"?" else bytes([control[0] & 31])
+        if other:
+            return ANSI_CONTROLS.get(other, other if other in b"\\'\"?" else b"\\" + other)
+        return bytes([(int(byte.strip(b"{}") or b"0", 16) if byte else int(octal, 8)) & 255])
+
+    return ANSI_ESCAPE.sub(decoded, quoted.encode()).partition(b"\0")[0].decode("utf-8", "replace")
 
 
 def heredoc_delimiter(raw: str) -> str:
-    try:
-        return shlex.split(raw)[0]
-    except ValueError:
-        return raw.strip("'\"")
+    """The delimiter as the shell compares it, once its quotes and escapes are gone."""
+
+    def unquoted(part: re.Match) -> str:
+        ansi, single, double, escaped = part.groups()
+        if escaped:
+            return escaped
+        text = ansi_text(ansi) if ansi else single or re.sub(r'\\([$`"\\])', r"\1", double or "")
+        return re.sub(r"[\x01\x7f]", "\x01\\g<0>", text)
+
+    return DELIMITER_QUOTES.sub(unquoted, raw.replace("\\\n", ""))
 
 
 def is_discarded_heredoc(words: list[str]) -> bool:
     return bool(words) and words[0] == ":" and not any(w in (">", ">>") for w in words[1:])
-
-
-def heredoc_language(command: str) -> str | None:
-    """The language a heredoc's body is, or None when it is data."""
-    words = heredoc_owner(command)
-    return written_language(words) or run_language(words)
 
 
 def heredoc_comments(body: list[str], language: str, first_line: int, rules: Rules) -> list[Comment]:
@@ -329,185 +406,223 @@ def heredoc_comments(body: list[str], language: str, first_line: int, rules: Rul
     return [c._replace(line=first_line + c.line - 1) for c in found]
 
 
-def scan_arithmetic(source: str, i: int, line: int) -> tuple[int, int] | None:
-    depth = 0
-    while i < len(source):
-        if source.startswith("))", i) and depth == 0:
-            return i + 2, line
-        char = source[i]
-        if char == "\n":
-            line += 1
-        elif char == "(":
-            depth += 1
-        elif char == ")":
-            if depth == 0:
-                return None
-            depth -= 1
-        i += 1
-    return None
+EXPANSION = r"\$\(\(?|\$\{"
+SHELL_OPENERS = {
+    "commands": re.compile(rf'{EXPANSION}|"|[<>]\(|\(\(?'),
+    "braced": re.compile(rf'{EXPANSION}|"'),
+    "quoted": re.compile(EXPANSION),
+    "arithmetic": re.compile(EXPANSION),
+}
+SHELL_KINDS = {'"': "quoted", "${": "braced", "((": "arithmetic", "$((": "arithmetic"}
+SHELL_CLOSERS = {"": "", '"': '"', "${": "}", "((": "))", "$((": "))"}
+SHELL_LITERAL = re.compile(r"'[^']*'?|\$'(?:\\[\s\S]|[^'\\])*'?")
+SHELL_WORD = re.compile(r"""[^ \t\n\\$'"`();&|<>#](?:\\\n|[^ \t\n\\$'"`();&|<>])*""")
+SHELL_REDIRECT = re.compile(r"<<<|[<>]&|&>|>\|")
+BACKTICKS = re.compile(r"`((?:\\[\s\S]|[^`\\])*)`?")
+CASE_SUBJECT = re.compile(r"(?:[ \t]|\\\n)+(?:[^ \t\n|)\\]|\\[^\n])")
+FUNCTION_PARENS = re.compile(r"(?<!=)\([ \t]*\)")
+QUOTED_WORD_OP = re.compile(r"(?:[A-Za-z_]\w*|\d+|[*@#?$!-]):?[-=?+]")
+WORD_GOES_ON = {"'", '"', "$", "`", "\\"}
+KEYWORDS = {"{", "!", "if", "while", "until", "do", "then", "else", "elif", "time", "coproc"}
+COMPOUND_ENDS = {"}", "fi", "done", "esac"}
+COMMAND_STARTS = {"\n", ";", "&", "|", ")", "]]"} | KEYWORDS | COMPOUND_ENDS
+BEFORE_A_NAME = {"for", "select", "function"}
 
 
-def scan_braced_expansion(
-    source: str,
-    i: int,
-    line: int,
-    rules: Rules,
-    found: list[Comment],
-    outer_quote: str = "",
-) -> tuple[int, int]:
-    quote = ""
-    literal_single = outer_quote == '"' and QUOTED_WORD_OP.match(source, i) is not None
-    while i < len(source):
-        char = source[i]
-        if char == "\n":
-            line += 1
-            i += 1
-            continue
-        if char == "\\" and quote != "'":
-            if source[i + 1 : i + 2] == "\n":
-                line += 1
-            i += 2
-            continue
-        if quote in ("'", "$'"):
-            if char == "'":
-                quote = ""
-            i += 1
-            continue
-        if source.startswith("$((", i) and (arith := scan_arithmetic(source, i + 3, line)) is not None:
-            i, line = arith
-            continue
-        if source.startswith("$(", i):
-            i, line = scan_shell(source, i + 2, line, rules, found, stop_at_rparen=True)
-            continue
-        if source.startswith("${", i):
-            i, line = scan_braced_expansion(source, i + 2, line, rules, found, quote or outer_quote)
-            continue
-        if quote:
-            if char == quote:
-                quote = ""
-            i += 1
-            continue
-        if char == "}":
-            return i + 1, line
-        if not literal_single:
-            if source.startswith("$'", i):
-                quote, i = "$'", i + 2
-                continue
-            if char == "'":
-                quote = "'"
+class Nest:
+    """One quote, expansion or list of commands that is still open."""
+
+    def __init__(self, opener: str, start: int, found: int) -> None:
+        self.opener, self.start, self.found = opener, start, found
+        self.quoted = self.literal = self.in_word = self.condition = False
+        self.kind = SHELL_KINDS.get(opener, "commands")
+        self.closer = SHELL_CLOSERS.get(opener, ")")
+        self.command, self.after = start + len(opener), "\n"
+        self.substitutions: list[tuple[int, int]] = []
+        self.heredocs: list[int] = []
+        self.inner = 0
+
+
+class ShellScanner:
+    """Comments in shell, with every open quote and substitution on one stack."""
+
+    def __init__(self, source: str, rules: Rules) -> None:
+        self.source, self.rules = unix_lines(source), rules
+        self.found: list[Comment] = []
+        self.open = [Nest("", 0, 0)]
+        self.heredocs: list[tuple[int, re.Match]] = []
+        self.readers: dict[int, tuple[bool, str | None]] = {}
+        self.not_arithmetic: set[int] = set()
+        self.newlines = newlines_in(self.source)
+
+    def scan(self) -> list[Comment]:
+        source, i = self.source, 0
+        while i < len(source) or (i := self.reread_arithmetic(0)) < len(source):
+            top, char = self.open[-1], source[i]
+            if char == "\\":
+                top.after = top.after if source.startswith("\n", i + 1) else "word"
+                i += 2
+            elif char == "`":
+                i = self.backticks(top, i)
+            elif top.closer and not top.inner and source.startswith(top.closer, i):
+                i = self.close(i + len(top.closer))
+            elif top.kind in ("commands", "braced") and not top.literal and (text := SHELL_LITERAL.match(source, i)):
+                i, top.after = text.end(), "word"
+            elif opener := SHELL_OPENERS[top.kind].match(source, i):
+                i = self.enter(opener[0], i)
+            elif top.kind == "commands":
+                i = self.command(top, i)
+            elif top.kind == "arithmetic" and char in "()":
+                top.inner += 1 if char == "(" else -1
+                i = i + 1 if top.inner >= 0 else self.reread_arithmetic(len(self.open) - 1)
+            else:
                 i += 1
-                continue
-        if char == '"':
-            quote = '"'
-        i += 1
-    return i, line
+        return self.found
 
+    def backticks(self, top: Nest, i: int) -> int:
+        """Past the backticks at i, whose text is a script of its own once one level of escapes is gone."""
+        text = BACKTICKS.match(self.source, i)
+        script = re.sub(r'\\([$`"\\])' if top.quoted else r"\\([$`\\])", r"\1", text[1])
+        before = line_at(self.newlines, i) - 1
+        self.found += [c._replace(line=before + c.line) for c in shell_comments(" " + script, self.rules)]
+        top.substitutions.append((i, text.end()))
+        top.after = "word"
+        return text.end()
 
-def scan_shell(
-    source: str,
-    i: int,
-    line: int,
-    rules: Rules,
-    found: list[Comment],
-    stop_at_rparen: bool = False,
-) -> tuple[int, int]:
-    quote, line_start, paren_depth, case_depth = "", i, 0, 0
-    pending: list[tuple[str, bool]] = []
-    while i < len(source):
-        char = source[i]
+    def enter(self, opener: str, i: int) -> int:
+        top = self.open[-1]
+        if i in self.not_arithmetic:
+            opener = opener[:-1]
+        nest = Nest(opener, i, len(self.found))
+        nest.in_word = opener == "(" and top.after == "word" and not FUNCTION_PARENS.match(self.source, i)
+        i += len(opener)
+        nest.quoted = opener == '"' or (top.quoted and opener in SHELL_KINDS)
+        nest.literal = opener == "${" and top.quoted and QUOTED_WORD_OP.match(self.source, i) is not None
+        self.open.append(nest)
+        top.after = "word"
+        return i
+
+    def close(self, end: int) -> int:
+        nest = self.open.pop()
+        self.next_command(nest, end - len(nest.closer), end, "")
+        top = self.open[-1]
+        if nest.opener in ("(", "((") and not nest.in_word:
+            self.next_command(top, end, end, ")")
+        elif nest.opener == '"':
+            top.substitutions += nest.substitutions
+        else:
+            top.substitutions.append((nest.start, end))
+        return end
+
+    def reread_arithmetic(self, first: int) -> int:
+        """Back to the (( at this depth or above, which opened subshells and not arithmetic."""
+        wrong = [n for n in range(first, len(self.open)) if self.open[n].kind == "arithmetic"]
+        if not wrong:
+            return len(self.source)
+        nest = self.open[wrong[0]]
+        self.not_arithmetic.update(self.open[n].start for n in wrong)
+        del self.open[wrong[0] :], self.found[nest.found :]
+        del self.heredocs[bisect_left(self.heredocs, (nest.start,)) :]
+        return nest.start
+
+    def command(self, top: Nest, i: int) -> int:
+        source, char = self.source, self.source[i]
         if char == "\n":
-            command = source[line_start:i].replace("\\\n", "")
-            i, line = i + 1, line + 1
-            while pending and not quote:
-                delimiter, strip_tabs = pending.pop(0)
-                body, first_line = [], line
-                while i < len(source):
-                    end = source.find("\n", i)
-                    end = len(source) if end < 0 else end
-                    text = source[i:end].lstrip("\t") if strip_tabs else source[i:end]
-                    i, line = end + 1, line + 1
-                    if text.rstrip() == delimiter:
-                        break
-                    body.append(text)
-                if is_discarded_heredoc(heredoc_owner(command)):
-                    found += [
-                        Comment(first_line + offset, text.strip(), rules.allows(text))
-                        for offset, text in enumerate(body)
-                        if text.strip()
-                    ]
-                elif language := heredoc_language(command) or language_of("", "\n".join(body)):
-                    found += heredoc_comments(body, language, first_line, rules)
-            if not pending:
-                line_start = i
-            continue
-        if char == "\\" and quote != "'":
-            if source[i + 1 : i + 2] == "\n":
-                line += 1
-            i += 2
-            continue
-        if quote in ("'", "$'"):
-            if char == "'":
-                quote = ""
-            i += 1
-            continue
-        if source.startswith("$((", i) and (arith := scan_arithmetic(source, i + 3, line)) is not None:
-            i, line = arith
-            continue
-        if source.startswith("$(", i):
-            i, line = scan_shell(source, i + 2, line, rules, found, stop_at_rparen=True)
-            continue
-        if source.startswith("${", i):
-            i, line = scan_braced_expansion(source, i + 2, line, rules, found, quote)
-            continue
-        if quote:
-            if char == quote[-1]:
-                quote = ""
-        elif source.startswith("$'", i):
-            quote, i = "$'", i + 1
-        elif char in "'\"":
-            quote = char
-        elif char == "#" and (i == 0 or source[i - 1] in " \t\n;&|()"):
-            end = source.find("\n", i)
-            end = len(source) if end < 0 else end
-            text = source[i:end].strip()
-            found.append(Comment(line, text, rules.allows(text) or (i == 0 and text.startswith("#!"))))
-            i = end
-            continue
-        elif source.startswith("<<<", i):
-            i += 3
-            continue
-        elif source.startswith("((", i) and (arith := scan_arithmetic(source, i + 2, line)) is not None:
-            i, line = arith
-            continue
+            self.next_command(top, i, i, char)
+            i = top.command = self.heredoc_bodies(i)
+        elif char == "#" and top.after != "word":
+            i = self.comment(i)
+        elif redirect := SHELL_REDIRECT.match(source, i):
+            i = redirect.end()
         elif opened := HEREDOC.match(source, i):
-            pending.append((heredoc_delimiter(opened[1]), source.startswith("<<-", i)))
-            i = opened.end()
-            continue
-        elif char == "(":
-            paren_depth += 1
-        elif char == ")":
-            if paren_depth > 0:
-                paren_depth -= 1
-            elif stop_at_rparen and case_depth == 0:
-                return i + 1, line
-        elif stop_at_rparen and (i == line_start or source[i - 1] in " \t\n;&|({)"):
-            if COMMAND_BEFORE.search(source[line_start:i]):
-                if m := CASE_START.match(source, i):
-                    case_depth += 1
-                    i = m.end()
-                    continue
-                if case_depth > 0 and (m := CASE_END.match(source, i)):
-                    case_depth -= 1
-                    i = m.end()
-                    continue
+            self.heredocs.append((i, opened))
+            top.heredocs.append(i)
+            i, top.after = opened.end(), "word"
+        elif char in ";&|)":
+            top.condition = top.condition and char != ")"
+            self.next_command(top, i, i + 1, char)
+            i += 1
+        elif word := SHELL_WORD.match(source, i):
+            i = word.end()
+            self.word(top, word[0].replace("\\\n", ""), i)
+        else:
+            i += 1
+            if char not in " \t":
+                top.after = "word"
+            elif top.after == "word":
+                top.after = " "
+        return i
+
+    def word(self, top: Nest, word: str, end: int) -> None:
+        can_start = top.after in COMMAND_STARTS and not (top.in_word or top.condition)
+        starts = can_start and self.source[end : end + 1] not in WORD_GOES_ON
+        if starts and word == "case" and CASE_SUBJECT.match(self.source, end):
+            top.inner += 1
+        elif starts and word == "esac" and top.after != "|" and top.inner:
+            top.inner -= 1
+        if starts and word in KEYWORDS:
+            self.next_command(top, end, end, word)
+        elif (starts and word in COMPOUND_ENDS | BEFORE_A_NAME) or (word == "]]" and top.condition):
+            top.after, top.condition = word, False
+        else:
+            top.after = ")" if top.after in BEFORE_A_NAME else "word"
+            top.condition = top.condition or (starts and word == "[[")
+
+    def next_command(self, top: Nest, stop: int, start: int, after: str) -> None:
+        """Names the reader of each heredoc in the command that ends at stop, and starts the next command."""
+        if top.heredocs:
+            pieces, at = [], top.command
+            for first, end in top.substitutions:
+                pieces += [self.source[at:first], "_"]
+                at = end
+            words = shell_words("".join([*pieces, self.source[at:stop]]).replace("\\\n", ""))
+            reader = is_discarded_heredoc(words), written_language(words) or run_language(words)
+            self.readers.update(dict.fromkeys(top.heredocs, reader))
+        top.command, top.after, top.substitutions, top.heredocs = start, after, [], []
+
+    def comment(self, i: int) -> int:
+        end = self.source.find("\n", i)
+        end = len(self.source) if end < 0 else end
+        text = self.source[i:end].strip()
+        allowed = self.rules.allows(text) or (i == 0 and text.startswith("#!"))
+        self.found.append(Comment(line_at(self.newlines, i), text, allowed))
+        return end
+
+    def heredoc_bodies(self, i: int) -> int:
+        """Past the bodies that follow the newline at i, each judged by the command that reads it."""
+        source = self.source
         i += 1
-    return i, line
+        if not self.heredocs:
+            return i
+        inside = next(n.start for n in reversed(self.open) if n.opener != "(")
+        first_ready = bisect_left(self.heredocs, (inside,))
+        ready = self.heredocs[first_ready:]
+        del self.heredocs[first_ready:]
+        for at, opened in ready:
+            delimiter, first, body = heredoc_delimiter(opened[1]), i, []
+            while i < len(source):
+                end = source.find("\n", i)
+                end = len(source) if end < 0 else end
+                text = source[i:end].lstrip("\t") if opened[0].startswith("<<-") else source[i:end]
+                i = end + 1
+                if text == delimiter:
+                    break
+                body.append(text)
+            first_line = line_at(self.newlines, first)
+            discarded, language = self.readers.get(at, (False, None))
+            if discarded:
+                self.found += [
+                    Comment(first_line + offset, text.strip(), self.rules.allows(text))
+                    for offset, text in enumerate(body)
+                    if text.strip()
+                ]
+            elif language := language or language_of("", "\n".join(body)):
+                self.found += heredoc_comments(body, language, first_line, self.rules)
+        return i
 
 
 def shell_comments(source: str, rules: Rules) -> list[Comment]:
-    found: list[Comment] = []
-    scan_shell(source, 0, 1, rules, found)
-    return found
+    return ShellScanner(source, rules).scan()
 
 
 YAML_SCRIPT_KEY = re.compile(r"(run|script|command|shell_command|entrypoint)\s*:")
@@ -1015,31 +1130,93 @@ def make_comments(source: str, rules: Rules) -> list[Comment]:
     return found
 
 
-POWERSHELL_TOKEN = re.compile(
-    r"""@'[ \t]*\r?\n[\s\S]*?\r?\n'@"""
-    r"""|@"[ \t]*\r?\n[\s\S]*?\r?\n"@"""
-    r"""|'(?:''|[^'])*+'"""
-    r'''|"(?:`[\s\S]|\$\((?:'(?:''|[^'])*+'|"(?:`[\s\S]|[^`"])*+"|[^)])*+\)|[^`"])*+"'''
+POWERSHELL_CODE = re.compile(
+    r"""@'[ \t]*\r?\n[\s\S]*?^'@|'(?:''|[^'])*+'|`[\s\S]"""
+    r"""|(?P<open>@"[ \t]*\r?\n|"|\()|(?P<close>\))"""
     r"""|(?P<block><#[\s\S]*?(?:#>|\Z))"""
     r"""|(?P<line>(?:^|(?<=[\s;|(){}]))#[^\n]*)""",
     re.MULTILINE,
 )
+POWERSHELL_TEXT = {
+    '"': re.compile(r"""`[\s\S]|""|(?P<open>\$\()|(?P<close>")"""),
+    '@"': re.compile(r"""`.|(?P<open>\$\()|(?P<close>^"@)""", re.MULTILINE),
+}
+MODULE_NAME = re.compile(r"[\w.\-\\/:]+")
+MODULE_VERSION = re.compile(r"\d+(?:\.\d+){0,3}")
+MODULE_VALUES = {
+    "modulename": MODULE_NAME,
+    "guid": re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"),
+    "moduleversion": MODULE_VERSION,
+    "maximumversion": re.compile(rf"{MODULE_VERSION.pattern}(?:\.\*)?"),
+    "requiredversion": MODULE_VERSION,
+}
+MODULE_SHAPES = (
+    ({"modulename", "moduleversion"}, {"maximumversion", "guid"}),
+    ({"modulename", "maximumversion"}, {"guid"}),
+    ({"modulename", "requiredversion"}, {"guid"}),
+)
+MODULE_TABLE = re.compile(r"@\{([^{}]*)\}")
+MODULE_FIELD = re.compile(r"""\s*(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')\s*""")
+POWERSHELL_MODULE = (
+    rf"""(?:{MODULE_NAME.pattern}|"{MODULE_NAME.pattern}"|'{MODULE_NAME.pattern}'|{MODULE_TABLE.pattern})"""
+)
+POWERSHELL_REQUIRES = re.compile(
+    r"#requires(?:\s+-(?:Version\s+\d+(?:\.\d+)*|PSEdition\s+(?:Core|Desktop)|RunAsAdministrator"
+    r"|(?:PSSnapin|ShellId)\s+[\w.\-]+"
+    r"""|Assembly\s+(?:[^\s"']+|"[\w.]+(?:,\s*\w+=[\w.]+)*")"""
+    rf"|Modules\s+{POWERSHELL_MODULE}(?:\s*,\s*{POWERSHELL_MODULE})*))+",
+    re.IGNORECASE,
+)
+
+
+def names_a_module(table: str) -> bool:
+    """Whether a module table holds one name and a set of versions PowerShell takes together."""
+    fields = [MODULE_FIELD.fullmatch(field) for field in table.split(";") if field.strip()]
+    if not all(fields):
+        return False
+    return fits([(f[1].lower(), f[2] or f[3] or "") for f in fields], MODULE_SHAPES, MODULE_VALUES)
+
+
+def is_requires(text: str) -> bool:
+    return POWERSHELL_REQUIRES.fullmatch(text) is not None and all(map(names_a_module, MODULE_TABLE.findall(text)))
 
 
 def powershell_comments(source: str, rules: Rules) -> list[Comment]:
     found: list[Comment] = []
-    for match in POWERSHELL_TOKEN.finditer(source):
-        if match["block"] is not None:
-            first_line = source.count("\n", 0, match.start()) + 1
-            for offset, part in enumerate(match["block"].split("\n")):
+    nests: list[tuple[str, int, int]] = []
+    unclosed: set[int] = set()
+    newlines = newlines_in(source)
+    i = 0
+    while True:
+        token = POWERSHELL_TEXT.get(nests[-1][0] if nests else "", POWERSHELL_CODE).search(source, i)
+        if token is None:
+            strings = [n for n in nests if n[0] in POWERSHELL_TEXT]
+            if not strings:
+                return found
+            _, start, count = strings[0]
+            unclosed.update(n[1] for n in strings)
+            del nests[nests.index(strings[0]) :], found[count:]
+            i = start + 1
+            continue
+        kind, start, i = token.lastgroup, token.start(), token.end()
+        if kind == "open" and start in unclosed:
+            i = start + 1
+        elif kind == "open":
+            nests.append((token[0].rstrip(), start, len(found)))
+        elif kind == "close" and nests:
+            nests.pop()
+        elif kind == "block":
+            line = line_at(newlines, start)
+            for offset, part in enumerate(token[0].split("\n")):
                 body = re.sub(r"^\s*<#|#>\s*$", "", part).strip()
                 if body:
-                    found.append(Comment(first_line + offset, part.strip(), rules.allows(body)))
-        elif match["line"] is not None:
-            line = source.count("\n", 0, match.start()) + 1
-            text = match["line"].strip()
-            found.append(Comment(line, text, rules.allows(text) or (match.start() == 0 and text.startswith("#!"))))
-    return found
+                    found.append(Comment(line + offset, part.strip(), rules.allows(body)))
+        elif kind == "line":
+            text = token[0].strip()
+            leads = not source[source.rfind("\n", 0, start) + 1 : start].strip()
+            allowed = leads and is_requires(text)
+            shebang = start == 0 and text.startswith("#!")
+            found.append(Comment(line_at(newlines, start), text, allowed or shebang or rules.allows(text)))
 
 
 def line_comments(source: str, rules: Rules, markers: tuple[str, ...]) -> list[Comment]:
@@ -1489,7 +1666,7 @@ def read_side(repo: Repo, rules: Rules, rev: str, path: str, api: Api) -> Side:
             docstrings = docstrings_in(source, objects)
         comments = comments_in(language, source, rules, path)
         return Side(comments, docstrings, lines=tuple(source.split("\n")))
-    except (SyntaxError, ValueError, tokenize.TokenError) as err:
+    except (SyntaxError, ValueError, RecursionError, tokenize.TokenError) as err:
         return Side([], [], f"cannot be parsed, so its comments are unknown ({type(err).__name__})")
 
 
