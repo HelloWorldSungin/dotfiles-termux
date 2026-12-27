@@ -719,6 +719,124 @@ class ReadingEachLanguage(Repository):
             ["b.lua:1", "b.lua:2"],
         )
 
+    def test_a_dashed_or_quoted_heredoc_delimiter_closes_before_later_comments(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "dashed.sh": "cat <<END-OF-HELP\n# usage heading\nEND-OF-HELP\n# planted\n",
+                    "tabbed.sh": "cat <<-'END-OF-HELP'\n\tusage\n\tEND-OF-HELP\n# planted\n",
+                    "clean.sh": "cat <<END-OF-HELP\n# usage heading\nEND-OF-HELP\necho done\n",
+                }
+            ),
+            ["dashed.sh:4", "tabbed.sh:4"],
+        )
+
+    def test_nested_quotes_and_heredocs_inside_command_substitution_hide_no_later_comments(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "apostrophe.sh": "msg=\"$(printf '%s' \"don't stop\")\"\n# planted\necho \"$msg\"\n",
+                    "heredoc.sh": "usage=\"$(cat <<'TXT'\nThe monitor is 27\" wide\nTXT\n)\"\n# planted\n",
+                    "braced.sh": "val=\"${x:-\"don't\"}\"\n# planted\n",
+                    "quoted_default.sh": "val=\"${x:-don't}\"\n: \"${1:?can't find the file}\"\n# planted\n",
+                    "quoted_pattern.sh": "val=\"${line#'\"'}\"\nval=\"${line//'\"'/}\"\n# planted\n",
+                    "case.sh": "out=\"$(case \"$a\" in foo) echo \"don't\" ;; esac)\"\n# planted\n",
+                    "do_case.sh": "out=\"$(for f in a; do case \"$f\" in a) echo \"don't\";; esac; done)\"\n# planted\n",
+                    "nested_case.sh": "out=\"$(case \"$a\" in x) case \"$b\" in y) echo hi ;; esac ;; z) echo \"don't\" ;; esac)\"\n# planted\n",
+                    "subshell_arith.sh": "n=$((echo a; echo b) | wc -l)\n# planted\n",
+                    "multiline_arith.sh": "((\n  mask = 1 << 3\n  x <<= 2\n))\n# planted\n",
+                    "clean.sh": "msg=\"$(printf '%s' \"don't stop\")\"\necho \"$msg\"\n",
+                }
+            ),
+            [
+                "apostrophe.sh:2",
+                "braced.sh:2",
+                "case.sh:2",
+                "do_case.sh:2",
+                "heredoc.sh:5",
+                "multiline_arith.sh:5",
+                "nested_case.sh:2",
+                "quoted_default.sh:3",
+                "quoted_pattern.sh:3",
+                "subshell_arith.sh:2",
+            ],
+        )
+
+    def test_extensionless_node_powershell_and_ksh_files_are_judged(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "bin/node-tool": "#!/usr/bin/env node\nconst u = '// text';\n// planted\n",
+                    "bin/thing.ps1": (
+                        "#Requires -Version 7.0\n"
+                        "#Requires -RunAsAdministrator\n"
+                        "$a = '# text'\n"
+                        "$b = \"`\" # text\"\n"
+                        "$c = \"$($x -replace \"'\", \"\")\"\n"
+                        "$h = @'\n"
+                        "don't # not a comment\n"
+                        "'@\n"
+                        "Write-Host https://example.com#frag\n"
+                        "# planted\n"
+                        "<# block\n"
+                        "   note #>\n"
+                    ),
+                    "bin/ksh-tool": "#!/bin/ksh\n# planted\necho hi\n",
+                    "a.ksh": "# planted\necho hi\n",
+                    "unclosed.ps1": '"' + "$()" * 40 + "\n# planted\n",
+                }
+            ),
+            [
+                "a.ksh:1",
+                "bin/ksh-tool:2",
+                "bin/node-tool:3",
+                "bin/thing.ps1:10",
+                "bin/thing.ps1:11",
+                "bin/thing.ps1:12",
+                "unclosed.ps1:2",
+            ],
+        )
+
+    def test_colon_heredoc_and_shebang_heredoc_are_judged_while_data_heredocs_pass(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "colon.sh": ": <<'NOTE'\nthis loop retries slowly\nNOTE\necho after\n",
+                    "stub.sh": "cat >\"$TMPDIR/stub\" <<'STUB'\n#!/usr/bin/env bash\n# planted\nexit 0\nSTUB\n",
+                    "data.sh": "cat <<EOF\n# Heading\nEOF\n",
+                }
+            ),
+            ["colon.sh:2", "stub.sh:3"],
+        )
+
+    def test_prose_inside_copyright_reference_or_type_ignore_is_refused(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "bad.sh": (
+                        "# Copyright 2026 this loop retries because the daemon restarts slowly\n"
+                        "# Copyright 2026 This loop retries because the daemon restarts slowly\n"
+                        "# <reference this loop retries because the daemon restarts slowly />\n"
+                        '# <reference types="node" />\n'
+                    ),
+                    "bad.py": (
+                        "x = 1  # type: ignore[this loop retries because the daemon restarts slowly]\n"
+                        "y = 2  # pyright: ignore[this loop retries because the daemon restarts slowly]\n"
+                    ),
+                    "good.sh": (
+                        "# Copyright (c) 2026 Jane Doe <jane@example.com>\n"
+                        "# Copyright 2020-2026 Google LLC. All rights reserved.\n"
+                        "# Copyright (c) 2019 lihu\n"
+                        "# Copyright © 2015 the original authors.\n"
+                        "# Copyright 2026 김성인\n"
+                    ),
+                    "good.ts": "/// <reference types=\"node\" />\n/// <reference types='node' />\n",
+                    "good.py": "x = 1  # type: ignore[arg-type, return-value]\ny = 2  # pyright: ignore[reportGeneralTypeIssues]\n",
+                }
+            ),
+            ["bad.py:1", "bad.py:2", "bad.sh:1", "bad.sh:2", "bad.sh:3", "bad.sh:4"],
+        )
+
 
 class SkippedFiles(Repository):
     def test_archive_copied_evidence_fenced_applied_and_pinned_files_are_skipped(self):
