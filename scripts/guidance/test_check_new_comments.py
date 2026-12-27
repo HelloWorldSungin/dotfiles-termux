@@ -1226,6 +1226,19 @@ class SkippedFiles(Repository):
         )
 
 
+class ProjectRulesDirectives(Repository):
+    """The project's own comment_rules.json decides which directive versions may change."""
+
+    def land_check(self):
+        rules = Path(check_new_comments.__file__).with_name("comment_rules.json").read_text()
+        return self.commit({check_new_comments.RULES: rules}, CHECK_LANDS)
+
+    def test_the_version_beside_a_pinned_action_may_be_bumped(self):
+        step = f"uses: actions/checkout@{'0' * 40} # v7.0.1\n"
+        bumped = {"a.yml": step.replace("v7.0.1", "v7.0.2"), "b.yml": step.replace("v7.0.1", "v7 for now")}
+        self.assertEqual(self.change(bumped, before={"a.yml": step}), ["b.yml:1"])
+
+
 class MissingRules(Repository):
     def test_a_change_is_not_judged_and_the_check_says_so(self):
         base = self.commit({"a.py": "x = 1\n"})
