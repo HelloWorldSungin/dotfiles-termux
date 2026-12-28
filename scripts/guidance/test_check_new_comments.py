@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -838,6 +839,346 @@ class ReadingEachLanguage(Repository):
         )
 
 
+class ReviewedFaults(Repository):
+    """Reviews of the shared checker found each of these missed or invented."""
+
+    def test_comments_in_commands_run_by_arithmetic_are_found(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "expansion.sh": "n=$(( $(wc -l < a # planted\n) + 1 ))\n",
+                    "quoted.sh": 'echo "$(( $(wc -l < a # planted\n) + 1 ))"\n',
+                    "command.sh": "(( n = $(wc -l < a # planted\n) + 1 ))\n",
+                    "default.sh": 'echo "${x:-$(( $(echo 1 # planted\n) + 1 ))}"\n',
+                    "backtick.sh": "n=$(( `echo 1 # planted\n` + 1 ))\n",
+                    "heredoc.sh": "n=$(( $(bash <<'S'\n# planted\necho 1\nS\n) + 1 ))\n",
+                    "subshells.sh": "((echo $(echo a # planted\n)); (echo b))\n# planted\n",
+                    "clean.sh": "(( n = 16#ff + ${#x} + $# )); n=$(( 10#$x << 2 ))\n",
+                }
+            ),
+            [
+                "backtick.sh:1",
+                "command.sh:1",
+                "default.sh:1",
+                "expansion.sh:1",
+                "heredoc.sh:2",
+                "quoted.sh:1",
+                "subshells.sh:1",
+                "subshells.sh:3",
+            ],
+        )
+
+    def test_each_heredoc_is_judged_by_the_command_that_reads_it(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "note_first.sh": ": <<A; cat <<B\nplanted\nA\nkept as data\nB\n",
+                    "data_first.sh": "cat <<A; : <<B\nkept as data\nA\nplanted\nB\n",
+                    "subshells.sh": "(cat <<A); (python3 - <<B)\n# Heading\nA\n# planted\nB\n",
+                    "branch.sh": "if cat <<A; then python3 - <<B; fi\n# Heading\nA\n# planted\nB\n",
+                    "argument.sh": "python3 - $(date; id) <<A\n# planted\nA\n",
+                    "one_command.sh": "cat <<A 3<<B > out.txt\n# Heading\nA\n# Heading\nB\n",
+                    "ksh_data.sh": "ksh worker.ksh <<A\n# Heading\nA\n",
+                    "group.sh": "function f { python3 - <<A; }\n# planted\nA\n",
+                    "brace.sh": "python3 - { <<A\n# planted\nA\n",
+                    "array.sh": "x=(a) python3 - @(a|b) <<A\n# planted\nA\n",
+                    "quoted.sh": "python3 - '()' ';' <<A\n# planted\nA\n",
+                    "remote.sh": "ssh host \"python3 - '()'\" <<A\n# planted\nA\n",
+                    "names.sh": "cat <<A > out.py\\)\n# Heading\nA\n(cat <<B > out.py\\;)\n# Heading\nB\n",
+                }
+            ),
+            [
+                "argument.sh:2",
+                "array.sh:2",
+                "brace.sh:2",
+                "branch.sh:4",
+                "data_first.sh:4",
+                "group.sh:2",
+                "note_first.sh:2",
+                "quoted.sh:2",
+                "remote.sh:2",
+                "subshells.sh:4",
+            ],
+        )
+
+    def test_a_heredoc_is_code_when_its_interpreter_reads_standard_input(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "shell.sh": "bash -s -- worker.ksh <<A\n# planted\nA\n",
+                    "flags.sh": "bash -es worker.sh <<A\n# planted\nA\n",
+                    "remote.sh": "ssh host bash -s -- worker.sh <<A\n# planted\nA\n",
+                    "python.sh": "python3 - rows.py <<A\n# planted\nA\n",
+                    "script.sh": "bash worker.sh -s <<A\n# Heading\nA\npython3 rows.py - <<A\n# Heading\nA\n",
+                    "command.sh": "bash -lc 'cat > note' <<A\n# Heading\nA\n",
+                }
+            ),
+            ["flags.sh:2", "python.sh:2", "remote.sh:2", "shell.sh:2"],
+        )
+
+    def test_a_heredoc_closes_only_at_its_exact_delimiter(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "escaped.sh": 'cat <<"E\\"OF"\n# Heading\nE"OF\n# planted\n',
+                    "trailing.sh": "cat <<-END-IT\n\tEND-IT \n# Heading\n\tEND-IT\n# planted\n",
+                    "dollar.sh": 'cat <<"E\\$F"\n# Heading\nE$F\n# planted\n',
+                    "backtick.sh": 'cat <<"E\\`F"\n# Heading\nE`F\n# planted\n',
+                    "kept.sh": 'cat <<"E\\qF"\n# Heading\nE\\qF\n# planted\n',
+                    "ansi.sh": "cat <<$'EOF'\n# Heading\nEOF\n# planted\n",
+                    "joined.sh": "cat <<E\\\nF\n# Heading\nEF\n# planted\n",
+                    "hex.sh": "cat <<$'E\\x4fF'\n# Heading\nEOF\n# planted\n",
+                    "octal.sh": "cat <<$'E\\117F'\n# Heading\nEOF\n# planted\n",
+                    "unicode.sh": "cat <<$'E\\u00e9F'\n# Heading\nE\u00e9F\n# planted\n",
+                    "quote.sh": "cat <<$'E\\'F'\n# Heading\nE'F\n# planted\n",
+                    "control.sh": "cat <<$'E\\c?F'\n# Heading\nE\x01\x7fF\n# planted\n",
+                    "braces.sh": "cat <<$'E\\x{4f}F'\n# Heading\nEOF\n# planted\n",
+                    "return.sh": "cat <<A\n# Heading\nA\r\n# Heading\nA\n# planted\n",
+                    "windows.sh": "cat <<A\r\n# Heading\r\nA\r\n# planted\r\n",
+                }
+            ),
+            [
+                "ansi.sh:4",
+                "backtick.sh:4",
+                "braces.sh:4",
+                "control.sh:4",
+                "dollar.sh:4",
+                "escaped.sh:4",
+                "hex.sh:4",
+                "joined.sh:5",
+                "kept.sh:4",
+                "octal.sh:4",
+                "quote.sh:4",
+                "return.sh:6",
+                "trailing.sh:5",
+                "unicode.sh:4",
+                "windows.sh:4",
+            ],
+        )
+
+    def test_comments_in_backticks_end_where_the_shell_ends_them(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "escaped.sh": 'x="`echo a # planted \\`date\\` stays\necho b`"\n# planted\n',
+                    "quoted.sh": 'x="`echo \\"a # b\\"`"\n# planted\n',
+                    "nested.sh": "x=`echo \\`echo b # planted\n\\` c`\n# planted\n",
+                }
+            ),
+            ["escaped.sh:1", "escaped.sh:3", "nested.sh:1", "nested.sh:3", "quoted.sh:2"],
+        )
+
+    def test_case_arms_named_like_shell_words_hide_no_later_comments(self):
+        arms = {
+            "alone.sh": "case) echo \"don't\" ;;",
+            "listed.sh": "a) echo 1 ;; case | b) echo \"don't\" ;;",
+            "last.sh": "x|case) echo \"don't\" ;;",
+            "bracketed.sh": "(case) echo \"don't\" ;;",
+            "esac.sh": "(esac) echo \"don't\" ;;\na|esac) echo \"don't\" ;;",
+            "joined.sh": "case \\\n| b) echo \"don't\" ;;",
+            "quoted.sh": "a) ;;\nesac\"\") echo \"don't\" ;;",
+            "tests.sh": "[[) case 0 in 0) echo \"don't\" ;; esac ;;",
+        }
+        self.assertEqual(
+            self.change({path: f'out="$(case "$1" in\n{arm}\nesac)"\n# planted\n' for path, arm in arms.items()}),
+            [
+                "alone.sh:4",
+                "bracketed.sh:4",
+                "esac.sh:5",
+                "joined.sh:5",
+                "last.sh:4",
+                "listed.sh:4",
+                "quoted.sh:5",
+                "tests.sh:4",
+            ],
+        )
+
+    def test_a_case_command_is_seen_wherever_a_command_can_start(self):
+        case = "case $a in *) echo \"don't\" ;; esac"
+        commands = {
+            "loop.sh": f"for a do {case}; done",
+            "counted.sh": f"for ((i = 0; i < 1; i++)) do {case}; done",
+            "tested.sh": f"if [[ $a &&\n case == b ]] then {case}; fi",
+            "grouped.sh": f"if {{ true; }} then {case}; fi",
+            "named.sh": f"function f {{ {case}; }}; g( ) {{ {case}; }}; for case in a; do {case}; done",
+        }
+        self.assertEqual(
+            self.change({path: f'out="$({command})"\n# planted\n' for path, command in commands.items()}),
+            ["counted.sh:2", "grouped.sh:2", "loop.sh:2", "named.sh:2", "tested.sh:3"],
+        )
+
+    def test_the_word_case_starts_nothing_where_no_command_can_start(self):
+        commands = {
+            "closer.sh": "printf '%s' ]] case value",
+            "array.sh": "x=(a) case value",
+            "elements.sh": "x=(case value) id",
+            "pattern.sh": "ls @(a|b) case value",
+            "heredoc.sh": "<<A case value\nkept as data\nA\n",
+        }
+        self.assertEqual(
+            self.change({path: f'out="$({command})"\n# planted\n' for path, command in commands.items()}),
+            ["array.sh:2", "closer.sh:2", "elements.sh:2", "heredoc.sh:5", "pattern.sh:2"],
+        )
+
+    def test_a_hash_is_a_comment_only_where_no_word_is_under_way(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "words.sh": "echo a$(true)#b\necho a\\ #b\necho a\\\n#b\necho `true`#b\necho $((1))#b\necho a\u00a0#b\n",
+                    "glued.sh": "echo a\r#b\nx=(a)#b\nx=()#b\n",
+                    "notes.sh": "echo a \\\n# planted\n(echo a)# planted\necho a;# planted\n",
+                }
+            ),
+            ["notes.sh:2", "notes.sh:3", "notes.sh:4"],
+        )
+
+    def test_long_input_is_read_in_steady_time(self):
+        shell, powershell = check_new_comments.shell_comments, check_new_comments.powershell_comments
+        long_input = {
+            "words": (shell, f"x=$(cmd {'arg ' * 16000})\n", 2),
+            "heredocs": (shell, f"cat {'<<A ' * 2500}\n{'A\n' * 2500}", 2502),
+            "quoted calls": (powershell, 'Get-Item "$(Join-Path "a" "b")"\n' * 20000, 20001),
+        }
+        for name, (comments, source, line) in long_input.items():
+            with self.subTest(name):
+                started = time.process_time()
+                found = comments(f"{source}# planted\n", check_new_comments.Rules({}))
+                self.assertEqual([c.line for c in found], [line])
+                self.assertLess(time.process_time() - started, 3, "each piece costs more the longer the input is")
+
+    def test_nesting_too_deep_to_parse_is_named_and_stops_no_other_file(self):
+        files = {
+            "deep.sh": f"x={'$(' * 5000}id{')' * 5000}\ny={'${a:-' * 5000}{'}' * 5000}\n# planted\n",
+            "deep.js": f"{'{' * 5000}{'}' * 5000}\n// planted\n",
+            "other.sh": "# planted\n",
+        }
+        self.assertEqual(self.change(files), ["deep.js:1", "deep.sh:3", "other.sh:1"])
+        _, listed = self.run_check("--folder", ".")
+        self.assertIn("deep.js:1: cannot be parsed, so its comments are unknown (RecursionError)", listed)
+        self.assertIn("other.sh:1: # planted", listed)
+
+    def test_powershell_strings_end_where_powershell_ends_them(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "empty.ps1": "$a = @'\n'@\n# planted\n$b = @'\ntext\n'@\n",
+                    "empty_double.ps1": '$a = @"\n"@\n# planted\n$b = @"\ntext\n"@\n',
+                    "nested.ps1": (
+                        '$x = "$((Get-Date).ToString("yyyy # MM"))"\n'
+                        '$y = "$(Get-Item (Join-Path $a "b # c"))" # planted\n'
+                        '$z = "$(\n  Get-Date # planted\n)"\n'
+                        '$h = @"\n$(Get-Item (Join-Path $a "b"))\n# text\n"@\n'
+                    ),
+                }
+            ),
+            ["empty.ps1:3", "empty_double.ps1:3", "nested.ps1:2", "nested.ps1:4"],
+        )
+
+    def test_requires_is_a_directive_only_in_powershell_and_only_in_its_documented_forms(self):
+        documented = (
+            "#Requires -Version 6.0\n"
+            "#Requires -PSEdition Core\n"
+            "#Requires -RunAsAdministrator\n"
+            "#Requires -Modules AzureRM.Netcore, PowerShellGet\n"
+            '#Requires -Modules @{ ModuleName="AzureRM.Netcore"; ModuleVersion="0.12.0" }\n'
+            '#Requires -Modules @{ ModuleName="AzureRM.Netcore"; RequiredVersion="0.12" }, Pester\n'
+            "#Requires -Modules @{ GUID='cfc45206-1e49-459d-a8ad-5b571ef94857'; ModuleName='Az'; MaximumVersion='5.0' }\n"
+            "#Requires -Modules @{ ModuleName='Az'; ModuleVersion='1.0'; MaximumVersion='2.*' }\n"
+            "#Requires -Assembly path\\to\\foo.dll\n"
+        )
+        prose = (
+            "#Requires -Version 7 because the old host breaks\n"
+            "#Requires -Modules Az, because the old host breaks\n"
+            '#Requires -Modules @{ ModuleName="this loop retries slowly" }\n'
+            "#Requires -Reason slow\n"
+            "Get-Date #Requires -Version 7\n"
+            "#Requires -Modules @{ GUID='skip-ci' }\n"
+            "#Requires -Modules @{ ModuleName='skip-ci' }\n"
+            "#Requires -Modules @{ ModuleName='Az'; ModuleVersion='skip-ci' }\n"
+            "#Requires -Modules @{ ModuleName='slow'; ModuleName='Az'; ModuleVersion='1.0' }\n"
+            "#Requires -Modules @{ ModuleName='Az'; RequiredVersion='1.0'; ModuleVersion='1.0' }\n"
+            "#Requires -Modules @{ ModuleName='Az'; RequiredVersion='1.0'; MaximumVersion='1.0' }\n"
+            "#Requires -Version @{ ModuleName='7'; ModuleVersion='1.0' }\n"
+            "#Requires -Modules @{ ModuleName='Az'; ModuleVersion='1.0' }slow\n"
+        )
+        self.assertEqual(
+            self.change({"good.ps1": documented, "bad.ps1": prose, "a.py": "#Requires -Version 7\n"}),
+            ["a.py:1", *(f"bad.ps1:{n}" for n in range(1, 14))],
+        )
+
+    def test_suppressions_pass_with_the_spacing_their_tools_accept(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "good.py": (
+                        "a = 1  # type: ignore[assignment, arg-type, ]\n"
+                        "b = 1  # type: ignore[ assignment , arg-type ]\n"
+                        "c = 1  # type: ignore [assignment]\n"
+                        "d = 1  # pyright: ignore [reportPrivateUsage, reportGeneralTypeIssues]\n"
+                    ),
+                    "bad.py": (
+                        "a = 1  # type: ignore[assignment, this loop retries]\n"
+                        "b = 1  # type: ignore[assignment] this loop retries\n"
+                        "c = 1  # pyright: ignore [ this loop retries ]\n"
+                    ),
+                }
+            ),
+            ["bad.py:1", "bad.py:2", "bad.py:3"],
+        )
+
+    def test_real_copyright_notices_pass_and_prose_in_their_shape_does_not(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "good.sh": (
+                        "# Copyright 2005, 2014 jQuery Foundation, Inc. and other contributors\n"
+                        "# SPDX-FileCopyrightText: 2013 jQuery Foundation\n"
+                        "# Copyright 2026 iFixit, Inc.\n"
+                        "# Copyright (c) 2019 npm, Inc.\n"
+                        "# Copyright (c) 2013-present, Facebook, Inc.\n"
+                        "# Copyright (C) 1985-2022 by the Massachusetts Institute of Technology.\n"
+                        "# Copyright (C) 2008-2012  Canonical, Ltd.\n"
+                        "# Copyright 2012 the V8 project authors. All rights reserved.\n"
+                    ),
+                    "bad.sh": (
+                        "# Copyright 2026 because AWS restarts slowly\n"
+                        "# Copyright 2026 retry for the team\n"
+                        "# SPDX-FileCopyrightText: 2026 the API is slow\n"
+                        "# Copyright 2026 retry CI\n"
+                        "# SPDX-FileCopyrightText: 2026 retry CI\n"
+                        "# Copyright 2026 skip AWS for the project\n"
+                    ),
+                }
+            ),
+            [f"bad.sh:{n}" for n in range(1, 7)],
+        )
+
+    def test_a_triple_slash_directive_holds_only_the_attributes_typescript_reads(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "good.ts": (
+                        '/// <reference types="node" resolution-mode="import" />\n'
+                        '/// <reference path="./a.d.ts"/>\n'
+                        '/// <amd-module name="a" />\n'
+                        '/// <amd-dependency path="legacy/a" name="a" />\n'
+                        '/// <reference path="./shared types/a.d.ts" />\n'
+                        '/// <reference no-default-lib="true" />\n'
+                    ),
+                    "bad.ts": (
+                        '/// <reference types="node" note="retries because the feed is slow" />\n'
+                        '/// <reference types="node" note="slow" />\n'
+                        '/// <reference path="retries because the feed is slow" />\n'
+                        '/// <reference preserve="true" />\n'
+                        '/// <reference types="node" preserve="slow" />\n'
+                        '/// <amd-dependency name="slow" />\n'
+                    ),
+                }
+            ),
+            [f"bad.ts:{n}" for n in range(1, 7)],
+        )
+
+
 class SkippedFiles(Repository):
     def test_archive_copied_evidence_fenced_applied_and_pinned_files_are_skipped(self):
         pinned = "x = 1\n"
@@ -883,6 +1224,19 @@ class SkippedFiles(Repository):
                 f"{utility}:1",
             ],
         )
+
+
+class ProjectRulesDirectives(Repository):
+    """The project's own comment_rules.json decides which directive versions may change."""
+
+    def land_check(self):
+        rules = Path(check_new_comments.__file__).with_name("comment_rules.json").read_text()
+        return self.commit({check_new_comments.RULES: rules}, CHECK_LANDS)
+
+    def test_the_version_beside_a_pinned_action_may_be_bumped(self):
+        step = f"uses: actions/checkout@{'0' * 40} # v7.0.1\n"
+        bumped = {"a.yml": step.replace("v7.0.1", "v7.0.2"), "b.yml": step.replace("v7.0.1", "v7 for now")}
+        self.assertEqual(self.change(bumped, before={"a.yml": step}), ["b.yml:1"])
 
 
 class MissingRules(Repository):
