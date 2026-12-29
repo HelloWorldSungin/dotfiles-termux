@@ -23,9 +23,11 @@ import subprocess
 import sys
 import tokenize
 import tomllib
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter
+from collections.abc import Iterator
 from difflib import SequenceMatcher
+from itertools import dropwhile, takewhile
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
@@ -64,7 +66,7 @@ WHOLE_NAMES = {"makefile": "make", "zshrc": "shell"}
 READABLE_AS_TEMPLATE = {"shell", "yaml", "systemd", "settings", "properties", "gitignore", "toml", "make"}
 LINE_MARKERS = {"systemd": ("#", ";"), "settings": ("#", ";"), "properties": ("#", "!")}
 
-IGNORED_CODES = r"\s*\[\s*[\w\-]+(\s*,\s*[\w\-]+)*\s*,?\s*\]"
+IGNORED_CODES = r"\s*\[\s*([\w\-]+(\s*,\s*[\w\-]+)*\s*,?\s*)?\]"
 DIRECTIVES = (
     r"noqa(: ?[A-Z]+\d+([, ]+[A-Z]+\d+)*)?",
     r"(ruff|flake8): ?noqa(: ?[A-Z]+\d+([, ]+[A-Z]+\d+)*)?",
@@ -168,6 +170,7 @@ ROUTE_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "tr
 
 class Comment(NamedTuple):
     line: int
+    column: int
     text: str
     allowed: bool
 
@@ -237,17 +240,44 @@ def unix_lines(source: str) -> str:
     return "\n".join(line.removesuffix("\r") for line in lines)
 
 
-def line_at(newlines: list[int], position: int) -> int:
-    return bisect_left(newlines, position) + 1
+def place(newlines: list[int], position: int) -> tuple[int, int]:
+    """The line of a position, and how many characters stand before it there."""
+    before = bisect_left(newlines, position)
+    return before + 1, position - (newlines[before - 1] + 1 if before else 0)
 
 
-def block_pieces(line: int, raw: str, rules: Rules) -> list[Comment]:
-    pieces = []
-    for offset, part in enumerate(raw.split("\n")):
-        text = part.strip()
-        if text.strip("/* "):
-            pieces.append(Comment(line + offset, text, rules.allows(text)))
-    return pieces
+def moved(comments: list[Comment], line: int, first: int, rest: int = 0) -> list[Comment]:
+    """The comments of a text taken out of another, whose first line and other lines start at these columns."""
+    return [
+        c._replace(line=line + c.line - 1, column=c.column + (first if c.line == 1 else rest)) for c in comments
+    ]
+
+
+def at_origin(
+    comments: list[Comment], text: str, shifts: list[tuple[int, int]], newlines: list[int]
+) -> list[Comment]:
+    """The comments of a text at their places in its source, given how far ahead of it the source is from where."""
+    found, line_ends = [], [-1, *newlines_in(text)]
+    for c in comments:
+        position = line_ends[c.line - 1] + 1 + c.column
+        _, ahead = shifts[bisect_right(shifts, (position, sys.maxsize)) - 1]
+        line, column = place(newlines, position + ahead)
+        found.append(c._replace(line=line, column=column))
+    return found
+
+
+def text_lines(raw: str, line: int = 1, column: int = 0) -> Iterator[tuple[int, int, str]]:
+    """The line, column and text of each line that is not blank, for text starting at this line and column."""
+    for number, part in enumerate(raw.split("\n"), line):
+        if text := part.strip():
+            yield number, column + len(part) - len(part.lstrip()), text
+        column = 0
+
+
+def block_pieces(line: int, column: int, raw: str, rules: Rules) -> list[Comment]:
+    return [
+        Comment(n, at, text, rules.allows(text)) for n, at, text in text_lines(raw, line, column) if text.strip("/* ")
+    ]
 
 
 TOML_STRING = re.compile(r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(\\.|[^"\\\n])*"|\'[^\'\n]*\'')
@@ -285,7 +315,7 @@ def python_comments(source: str, rules: Rules) -> list[Comment]:
         if token.type == tokenize.COMMENT:
             line, text = token.start[0], token.string.strip()
             allowed = rules.allows(text) or (line == 1 and text.startswith("#!"))
-            found.append(Comment(line, text, allowed))
+            found.append(Comment(*token.start, text, allowed))
     metadata = script_metadata_lines(found)
     return [c._replace(allowed=True) if c.line in metadata else c for c in found]
 
@@ -301,8 +331,10 @@ ANSI_ESCAPE = re.compile(
 ANSI_CONTROLS = {name.encode(): code.encode() for name, code in zip("abeEfnrtv", "\a\b\x1b\x1b\f\n\r\t\v")}
 INTERPRETER = re.compile(r"(python3?(\.\d+)?|bash|sh|zsh|ksh|psql)$")
 WRAPPERS = {"sudo", "env", "exec", "time", "timeout", "nohup", "command"}
+REMOTE = {"ssh", "pct", "docker", "kubectl"}
 RUNS_OTHER = {"python": re.compile(r"-[A-Za-z]*[cm]"), "shell": re.compile(r"-[A-Za-z]*c[A-Za-z]*")}
 READS_STDIN = {"python": re.compile("-"), "shell": re.compile(r"-[A-Za-z]*s[A-Za-z]*")}
+SHELL_OPTIONS = re.compile(r"[-+][A-Za-z]+")
 
 
 def shell_words(command: str) -> list[str]:
@@ -326,14 +358,26 @@ def written_language(words: list[str]) -> str | None:
     return None
 
 
-def run_language(words: list[str]) -> str | None:
-    while words and (PurePosixPath(words[0]).name in WRAPPERS or re.match(r"[A-Za-z_]\w*=|-|\d", words[0])):
-        words = words[1:]
+def runs_command_string(arguments: list[str], n: int) -> bool:
+    """Whether -c is among Bash's options from the nth word on, where each o or O takes a word of its own."""
+    while n < len(arguments) and SHELL_OPTIONS.fullmatch(arguments[n]):
+        if RUNS_OTHER["shell"].fullmatch(arguments[n]):
+            return True
+        n += 1 + arguments[n].lower().count("o")
+    return False
+
+
+def is_wrapper(word: str) -> bool:
+    return PurePosixPath(word).name in WRAPPERS or re.match(r"[A-Za-z_]\w*=|-|\d", word) is not None
+
+
+def run_language(words: list[str], onward: bool = False) -> str | None:
+    words = list(dropwhile(is_wrapper, words))
     if not words:
         return None
     name, arguments = PurePosixPath(words[0]).name, words[1:]
     arguments = arguments[: next((i for i, w in enumerate(arguments) if w[:1] in "<>"), len(arguments))]
-    if name in ("ssh", "pct", "docker", "kubectl"):
+    if name in REMOTE:
         if name != "ssh":
             remote = arguments[arguments.index("--") + 1 :] if "--" in arguments else None
         else:
@@ -342,20 +386,17 @@ def run_language(words: list[str]) -> str | None:
             remote = arguments[1:]
         if not remote:
             return None if remote is None else "shell"
-        command = " ".join(remote) + " "
-        scanner = ShellScanner(f"{command}<<_\n", Rules({}))
-        scanner.scan()
-        return scanner.readers.get(len(command), (False, None))[1]
+        return RemoteScript(" ".join(remote), onward).stdin_language()
     if not INTERPRETER.match(name):
         return None
     if name == "psql":
         return "sql"
     language = "python" if name.startswith("python") else "shell"
-    for argument in arguments:
+    for n, argument in enumerate(arguments):
         if RUNS_OTHER[language].fullmatch(argument):
             return None
         if READS_STDIN[language].fullmatch(argument):
-            return language
+            return None if name == "bash" and runs_command_string(arguments, n) else language
         if LANGUAGES.get(PurePosixPath(argument).suffix[1:]) == language:
             return None
     return language
@@ -390,20 +431,28 @@ def heredoc_delimiter(raw: str) -> str:
     return DELIMITER_QUOTES.sub(unquoted, raw.replace("\\\n", ""))
 
 
+PLAIN_LINE = re.compile(r"[^\n]*")
+JOINED_LINE = re.compile(r"[^\\\n]*(?:\\[\s\S][^\\\n]*)*\\?")
+
+
+class HeredocBody(NamedTuple):
+    """A heredoc's text as the shell reads it, its shifts from the source, its last line's end and what follows."""
+
+    text: str
+    shifts: list[tuple[int, int]]
+    end: int
+    after: int
+
+
 def is_discarded_heredoc(words: list[str]) -> bool:
     return bool(words) and words[0] == ":" and not any(w in (">", ">>") for w in words[1:])
 
 
-def heredoc_comments(body: list[str], language: str, first_line: int, rules: Rules) -> list[Comment]:
+def heredoc_comments(body: str, language: str, rules: Rules) -> list[Comment]:
     try:
-        found = comments_in(language, "\n".join(body), rules)
+        return comments_in(language, body, rules)
     except (SyntaxError, ValueError, tokenize.TokenError):
-        found = [
-            Comment(n, text.strip(), rules.allows(text))
-            for n, text in enumerate(body, 1)
-            if text.strip().startswith("#")
-        ]
-    return [c._replace(line=first_line + c.line - 1) for c in found]
+        return [Comment(n, at, text, rules.allows(text)) for n, at, text in text_lines(body) if text.startswith("#")]
 
 
 EXPANSION = r"\$\(\(?|\$\{"
@@ -432,8 +481,8 @@ BEFORE_A_NAME = {"for", "select", "function"}
 class Nest:
     """One quote, expansion or list of commands that is still open."""
 
-    def __init__(self, opener: str, start: int, found: int) -> None:
-        self.opener, self.start, self.found = opener, start, found
+    def __init__(self, opener: str, start: int, found: int, follows: str = "\n") -> None:
+        self.opener, self.start, self.found, self.follows = opener, start, found, follows
         self.quoted = self.literal = self.in_word = self.condition = False
         self.kind = SHELL_KINDS.get(opener, "commands")
         self.closer = SHELL_CLOSERS.get(opener, ")")
@@ -482,9 +531,11 @@ class ShellScanner:
     def backticks(self, top: Nest, i: int) -> int:
         """Past the backticks at i, whose text is a script of its own once one level of escapes is gone."""
         text = BACKTICKS.match(self.source, i)
-        script = re.sub(r'\\([$`"\\])' if top.quoted else r"\\([$`\\])", r"\1", text[1])
-        before = line_at(self.newlines, i) - 1
-        self.found += [c._replace(line=before + c.line) for c in shell_comments(" " + script, self.rules)]
+        escape = re.compile(r'\\([$`"\\])' if top.quoted else r"\\([$`\\])")
+        script = " " + escape.sub(r"\1", text[1])
+        escapes = enumerate(escape.finditer(text[0]))
+        shifts = [(0, i), *((at.start() - before, i + before + 1) for before, at in escapes)]
+        self.found += at_origin(shell_comments(script, self.rules), script, shifts, self.newlines)
         top.substitutions.append((i, text.end()))
         top.after = "word"
         return text.end()
@@ -493,7 +544,7 @@ class ShellScanner:
         top = self.open[-1]
         if i in self.not_arithmetic:
             opener = opener[:-1]
-        nest = Nest(opener, i, len(self.found))
+        nest = Nest(opener, i, len(self.found), top.after)
         nest.in_word = opener == "(" and top.after == "word" and not FUNCTION_PARENS.match(self.source, i)
         i += len(opener)
         nest.quoted = opener == '"' or (top.quoted and opener in SHELL_KINDS)
@@ -522,6 +573,7 @@ class ShellScanner:
         nest = self.open[wrong[0]]
         self.not_arithmetic.update(self.open[n].start for n in wrong)
         del self.open[wrong[0] :], self.found[nest.found :]
+        self.open[-1].after = nest.follows
         del self.heredocs[bisect_left(self.heredocs, (nest.start,)) :]
         return nest.start
 
@@ -531,7 +583,9 @@ class ShellScanner:
             self.next_command(top, i, i, char)
             i = top.command = self.heredoc_bodies(i)
         elif char == "#" and top.after != "word":
-            i = self.comment(i)
+            end = self.comment(i)
+            self.next_command(top, i, end, " ")
+            i = end
         elif redirect := SHELL_REDIRECT.match(source, i):
             i = redirect.end()
         elif opened := HEREDOC.match(source, i):
@@ -571,26 +625,29 @@ class ShellScanner:
     def next_command(self, top: Nest, stop: int, start: int, after: str) -> None:
         """Names the reader of each heredoc in the command that ends at stop, and starts the next command."""
         if top.heredocs:
-            pieces, at = [], top.command
-            for first, end in top.substitutions:
-                pieces += [self.source[at:first], "_"]
-                at = end
-            words = shell_words("".join([*pieces, self.source[at:stop]]).replace("\\\n", ""))
+            words = self.words(top.command, stop, top.substitutions)
             reader = is_discarded_heredoc(words), written_language(words) or run_language(words)
             self.readers.update(dict.fromkeys(top.heredocs, reader))
         top.command, top.after, top.substitutions, top.heredocs = start, after, [], []
+
+    def words(self, at: int, stop: int, substitutions: list[tuple[int, int]], blank: str = "_") -> list[str]:
+        """The words of the command between two places, with a blank for each of its substitutions."""
+        pieces = []
+        for first, end in substitutions:
+            pieces += [self.source[at:first], blank]
+            at = end
+        return shell_words("".join([*pieces, self.source[at:stop]]).replace("\\\n", ""))
 
     def comment(self, i: int) -> int:
         end = self.source.find("\n", i)
         end = len(self.source) if end < 0 else end
         text = self.source[i:end].strip()
         allowed = self.rules.allows(text) or (i == 0 and text.startswith("#!"))
-        self.found.append(Comment(line_at(self.newlines, i), text, allowed))
+        self.found.append(Comment(*place(self.newlines, i), text, allowed))
         return end
 
     def heredoc_bodies(self, i: int) -> int:
         """Past the bodies that follow the newline at i, each judged by the command that reads it."""
-        source = self.source
         i += 1
         if not self.heredocs:
             return i
@@ -599,30 +656,86 @@ class ShellScanner:
         ready = self.heredocs[first_ready:]
         del self.heredocs[first_ready:]
         for at, opened in ready:
-            delimiter, first, body = heredoc_delimiter(opened[1]), i, []
-            while i < len(source):
-                end = source.find("\n", i)
-                end = len(source) if end < 0 else end
-                text = source[i:end].lstrip("\t") if opened[0].startswith("<<-") else source[i:end]
-                i = end + 1
-                if text == delimiter:
-                    break
-                body.append(text)
-            first_line = line_at(self.newlines, first)
+            body = self.heredoc_body(i, opened)
             discarded, language = self.readers.get(at, (False, None))
             if discarded:
                 self.found += [
-                    Comment(first_line + offset, text.strip(), self.rules.allows(text))
-                    for offset, text in enumerate(body)
-                    if text.strip()
+                    Comment(*at, text, self.rules.allows(text))
+                    for *at, text in text_lines(self.source[i : body.end], *place(self.newlines, i))
                 ]
-            elif language := language or language_of("", "\n".join(body)):
-                self.found += heredoc_comments(body, language, first_line, self.rules)
+            elif language := language or language_of("", body.text):
+                comments = heredoc_comments(body.text, language, self.rules)
+                self.found += at_origin(comments, body.text, body.shifts, self.newlines)
+            i = body.after
         return i
+
+    def heredoc_body(self, i: int, opened: re.Match) -> HeredocBody:
+        source, lines, shifts, size = self.source, [], [(0, i)], 0
+        delimiter = heredoc_delimiter(opened[1])
+        quoted = DELIMITER_QUOTES.search(opened[1].replace("\\\n", ""))
+        line = PLAIN_LINE if quoted else JOINED_LINE
+        while i < len(source):
+            raw = line.match(source, i)[0]
+            joined = raw.replace("\\\n", "")
+            text = joined.lstrip("\t") if opened[0].startswith("<<-") else joined
+            if text == delimiter:
+                return HeredocBody("\n".join(lines), shifts, i, i + len(raw) + 1)
+            start = size - (len(joined) - len(text))
+            for piece in raw.split("\\\n"):
+                if i - start != shifts[-1][1]:
+                    shifts.append((max(start, size), i - start))
+                start += len(piece)
+                i += len(piece) + 2
+            i -= 1
+            lines.append(text)
+            size += len(text) + 1
+        return HeredocBody("\n".join(lines), shifts, len(source), i)
 
 
 def shell_comments(source: str, rules: Rules) -> list[Comment]:
     return ShellScanner(source, rules).scan()
+
+
+ONE_SIGN = re.compile(r"([|&])(?!\1)")
+SUDO_LOOKUP = r"sudo(\0[-\d][^\0]*)*\0-([ABEHKNPSbikns]*[lvV]|-(list|validate|version)\b)"
+LOOKUP = re.compile(rf"\b(command(\0-p)*\0-p?[vV]|{SUDO_LOOKUP})")
+PRINTS_ONLY = r"[^\0]*\0--(version|help)\b|([^\0]*/)?(python[\d.]*\0-(V+|h|\?)|psql\0-[Vl?])(\0|$)"
+OWN_INPUT = r"/(dev/(stdin|fd/0)|proc/self/fd/0)(\0|$)"
+ONWARD_OR_FILE = rf"([^\0]*/)?(({'|'.join(sorted(REMOTE))})(\0|$)|(python[\d.]*|\w*sh)\0(?!{OWN_INPUT})[^-+$`\0])"
+NO_SCRIPT = re.compile(rf"{PRINTS_ONLY}|{ONWARD_OR_FILE}")
+
+
+class RemoteScript(ShellScanner):
+    """A script another computer or a container runs, whose last command reads a heredoc sent to it."""
+
+    def __init__(self, source: str, onward: bool) -> None:
+        super().__init__(source, Rules({}))
+        self.onward = onward
+        self.reader: list[str] = []
+        self.fed = False
+
+    def stdin_language(self) -> str | None:
+        self.scan()
+        self.next_command(self.open[0], len(self.source), len(self.source), "")
+        return written_language(self.reader) or run_language(self.reader, onward=True)
+
+    def command(self, top: Nest, i: int) -> int:
+        self.fed |= top is self.open[0] and self.source.startswith(("<", ">", "&>"), i)
+        return super().command(top, i)
+
+    def next_command(self, top: Nest, stop: int, start: int, after: str) -> None:
+        """Before a newline, a note or a sign, only a command that plainly reads the script's own input counts."""
+        blank = "$_" if stop < len(self.source) else "_"
+        words = self.words(top.command, stop, top.substitutions, blank) if top is self.open[0] else []
+        if words and after not in KEYWORDS:
+            sign = ONE_SIGN.match(self.source, stop)
+            if stop < len(self.source):
+                wrappers, program = ("\0".join(part(is_wrapper, words)) for part in (takewhile, dropwhile))
+                other = self.onward or self.fed or sign or LOOKUP.search(wrappers) or NO_SCRIPT.match(program)
+                words = [] if other else [re.sub("^[<>]", "_", word) for word in words]
+            self.reader = words
+            self.fed = bool(sign) and sign[1] == "|"
+        super().next_command(top, stop, start, after)
 
 
 YAML_SCRIPT_KEY = re.compile(r"(run|script|command|shell_command|entrypoint)\s*:")
@@ -647,7 +760,7 @@ def yaml_comments(source: str, rules: Rules) -> list[Comment]:
                 quote = char
             elif char == "#" and (i == 0 or text[i - 1] in " \t"):
                 comment = text[i:].strip()
-                found.append(Comment(n + 1, comment, rules.allows(comment)))
+                found.append(Comment(n + 1, i, comment, rules.allows(comment)))
                 code_end = i
                 break
             i += 1
@@ -662,10 +775,8 @@ def yaml_comments(source: str, rules: Rules) -> list[Comment]:
         if YAML_SCRIPT_KEY.match(code.lstrip(" -")):
             body = lines[start:n]
             margin = min((len(b) - len(b.lstrip()) for b in body if b.strip()), default=0)
-            found += [
-                Comment(start + c.line, c.text, c.allowed)
-                for c in shell_comments("\n".join(b[margin:] for b in body), rules)
-            ]
+            script = "\n".join(b[margin:] for b in body)
+            found += moved(shell_comments(script, rules), start + 1, margin, margin)
     return found
 
 
@@ -688,6 +799,7 @@ class Scanner:
     def __init__(self, source: str, rules: Rules, language: str, jsx: bool) -> None:
         self.source, self.rules, self.language, self.jsx = source, rules, language, jsx
         self.found: list[Comment] = []
+        self.newlines = newlines_in(source)
 
     def comment(self, i: int) -> int | None:
         """Where the comment starting at i ends, or None when none starts there."""
@@ -701,7 +813,7 @@ class Scanner:
             end = len(source) if end < 0 else end
         else:
             return None
-        self.found += block_pieces(source.count("\n", 0, i) + 1, source[i:end], self.rules)
+        self.found += block_pieces(*place(self.newlines, i), source[i:end], self.rules)
         return end
 
     def code(self, i: int, closer: str = "") -> int:
@@ -838,18 +950,15 @@ class AstroScanner(Scanner):
             return None
         end = source.find("-->", i + 4)
         end = len(source) if end < 0 else end + 3
-        first = source.count("\n", 0, i) + 1
-        for offset, part in enumerate(source[i:end].split("\n")):
-            words = re.sub(r"^\s*<!--|-->\s*$", "", part).strip()
-            if words:
-                self.found.append(Comment(first + offset, part.strip(), self.rules.allows(words)))
+        for line, column, text in text_lines(source[i:end], *place(self.newlines, i)):
+            if words := re.sub(r"^<!--|-->$", "", text).strip():
+                self.found.append(Comment(line, column, text, self.rules.allows(words)))
         return end
 
     def embedded(self, language: str, start: int, end: int) -> None:
         inner = Scanner(self.source[start:end], self.rules, language, jsx=False)
         inner.code(0)
-        above = self.source.count("\n", 0, start)
-        self.found += [c._replace(line=c.line + above) for c in inner.found]
+        self.found += moved(inner.found, *place(self.newlines, start))
 
     def markup(self, i: int) -> int:
         """Past the comment, tag, expression or single character at i."""
@@ -920,12 +1029,11 @@ MARKUP_TOKEN = re.compile(
 
 def markup_comments(source: str, rules: Rules) -> list[Comment]:
     found: list[Comment] = []
+    newlines = newlines_in(source)
     for token in MARKUP_TOKEN.finditer(source):
         if token["comment"] is not None:
-            first_line = source.count("\n", 0, token.start()) + 1
-            for line, text in enumerate(token["comment"].split("\n"), first_line):
-                if text.strip():
-                    found.append(Comment(line, text.strip(), rules.allows(text)))
+            for *at, text in text_lines(token["comment"], *place(newlines, token.start("comment"))):
+                found.append(Comment(*at, text, rules.allows(text)))
             continue
         element = (token["raw"] or "").lower()
         if element == "style":
@@ -934,9 +1042,7 @@ def markup_comments(source: str, rules: Rules) -> list[Comment]:
             language = "script"
         else:
             continue
-        lines_before = source.count("\n", 0, token.start("body"))
-        inner = comments_in(language, token["body"], rules)
-        found += [c._replace(line=c.line + lines_before) for c in inner]
+        found += moved(comments_in(language, token["body"], rules), *place(newlines, token.start("body")))
     return found
 
 
@@ -946,7 +1052,7 @@ def apache_comments(source: str, rules: Rules) -> list[Comment]:
     for line, text in enumerate(source.split("\n"), 1):
         in_comment = in_comment if continues else text.lstrip().startswith("#")
         if in_comment and text.strip():
-            found.append(Comment(line, text.strip(), rules.allows(text)))
+            found.append(Comment(line, len(text) - len(text.lstrip()), text.strip(), rules.allows(text)))
         continues = text.endswith("\\")
     return found
 
@@ -967,9 +1073,7 @@ class NixScanner:
     def __init__(self, source: str, rules: Rules) -> None:
         self.source, self.rules = source, rules
         self.found: list[Comment] = []
-
-    def line(self, i: int) -> int:
-        return self.source.count("\n", 0, i) + 1
+        self.newlines = newlines_in(source)
 
     def code(self, i: int, closer: str = "", script_set: bool = False) -> int:
         source, head = self.source, ""
@@ -983,20 +1087,19 @@ class NixScanner:
                 end = len(source) if end < 0 else end
                 text = source[i:end].strip()
                 allowed = self.rules.allows(text) or (i == 0 and text.startswith("#!"))
-                self.found.append(Comment(self.line(i), text, allowed))
+                self.found.append(Comment(*place(self.newlines, i), text, allowed))
                 i = end
             elif source.startswith("/*", i):
                 end = source.find("*/", i + 2)
                 end = len(source) if end < 0 else end + 2
-                self.found += block_pieces(self.line(i), source[i:end], self.rules)
+                self.found += block_pieces(*place(self.newlines, i), source[i:end], self.rules)
                 i = end
             elif char == '"':
-                i, _ = self.string(i + 1, '"')
+                i, _, _ = self.string(i + 1, '"')
                 head += '""'
             elif source.startswith("''", i):
-                opened = self.line(i)
-                i, body = self.string(i + 2, "''")
-                self.embedded(body, opened, self.holds_shell(head, script_set))
+                i, body, shifts = self.string(i + 2, "''")
+                self.embedded(body, shifts, self.holds_shell(head, script_set))
                 head += '""'
             elif char == "{":
                 i = self.code(i + 1, "}", "writeShellApplication" in head)
@@ -1025,18 +1128,20 @@ class NixScanner:
         )
         return named or NIX_SHELL_CALL.search(head) is not None
 
-    def string(self, i: int, closer: str) -> tuple[int, str]:
-        """Past the string whose text starts at i, and that text with each ${...} as one word."""
-        source, body = self.source, ""
+    def string(self, i: int, closer: str) -> tuple[int, str, list[tuple[int, int]]]:
+        """Past the string whose text starts at i, that text with each ${...} as one word, and its shifts."""
+        source, body, shifts = self.source, "", [(0, i)]
         while i < len(source):
             if closer == "''" and source.startswith(("'''", "''$"), i):
                 body += "''" if source[i + 2] == "'" else "$"
                 i += 3
+                shifts.append((len(body), i - len(body)))
             elif closer == "''" and source.startswith("''\\", i):
                 body += "\n" if source[i + 3 : i + 4] == "\n" else " "
                 i += 4
+                shifts.append((len(body), i - len(body)))
             elif source.startswith(closer, i):
-                return i + len(closer), body
+                return i + len(closer), body, shifts
             elif closer == '"' and source[i] == "\\":
                 i += 2
             elif source.startswith("$$", i):
@@ -1046,20 +1151,22 @@ class NixScanner:
                 end = self.code(i + 2, "}")
                 body += "_" + "\n" * source.count("\n", i, end)
                 i = end
+                shifts.append((len(body), i - len(body)))
             else:
                 body += source[i]
                 i += 1
-        return i, body
+        return i, body, shifts
 
-    def embedded(self, body: str, opened: int, shell: bool) -> None:
-        lines = body.split("\n")
+    def embedded(self, body: str, shifts: list[tuple[int, int]], shell: bool) -> None:
+        lines, first = body.split("\n"), 1
         while lines and not lines[0].strip():
-            lines, opened = lines[1:], opened + 1
+            lines, first = lines[1:], first + 1
         margin = min((len(b) - len(b.lstrip()) for b in lines if b.strip()), default=0)
-        lines = [b[margin:] for b in lines]
-        language = "shell" if shell else language_of("", "\n".join(lines))
+        text = "\n".join(b[margin:] for b in lines)
+        language = "shell" if shell else language_of("", text)
         if language:
-            self.found += heredoc_comments(lines, language, opened, self.rules)
+            comments = moved(heredoc_comments(text, language, self.rules), first, margin, margin)
+            self.found += at_origin(comments, body, shifts, self.newlines)
 
 
 def nix_comments(source: str, rules: Rules) -> list[Comment]:
@@ -1074,27 +1181,26 @@ LUA_QUOTED = re.compile(r"""(["'])(\\z\s*|\\[\s\S]|(?!\1)[^\\\n])*\1""")
 
 def lua_comments(source: str, rules: Rules) -> list[Comment]:
     found: list[Comment] = []
+    newlines = newlines_in(source)
     i = 0
     if source.startswith("#"):
         i = source.find("\n")
         i = len(source) if i < 0 else i
-        found.append(Comment(1, source[:i].strip(), source.startswith("#!")))
+        found.append(Comment(1, 0, source[:i].strip(), source.startswith("#!")))
     while i < len(source):
         noted = source.startswith("--", i)
-        line = source.count("\n", 0, i) + 1 if noted else 0
         if opened := LUA_LONG.match(source, i + 2 if noted else i):
             end = source.find(f"]{opened[1]}]", opened.end())
             end = len(source) if end < 0 else end
             if noted:
-                for offset, part in enumerate(source[opened.end() : end].split("\n")):
-                    if text := part.strip():
-                        found.append(Comment(line + offset, text, rules.allows(text)))
+                for *at, text in text_lines(source[opened.end() : end], *place(newlines, opened.end())):
+                    found.append(Comment(*at, text, rules.allows(text)))
             i = end + len(opened[0])
         elif noted:
             end = source.find("\n", i)
             end = len(source) if end < 0 else end
             text = source[i:end].strip()
-            found.append(Comment(line, text, rules.allows(text)))
+            found.append(Comment(*place(newlines, i), text, rules.allows(text)))
             i = end
         elif quoted := LUA_QUOTED.match(source, i):
             i = quoted.end()
@@ -1105,12 +1211,13 @@ def lua_comments(source: str, rules: Rules) -> list[Comment]:
 
 def gitignore_comments(source: str, rules: Rules) -> list[Comment]:
     lines = enumerate(source.split("\n"), 1)
-    return [Comment(n, text.strip(), rules.allows(text)) for n, text in lines if text.startswith("#")]
+    return [Comment(n, 0, text.strip(), rules.allows(text)) for n, text in lines if text.startswith("#")]
 
 
 def toml_comments(source: str, rules: Rules) -> list[Comment]:
+    newlines = newlines_in(source)
     return [
-        Comment(source.count("\n", 0, found.start()) + 1, found[0].strip(), rules.allows(found[0]))
+        Comment(*place(newlines, found.start()), found[0].strip(), rules.allows(found[0]))
         for found in re.finditer(rf"{TOML_STRING.pattern}|#[^\n]*", source)
         if found[0].startswith("#")
     ]
@@ -1119,14 +1226,15 @@ def toml_comments(source: str, rules: Rules) -> list[Comment]:
 def make_comments(source: str, rules: Rules) -> list[Comment]:
     """Comments in a makefile, whose recipe lines are shell."""
     found: list[Comment] = []
+    newlines = newlines_in(source)
     for logical in re.finditer(r"(?:[^\n]*\\\n)*[^\n]*\n?", source):
-        first_line, text = source.count("\n", 0, logical.start()) + 1, logical[0].rstrip("\n")
-        if text.startswith("\t"):
-            recipe = re.sub(r"^\t[@+\- \t]*", "", text)
-            found += [c._replace(line=first_line + c.line - 1) for c in shell_comments(recipe, rules)]
+        text = logical[0].rstrip("\n")
+        if prefix := re.match(r"\t[@+\- \t]*", text):
+            recipe = shell_comments(text[prefix.end() :], rules)
+            found += moved(recipe, *place(newlines, logical.start() + prefix.end()))
         elif hash_at := re.search(r"(?<!\\)#", text):
-            line = first_line + text.count("\n", 0, hash_at.start())
-            found += block_pieces(line, text[hash_at.start() :], rules)
+            at = place(newlines, logical.start() + hash_at.start())
+            found += block_pieces(*at, text[hash_at.start() :], rules)
     return found
 
 
@@ -1206,23 +1314,21 @@ def powershell_comments(source: str, rules: Rules) -> list[Comment]:
         elif kind == "close" and nests:
             nests.pop()
         elif kind == "block":
-            line = line_at(newlines, start)
-            for offset, part in enumerate(token[0].split("\n")):
-                body = re.sub(r"^\s*<#|#>\s*$", "", part).strip()
-                if body:
-                    found.append(Comment(line + offset, part.strip(), rules.allows(body)))
+            for *at, text in text_lines(token[0], *place(newlines, start)):
+                if body := re.sub(r"^<#|#>$", "", text).strip():
+                    found.append(Comment(*at, text, rules.allows(body)))
         elif kind == "line":
             text = token[0].strip()
             leads = not source[source.rfind("\n", 0, start) + 1 : start].strip()
             allowed = leads and is_requires(text)
             shebang = start == 0 and text.startswith("#!")
-            found.append(Comment(line_at(newlines, start), text, allowed or shebang or rules.allows(text)))
+            found.append(Comment(*place(newlines, start), text, allowed or shebang or rules.allows(text)))
 
 
 def line_comments(source: str, rules: Rules, markers: tuple[str, ...]) -> list[Comment]:
     return [
-        Comment(n, text, rules.allows(text) or (n == 1 and text.startswith("#!")))
-        for n, text in enumerate((line.strip() for line in source.split("\n")), 1)
+        Comment(n, at, text, rules.allows(text) or (n == 1 and text.startswith("#!")))
+        for n, at, text in text_lines(source)
         if text.startswith(markers)
     ]
 
