@@ -916,6 +916,100 @@ class ReviewedFaults(Repository):
             ["flags.sh:2", "python.sh:2", "remote.sh:2", "shell.sh:2"],
         )
 
+    def test_a_command_string_leaves_the_heredoc_to_the_command_it_runs(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "string.sh": "bash -s -c 'cat' <<A\n# Heading\nA\n",
+                    "valued.sh": "bash -s +O extglob -eo pipefail -c 'cat' <<A\n# Heading\nA\n",
+                    "remote.sh": "ssh host \"bash -s -c 'cat'\" <<A\n# Heading\nA\n",
+                    "posix.sh": "sh -s -c 'id' <<A\n# planted\nA\n",
+                    "posix_remote.sh": "ssh host \"sh -s -c 'id'\" <<A\n# planted\nA\n",
+                    "ended.sh": "bash -s -- -c 'cat' <<A\n# planted\nA\n",
+                    "operand.sh": "bash -s -o pipefail name -c 'cat' <<A\n# planted\nA\n",
+                }
+            ),
+            ["ended.sh:2", "operand.sh:2", "posix.sh:2", "posix_remote.sh:2"],
+        )
+
+    def test_a_remote_script_ending_in_a_newline_or_note_still_reads_its_heredoc(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "newline.sh": "ssh host 'python3 -\n' <<A\n# planted\nA\n",
+                    "indented.sh": "ssh host '\n  cd /srv &&\n  python3 -\n  ' <<A\n# planted\nA\n",
+                    "noted.sh": "ssh host 'python3 - # planted.txt\n' <<A\n# planted\nA\n",
+                    "note_below.sh": "ssh host 'python3 -\n# the program follows\n' <<A\n# planted\nA\n",
+                    "stored.sh": "ssh host 'cat > notes.txt\n' <<A\n# Heading\nA\n",
+                    "background.sh": "ssh host 'bash -s &' <<A\n# Heading\nA\n",
+                    "own_heredoc.sh": "ssh host 'bash -s <<B\nid\nB\n' <<A\n# Heading\nA\n",
+                    "fed.sh": "ssh host 'python3 - </dev/null\n' <<A\n# Heading\nA\n",
+                    "piped.sh": "ssh host 'cat setup.sh |\n  time bash -s\n' <<A\n# Heading\nA\n",
+                    "looked_up.sh": "ssh host 'command -v bash\n' <<A\n# Heading\nA\n",
+                    "looked_up_by_path.sh": "ssh host '/usr/bin/command -pv bash\n' <<A\n# Heading\nA\n",
+                    "may_run.sh": "ssh host '/usr/bin/sudo -n -l bash\n' <<A\n# Heading\nA\n",
+                    "may_run_too.sh": "ssh host 'sudo --non-interactive --list bash\n' <<A\n# Heading\nA\n",
+                    "looked_up_inside.sh": "ssh host 'A=1 exec command -V bash\n' <<A\n# Heading\nA\n",
+                    "looked_up_as_user.sh": "ssh host 'sudo -u 1000 --list bash\n' <<A\n# Heading\nA\n",
+                    "named_files.sh": "ssh host 'cat \">\" \"setup.py\"\n' <<A\n# Heading\nA\n",
+                    "onward.sh": "ssh host 'ssh inner \"bash </dev/null\"\n' <<A\n# Heading\nA\n",
+                    "onward_in_box.sh": "ssh host 'sudo /usr/bin/docker exec -i box -- bash\n' <<A\n# Heading\nA\n",
+                    "onward_load.sh": "ssh host 'ssh inner \"bash -x /srv/load\n\"' <<A\n# Heading\nA\n",
+                    "onward_version.sh": "ssh host 'ssh inner \"bash --version\n\"' <<A\n# Heading\nA\n",
+                    "version.sh": "ssh host 'sudo bash --version\n' <<A\n# Heading\nA\n",
+                    "version_by_path.sh": "ssh host '/usr/bin/python3 -V\n' <<A\n# Heading\nA\n",
+                    "helped.sh": "ssh host 'tee --help setup.py\n' <<A\n# Heading\nA\n",
+                    "own_program.sh": "ssh host 'bash /srv/load --all\n' <<A\n# Heading\nA\n",
+                    "no_program.sh": "ssh host 'bash /dev/null\n' <<A\n# Heading\nA\n",
+                    "underscored.sh": "ssh host 'bash _load\n' <<A\n# Heading\nA\n",
+                    "errors_sent.sh": "ssh host 'bash -s 2>/dev/null -c cat\n' <<A\n# Heading\nA\n",
+                    "both_sent.sh": "ssh host 'bash -s &>/dev/null -c id\n' <<A\n# Heading\nA\n",
+                    "quoted.sh": "ssh host 'python3 - \"a < b | c & d\"\n' <<A\n# planted\nA\n",
+                    "quoted_signs.sh": "ssh host 'python3 - \"|\" \\> \"<\" \"&\"\n' <<A\n# planted\nA\n",
+                    "labelled.sh": "ssh host 'LABEL=\"try command -v\" python3 -\n' <<A\n# planted\nA\n",
+                    "kept.sh": "ssh host 'tee setup.py\n' <<A\n# planted\nA\n",
+                    "filled.sh": "ssh host 'python3 - $(id </dev/null)\n' <<A\n# planted\nA\n",
+                    "as_user.sh": "ssh host 'sudo -udeploy bash -s\n' <<A\n# planted\nA\n",
+                    "as_login.sh": "ssh host 'sudo --login bash -s\n' <<A\n# planted\nA\n",
+                    "either.sh": "ssh host 'cd /srv ||\n  bash -s\n' <<A\n# planted\nA\n",
+                    "after_pipe.sh": "ssh host 'id | wc; sudo bash -s command -v\n' <<A\n# planted\nA\n",
+                    "about_version.sh": "ssh host 'python3 - --version\n' <<A\n# planted\nA\n",
+                    "flagged.sh": "ssh host 'bash $FLAGS -s\n' <<A\n# planted\nA\n",
+                    "found_out.sh": "ssh host 'python3 $(printf %s -)\n' <<A\n# planted\nA\n",
+                    "found_out_quoted.sh": "ssh host 'python3 \"$(printf %s -)\"\n' <<A\n# planted\nA\n",
+                    "found_out_before.sh": "ssh host 'bash \"`echo -s`\"\n' <<A\n# planted\nA\n",
+                    "from_input.sh": "ssh host 'bash /dev/stdin\n' <<A\n# planted\nA\n",
+                    "about_ssh.sh": "ssh host 'python3 - ssh\n' <<A\n# planted\nA\n",
+                    "onward_no_newline.sh": "ssh host 'ssh inner bash' <<A\n# planted\nA\n",
+                    "no_newline.sh": "ssh host 'cat | bash -s 2>/dev/null' <<A\n# planted\nA\n",
+                }
+            ),
+            [
+                "about_ssh.sh:3",
+                "about_version.sh:3",
+                "after_pipe.sh:3",
+                "as_login.sh:3",
+                "as_user.sh:3",
+                "either.sh:4",
+                "filled.sh:3",
+                "flagged.sh:3",
+                "found_out.sh:3",
+                "found_out_before.sh:3",
+                "found_out_quoted.sh:3",
+                "from_input.sh:3",
+                "indented.sh:5",
+                "kept.sh:3",
+                "labelled.sh:3",
+                "newline.sh:3",
+                "no_newline.sh:2",
+                "note_below.sh:4",
+                "noted.sh:3",
+                "onward_no_newline.sh:2",
+                "quoted.sh:3",
+                "quoted_signs.sh:3",
+            ],
+        )
+
     def test_a_heredoc_closes_only_at_its_exact_delimiter(self):
         self.assertEqual(
             self.change(
@@ -954,6 +1048,96 @@ class ReviewedFaults(Repository):
                 "unicode.sh:4",
                 "windows.sh:4",
             ],
+        )
+
+    def test_an_unquoted_heredoc_ends_only_after_its_lines_are_joined(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "joined.sh": "cat <<A\ntext \\\nA\n# Heading\nA\n# planted\n",
+                    "split.sh": "cat <<AB\n# Heading\nA\\\nB\n# planted\n",
+                    "tabbed.sh": "cat <<-A\n\ttext \\\n\tA\n# Heading\n\tA\n# planted\n",
+                    "split_word.sh": "cat <<A\\\nB\ntext \\\nAB\n# Heading\nAB\n# planted\n",
+                    "escaped.sh": "cat <<A\ntext \\\\\nA\n# planted\n",
+                    "quoted.sh": "cat <<'A'\ntext \\\nA\n# planted\n",
+                    "note.sh": ": <<A\nplanted \\\nA\nA\n",
+                    "open.sh": "cat <<A\n# Heading \\",
+                }
+            ),
+            [
+                "escaped.sh:4",
+                "joined.sh:6",
+                "note.sh:2",
+                "note.sh:3",
+                "quoted.sh:4",
+                "split.sh:5",
+                "split_word.sh:7",
+                "tabbed.sh:6",
+            ],
+        )
+
+    def test_a_program_in_an_unquoted_heredoc_is_read_with_its_lines_joined(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "below.sh": "python3 - <<A\nx = 1 + \\\n  2 \\\n  # planted\ny = 2  # planted too\nA\n",
+                    "above.sh": "python3 - <<A\n# planted \\\nx = 1  # still that comment\nA\n",
+                    "inside.sh": "psql <<A\nSELECT '\\\n-- text'; -- planted\nA\n",
+                    "twice.sh": "psql <<A\nSELECT 1 /* planted */ + \\\n2 /* planted */;\nA\n",
+                    "word.sh": "bash <<A\necho a\\\n#b\nA\n",
+                    "marker.sh": "cat <<A\n#!/bin/\\\nsh\n# planted\nA\n",
+                }
+            ),
+            ["above.sh:2", "below.sh:4", "below.sh:5", "inside.sh:3", "marker.sh:4", "twice.sh:2", "twice.sh:3"],
+        )
+
+    def test_a_comment_after_a_joined_line_is_named_at_its_own_line_in_every_language(self):
+        third_line = {
+            "a.py": "x = 1 \\\n# planted",
+            "broken.py": "  \\\n# planted\n(",
+            "a.sql": "SELECT 1 \\\n-- planted",
+            "a.css": "a { top: 0; \\\n/* planted */ }",
+            "a.html": "<p> \\\n<!-- planted -->",
+            "script.html": "<p><script>a = 1; \\\n// planted\n</script>",
+            "a.astro": "<p> \\\n<!-- planted -->",
+            "script.astro": "<p><script>a = 1; \\\n// planted\n</script>",
+            "a.toml": "x = 1 \\\n# planted",
+            "a.conf": "  \\\n# planted",
+            "a.htaccess": "  \\\n# planted",
+            "a.lua": "x = 1 \\\n-- planted",
+            "long.lua": "x = 1 \\\n--[[ planted ]]",
+            "a.ps1": "Get-Date \\\n# planted",
+            "block.ps1": "Get-Date \\\n<# planted #>",
+            "a.mk": "x = 1 \\\n# planted",
+            "recipe.mk": "\t@echo 1 \\\n# planted",
+            "a.nix": "{ a = 1; \\\n# planted\n}",
+            "string.nix": "{ installPhase = ''make \\\n# planted\n''; }",
+            "a.yml": "a: 1 \\\n# planted",
+            "a.sh": "make \\\n# planted",
+            "backticks.sh": 'x=`echo "\\\\a" "\\\\b" \\\n# planted\n`',
+        }
+        fourth_line = {
+            "lines.nix": "{ installPhase = ''\n    make \\\n# planted\n''; }",
+            "filled.nix": "{ installPhase = ''\n    cp ${package.source} \\\n# planted\n''; }",
+            "dollar.nix": "{ installPhase = ''\n    cp ''${name} \\\n# planted\n''; }",
+            "escaped.nix": "{ installPhase = ''\n    cp a''\\n \\\n# planted\n''; }",
+            "script.yml": "- run: |\n    make \\\n# planted",
+        }
+        for line, bodies in ((3, third_line), (4, fourth_line)):
+            with self.subTest(line=line):
+                files = {f"{name}.sh": f"cat <<A > {name}\n{body}\nA\n" for name, body in bodies.items()}
+                self.assertEqual(self.change(files), sorted(f"{file}:{line}" for file in files))
+
+    def test_a_comment_is_named_where_it_stands_though_a_string_repeats_it(self):
+        self.assertEqual(
+            self.change(
+                {
+                    "query.sh": "psql <<A\nSELECT 1 /* planted */ + \\\n'/* planted */';\nA\n",
+                    "tabs.sh": "psql <<-A\n\t\tSELECT '/* planted */', /* planted */ \\\n'/* planted */' -- m\n\t\t\t\t\t;\n\tA\n",
+                    "script.sh": "cat <<A > a.html\n<script>a = 1 /* planted */ + \\\n'/* planted */'</script>\nA\n",
+                }
+            ),
+            ["query.sh:2", "script.sh:2", "tabs.sh:2", "tabs.sh:3"],
         )
 
     def test_comments_in_backticks_end_where_the_shell_ends_them(self):
@@ -1027,23 +1211,35 @@ class ReviewedFaults(Repository):
                     "words.sh": "echo a$(true)#b\necho a\\ #b\necho a\\\n#b\necho `true`#b\necho $((1))#b\necho a\u00a0#b\n",
                     "glued.sh": "echo a\r#b\nx=(a)#b\nx=()#b\n",
                     "notes.sh": "echo a \\\n# planted\n(echo a)# planted\necho a;# planted\n",
+                    "nested.sh": "((echo a); (echo b))# planted\nx=$( ((echo a) )# planted\n)\necho a$((echo b); (echo c))#d\n",
                 }
             ),
-            ["notes.sh:2", "notes.sh:3", "notes.sh:4"],
+            ["nested.sh:1", "nested.sh:2", "notes.sh:2", "notes.sh:3", "notes.sh:4"],
         )
 
     def test_long_input_is_read_in_steady_time(self):
         shell, powershell = check_new_comments.shell_comments, check_new_comments.powershell_comments
         long_input = {
-            "words": (shell, f"x=$(cmd {'arg ' * 16000})\n", 2),
-            "heredocs": (shell, f"cat {'<<A ' * 2500}\n{'A\n' * 2500}", 2502),
-            "quoted calls": (powershell, 'Get-Item "$(Join-Path "a" "b")"\n' * 20000, 20001),
+            "words": (shell, f"x=$(cmd {'arg ' * 16000})\n", (1, 2, 2)),
+            "heredocs": (shell, f"cat {'<<A ' * 2500}\n" + "A\n" * 2500, (1, 2502, 2502)),
+            "joined heredoc lines": (
+                shell,
+                "cat <<A\n" + "text \\\n" * 100000 + "\nA\n",
+                (1, 100004, 100004),
+            ),
+            "comments on a joined line": (
+                shell,
+                "psql <<A\n" + "/* planted */ \\\n" * 20000 + "\nA\n",
+                (20001, 2, 20004),
+            ),
+            "options": (shell, f"bash -s {'-e ' * 100000}<<A\n# planted\nA\n", (2, 2, 4)),
+            "quoted calls": (powershell, 'Get-Item "$(Join-Path "a" "b")"\n' * 20000, (1, 20001, 20001)),
         }
-        for name, (comments, source, line) in long_input.items():
+        for name, (comments, source, count_first_and_last) in long_input.items():
             with self.subTest(name):
                 started = time.process_time()
-                found = comments(f"{source}# planted\n", check_new_comments.Rules({}))
-                self.assertEqual([c.line for c in found], [line])
+                lines = [c.line for c in comments(f"{source}# planted\n", check_new_comments.Rules({}))]
+                self.assertEqual((len(lines), lines[0], lines[-1]), count_first_and_last)
                 self.assertLess(time.process_time() - started, 3, "each piece costs more the longer the input is")
 
     def test_nesting_too_deep_to_parse_is_named_and_stops_no_other_file(self):
@@ -1115,15 +1311,20 @@ class ReviewedFaults(Repository):
                         "b = 1  # type: ignore[ assignment , arg-type ]\n"
                         "c = 1  # type: ignore [assignment]\n"
                         "d = 1  # pyright: ignore [reportPrivateUsage, reportGeneralTypeIssues]\n"
+                        "e = 1  # type: ignore[]\n"
+                        "f = 1  # type: ignore [ ]\n"
+                        "g = 1  # pyright: ignore[]\n"
                     ),
                     "bad.py": (
                         "a = 1  # type: ignore[assignment, this loop retries]\n"
                         "b = 1  # type: ignore[assignment] this loop retries\n"
                         "c = 1  # pyright: ignore [ this loop retries ]\n"
+                        "d = 1  # type: ignore[] this loop retries\n"
+                        "e = 1  # pyright: ignore[] this loop retries\n"
                     ),
                 }
             ),
-            ["bad.py:1", "bad.py:2", "bad.py:3"],
+            [f"bad.py:{n}" for n in range(1, 6)],
         )
 
     def test_real_copyright_notices_pass_and_prose_in_their_shape_does_not(self):
